@@ -1,0 +1,18 @@
+{
+  "name": "@aihub/gateway",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
+    "build": "tsup",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aihub/db": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.19"
+  }
+}

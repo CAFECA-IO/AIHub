@@ -1,0 +1,31 @@
+import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import { migrate } from "drizzle-orm/postgres-js/migrator";
+import postgres from "postgres";
+import * as schema from "./schema";
+
+export * as schema from "./schema";
+
+export function createDb(databaseUrl: string, options: { max?: number } = {}) {
+  const client = postgres(databaseUrl, { max: options.max ?? 10 });
+  const db = drizzle(client, { schema });
+  return {
+    db,
+    ping: async () => {
+      await db.execute(sql`select 1`);
+    },
+    close: () => client.end({ timeout: 5 }),
+  };
+}
+
+export type Db = ReturnType<typeof createDb>["db"];
+
+/** 套用 migrationsFolder 內尚未執行的 migration */
+export async function runMigrations(databaseUrl: string, migrationsFolder: string): Promise<void> {
+  const client = postgres(databaseUrl, { max: 1, onnotice: () => {} });
+  try {
+    await migrate(drizzle(client), { migrationsFolder });
+  } finally {
+    await client.end({ timeout: 5 });
+  }
+}

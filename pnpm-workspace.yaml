@@ -1,0 +1,8 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# pnpm 10 預設不執行相依套件的安裝腳本，這裡列出允許的套件
+onlyBuiltDependencies:
+  - esbuild
+  - sharp

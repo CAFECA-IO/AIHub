@@ -1,0 +1,53 @@
+# 上傳到 Caloud 的 compose 檔。
+# 依 Caloud 的 compose 政策：不使用 build、ports、env_file、主機路徑掛載、container_name。
+# 需在 Caloud 管理介面設定的加密環境變數：POSTGRES_PASSWORD
+# 網域轉發：主控台 → web:3000；API → gateway:8080
+services:
+  web:
+    image: ghcr.io/cafeca-io/aihub-web:latest
+    depends_on:
+      gateway:
+        condition: service_started
+
+  gateway:
+    image: ghcr.io/cafeca-io/aihub-gateway:latest
+    environment:
+      DATABASE_URL: postgres://aihub:${POSTGRES_PASSWORD}@postgres:5432/aihub
+      REDIS_URL: redis://redis:6379
+      RUN_MIGRATIONS: "1"
+      # M0 串流實測用；驗證完成後移除
+      ENABLE_DEBUG_SSE: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  chain-worker:
+    image: ghcr.io/cafeca-io/aihub-chain-worker:latest
+
+  postgres:
+    image: postgres:17-alpine
+    # 每個 service 記憶體上限 1 GB，共用緩衝區維持保守設定
+    command: ["postgres", "-c", "shared_buffers=192MB", "-c", "max_connections=60"]
+    environment:
+      POSTGRES_USER: aihub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: aihub
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aihub -d aihub"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+
+volumes:
+  pgdata:
+  redisdata:
