@@ -35,10 +35,18 @@ export const sessions = pgTable(
     tokenHash: text("token_hash").primaryKey(),
     account: text("account").notNull().references(() => users.account),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    /** 登入當下 CAFECA 身分正在恢復中：這個 session 不可建立 API Key */
+    recoveryPending: boolean("recovery_pending").notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [index("sessions_account_idx").on(t.account)],
 );
+
+/** 登入用的一次性 nonce。登入時以 DELETE … RETURNING 取出，保證只能用一次。 */
+export const authNonces = pgTable("auth_nonces", {
+  nonce: text("nonce").primaryKey(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
 
 export const apiKeys = pgTable(
   "api_keys",

@@ -3,19 +3,25 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --port 3000",
+    "dev": "node --env-file-if-exists=../../.env node_modules/next/dist/bin/next dev --port 3000",
     "build": "next build",
     "start": "next start",
     "typecheck": "next typegen && tsc -p ."
   },
   "dependencies": {
+    "@aihub/auth": "workspace:*",
     "@aihub/billing": "workspace:*",
+    "@aihub/db": "workspace:*",
+    "drizzle-orm": "^0.45.4",
     "next": "^16.4.6",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "viem": "^2.58.2"
   },
   "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0"
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.5"
   }
 }

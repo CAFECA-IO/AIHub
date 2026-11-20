@@ -63,7 +63,8 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 - CAFECA 身分是 Boltchain 上的 EVM 智能帳戶，與 Solana 無關。儲值時使用者可從任何 Solana 錢包或交易所轉入，額度依入金位址入帳，不看付款人。
 
 - 不要求實名等級：登入與儲值都不檢查 `kyc_level`，也不請求任何實名資料，`claims` 只要求 `handle`。
-- AI 子錢包不可登入。因為不檢查實名，改用兩道鏈上檢查排除：(1) 簽章前 20 bytes 的 validator 必須是 KeyringValidator（AI 子錢包的簽章來自 ChannelValidator）；(2) `ChannelManager.parentOf(account)` 必須為零位址（非零代表它是某人的通道帳戶）。合約位址取自錢包的 `/.well-known/cafeca-configuration`，實作時需確認其中包含 ChannelManager。
+- AI 子錢包不可登入。因為不檢查實名，改用鏈上檢查排除：(1) 簽章前 20 bytes 的 validator 必須是 KeyringValidator（AI 子錢包的簽章來自 ChannelValidator）；(2) 帳戶必須安裝 KeyringValidator（`isModuleInstalled`，不依賴簽章格式）；(3) 有提供 ChannelManager 位址時，`parentOf(account)` 必須為零位址。前兩項所需的位址都來自錢包的 `/.well-known/cafeca-configuration`；該設定檔目前沒有公布 ChannelManager，所以第三項預設不啟用，需以 `CAFECA_CHANNEL_MANAGER` 另外提供。
+- CAFECA 上線前會為簽章加上 ERC-7739 包裝，屆時第 (1) 項的前綴判斷需重新確認。
 
 **風險**：CAFECA 目前部署在 Boltchain 測試網（chainId 8018），AIHub 正式上線時程受 CAFECA 錢包正式網域與主網時程牽動。
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createApp } from "./app";
+import { newApiKey } from "@aihub/auth";
+import { createApp, type ApiKeyInfo } from "./app";
 
 describe("gateway", () => {
   it("GET /healthz", async () => {
@@ -34,5 +35,35 @@ describe("gateway", () => {
     const body = await res.text();
     expect(body.match(/event: tick/g)).toHaveLength(3);
     expect(body).toContain("data: [DONE]");
+  });
+
+  describe("API Key 驗證", () => {
+    const issued = newApiKey();
+    const record: ApiKeyInfo = { id: "k1", account: "0xabc", name: "測試", keyPrefix: issued.prefix, limitMicro: 25_000_000n };
+    const used: string[] = [];
+    const app = createApp({
+      findApiKey: async (hash) => (hash === issued.hash ? record : null),
+      onApiKeyUsed: (k) => used.push(k.id),
+      getBalanceMicro: async () => 95_000_000n,
+    });
+    const get = (auth?: string) => app.request("/v1/key", { headers: auth ? { authorization: auth } : {} });
+
+    it("沒有金鑰、格式錯誤、不存在的金鑰都回 401", async () => {
+      for (const auth of [undefined, "Bearer nope", `Basic ${issued.key}`, `Bearer ${newApiKey().key}`]) {
+        const res = await get(auth);
+        expect(res.status).toBe(401);
+        expect(((await res.json()) as { error: { code: string } }).error.code).toBe("invalid_api_key");
+      }
+      expect(used).toEqual([]);
+    });
+
+    it("有效金鑰回傳金鑰資訊與餘額", async () => {
+      const res = await get(`Bearer ${issued.key}`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        data: { name: "測試", prefix: issued.prefix, account: "0xabc", limit_usd: 25, balance_usd: 95 },
+      });
+      expect(used).toEqual(["k1"]);
+    });
   });
 });

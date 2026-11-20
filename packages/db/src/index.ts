@@ -29,3 +29,4 @@ export async function runMigrations(databaseUrl: string, migrationsFolder: strin
     await client.end({ timeout: 5 });
   }
 }
+export * from "./queries";

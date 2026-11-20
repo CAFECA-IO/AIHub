@@ -1,15 +1,52 @@
+import { hashApiKey } from "@aihub/auth";
 import { Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 import { streamSSE } from "hono/streaming";
+
+export interface ApiKeyInfo {
+  id: string;
+  account: string;
+  name: string;
+  keyPrefix: string;
+  limitMicro: bigint | null;
+}
 
 export interface AppDeps {
   /** 檢查資料庫連線；失敗時丟出例外 */
   pingDb?: () => Promise<void>;
   /** 是否開啟 /debug/sse 串流測試端點 */
   enableDebugSse?: boolean;
+  /** 以金鑰雜湊找出可用的 API Key；找不到或已停用回傳 null */
+  findApiKey?: (keyHash: string) => Promise<ApiKeyInfo | null>;
+  /** 驗證通過後呼叫（更新最後使用時間）；失敗不影響請求 */
+  onApiKeyUsed?: (key: ApiKeyInfo) => void;
+  getBalanceMicro?: (account: string) => Promise<bigint>;
 }
 
+type Env = { Variables: { apiKey: ApiKeyInfo } };
+
+/** OpenAI 相容的錯誤格式 */
+const apiError = (message: string, type: string, code: string) => ({ error: { message, type, code } });
+
+const microToUsd = (micro: bigint): number => Number(micro) / 1_000_000;
+
 export function createApp(deps: AppDeps = {}) {
-  const app = new Hono();
+  const app = new Hono<Env>();
+
+  /** 要求 Authorization: Bearer sk-aihub-… */
+  const requireApiKey = createMiddleware<Env>(async (c, next) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = /^Bearer\s+(\S+)$/i.exec(header)?.[1];
+    const hash = token ? hashApiKey(token) : null;
+    const key = hash ? await deps.findApiKey?.(hash) : null;
+    if (!key) {
+      c.header("WWW-Authenticate", "Bearer");
+      return c.json(apiError("Invalid or missing API key.", "authentication_error", "invalid_api_key"), 401);
+    }
+    c.set("apiKey", key);
+    deps.onApiKeyUsed?.(key);
+    await next();
+  });
 
   // 存活檢查：程序有回應即可
   app.get("/healthz", (c) => c.json({ status: "ok" }));
@@ -26,6 +63,21 @@ export function createApp(deps: AppDeps = {}) {
 
   // OpenAI 相容的模型清單；M2 接上資料庫的 models 表
   app.get("/v1/models", (c) => c.json({ object: "list", data: [] }));
+
+  // 目前這把金鑰的資訊與帳號餘額；也用來確認金鑰是否有效
+  app.get("/v1/key", requireApiKey, async (c) => {
+    const key = c.get("apiKey");
+    const balance = (await deps.getBalanceMicro?.(key.account)) ?? 0n;
+    return c.json({
+      data: {
+        name: key.name,
+        prefix: key.keyPrefix,
+        account: key.account,
+        limit_usd: key.limitMicro === null ? null : microToUsd(key.limitMicro),
+        balance_usd: microToUsd(balance),
+      },
+    });
+  });
 
   if (deps.enableDebugSse) {
     // 串流測試：每隔 interval 毫秒送一筆事件，共 count 筆。

@@ -1,0 +1,30 @@
+import { createHash, randomBytes } from "node:crypto";
+
+export const sha256Hex = (s: string): string => createHash("sha256").update(s).digest("hex");
+
+/** 登入用的一次性 nonce（128 bits，base64url；符合 CAFECA 規格的 [A-Za-z0-9_-]{8,128}） */
+export const newNonce = (): string => randomBytes(16).toString("base64url");
+
+/** session token（256 bits）。cookie 放明文，資料庫只存 sha256。 */
+export const newSessionToken = (): string => randomBytes(32).toString("base64url");
+
+export const API_KEY_PREFIX = "sk-aihub-";
+
+export interface NewApiKey {
+  /** 完整金鑰，只在建立時顯示一次 */
+  key: string;
+  /** 顯示用前綴，例如 sk-aihub-Ab12Cd34 */
+  prefix: string;
+  /** 存入資料庫的 sha256 */
+  hash: string;
+}
+
+export function newApiKey(): NewApiKey {
+  const key = API_KEY_PREFIX + randomBytes(32).toString("base64url");
+  return { key, prefix: key.slice(0, API_KEY_PREFIX.length + 8), hash: sha256Hex(key) };
+}
+
+/** 格式不對回傳 null，可在查資料庫前先擋掉 */
+export function hashApiKey(key: string): string | null {
+  return /^sk-aihub-[A-Za-z0-9_-]{43}$/.test(key) ? sha256Hex(key) : null;
+}

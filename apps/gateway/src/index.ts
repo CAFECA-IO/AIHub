@@ -1,5 +1,5 @@
 import { serve } from "@hono/node-server";
-import { createDb, runMigrations } from "@aihub/db";
+import { createDb, findActiveApiKey, getBalanceMicro, runMigrations, touchApiKey } from "@aihub/db";
 import { createApp } from "./app";
 
 const port = Number(process.env.PORT ?? 8080);
@@ -14,8 +14,14 @@ if (process.env.RUN_MIGRATIONS === "1") {
   console.log("migrations applied");
 }
 
-const { ping, close } = createDb(databaseUrl);
-const app = createApp({ pingDb: ping, enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1" });
+const { db, ping, close } = createDb(databaseUrl);
+const app = createApp({
+  pingDb: ping,
+  enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1",
+  findApiKey: (hash) => findActiveApiKey(db, hash),
+  onApiKeyUsed: (key) => void touchApiKey(db, key.id).catch((e) => console.error("touchApiKey failed", e)),
+  getBalanceMicro: (account) => getBalanceMicro(db, account),
+});
 const server = serve({ fetch: app.fetch, port }, (info) => console.log(`gateway listening on :${info.port}`));
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {

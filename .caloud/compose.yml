@@ -1,5 +1,6 @@
 # Caloud 專案部署用的 compose 檔。Caloud 看到這個檔案就不做自動解析，直接從儲存庫建置。
 # - 對外服務是 web（port 3000）；API 路徑 /v1/* 由 web 轉發到 gateway
+# - 需在 Caloud 專案變數設定 AIHUB_PUBLIC_ORIGIN，否則無法登入
 # - ${CALOUD_DB_PASSWORD} 由 Caloud 在第一次部署時產生並注入
 # - 不寫 ports：對外流量一律經 Caloud 的 Edge 路由
 services:
@@ -10,6 +11,10 @@ services:
     expose: ["3000"]
     environment:
       GATEWAY_URL: http://gateway:8080
+      DATABASE_URL: postgres://aihub:${CALOUD_DB_PASSWORD}@postgres:5432/aihub
+      # AIHUB_PUBLIC_ORIGIN（對外網址，例如 https://aihub.example）在 Caloud 專案變數設定；
+      # CAFECA 登入簽章會綁定它，必須與瀏覽器網址列完全相同。
+      # 選用：CAFECA_WALLET_URL（預設 https://cafeca.io）、CAFECA_RPC_URL、CAFECA_CHANNEL_MANAGER
     depends_on:
       - gateway
 
@@ -22,8 +27,6 @@ services:
       DATABASE_URL: postgres://aihub:${CALOUD_DB_PASSWORD}@postgres:5432/aihub
       REDIS_URL: redis://redis:6379
       RUN_MIGRATIONS: "1"
-      # M0 串流實測用；驗證完成後移除
-      ENABLE_DEBUG_SSE: "1"
     depends_on:
       postgres:
         condition: service_healthy

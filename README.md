@@ -2,21 +2,22 @@
 
 以單一 API Key 使用多家 AI 模型的聚合閘道（參考 OpenRouter）。以 CAFECA 數位身分登入，並以 Solana 上的 USDT / USDC 儲值使用額度。
 
-完整規劃見 [docs/PLAN.md](docs/PLAN.md)。目前進度：**M0（骨架）**。
+完整規劃見 [docs/PLAN.md](docs/PLAN.md)。目前進度：**M1（CAFECA 登入與 API 金鑰）**。模型呼叫（M2）與儲值（M3）尚未實作。
 
 ## 專案結構
 
 | 路徑 | 內容 | 狀態 |
 | --- | --- | --- |
-| `apps/gateway` | 對外 API（Hono）：`/healthz`、`/readyz`、`/v1/models`、`/debug/sse` | M0 空殼 |
-| `apps/web` | 主控台（Next.js） | M0 空殼 |
+| `apps/gateway` | 對外 API（Hono）：API 金鑰驗證、`/v1/key`、`/v1/models` | 金鑰驗證已實作 |
+| `apps/web` | 主控台（Next.js）：CAFECA 登入、API 金鑰管理；並把 `/v1/*` 轉發到 gateway | 已實作 |
+| `packages/auth` | Sign in with CAFECA 驗證、nonce／session／金鑰工具 | 已實作 |
 | `apps/chain-worker` | Solana 入金監聽與歸集 | M0 空殼（只有心跳） |
 | `packages/db` | Drizzle schema 與 migration | 初版 schema |
 | `packages/billing` | 儲值手續費與門檻計算 | 已實作 |
 | `deploy/` | 本機開發用的 compose 檔 | |
 | `.caloud/` | Caloud 部署與驗證設定 | |
 
-之後的里程碑會加入 `packages/auth`（M1）、`packages/providers`（M2）、`programs/aihub-deposit`（M3）。
+之後的里程碑會加入 `packages/providers`（M2）、`programs/aihub-deposit`（M3）。
 
 ## 開發
 
@@ -51,6 +52,7 @@ AIHub 以 [Caloud](https://github.com/CAFECA-IO/Caloud) 專案的方式部署：
 
 - 對外服務是 `web`（port 3000）。Caloud 每個專案只有一個對外服務，所以 `/v1/*` 由 web 以串流方式轉發到 gateway（`apps/web/src/lib/gateway-proxy.ts`）。
 - 資料庫密碼使用 Caloud 產生的 `${CALOUD_DB_PASSWORD}`，不需手動設定。
+- **必須在 Caloud 專案變數設定 `AIHUB_PUBLIC_ORIGIN`**（例如 `https://aihub.example`）。CAFECA 登入簽章會綁定這個網址，它必須與瀏覽器網址列完全相同（含 `https://`，不含結尾斜線），否則無法登入。
 - 其他機密（之後的上游金鑰主金鑰、Solana 操作金鑰）在 Caloud 專案的秘密變數設定。
 
 本機要模擬 Caloud 的啟動方式：
@@ -59,12 +61,15 @@ AIHub 以 [Caloud](https://github.com/CAFECA-IO/Caloud) 專案的方式部署：
 CALOUD_DB_PASSWORD=dev docker compose --project-directory . -f .caloud/compose.yml up --build
 ```
 
-### 串流實測
+## 登入與金鑰
 
-Caloud 的 Edge 是否會緩衝 SSE 需要實測。部署後執行：
+- 登入採用 [Sign in with CAFECA](https://github.com/CAFECA-IO/cafeca)：後端發一次性 nonce，使用者在 CAFECA 錢包以 Passkey 簽署，後端以公開 RPC 呼叫身分合約的 `isValidSignature` 驗證。帳號主鍵是身分合約地址。
+- 只接受本人的身分帳戶，AI 子錢包不可登入（檢查簽章的 validator 與帳戶是否安裝 KeyringValidator）。
+- API 金鑰格式為 `sk-aihub-…`，只在建立時顯示一次，資料庫只存 SHA-256。
+- 確認金鑰有效並查看餘額：
 
 ```bash
-curl -N "https://<專案網域>/debug/sse?count=10&interval=1000"
+curl https://<專案網域>/v1/key -H "Authorization: Bearer sk-aihub-…"
 ```
 
-事件應該每秒到達一筆。若是等 10 秒後一次全部出現，代表 Edge 緩衝了回應。驗證完成後，請把 `.caloud/compose.yml` 中的 `ENABLE_DEBUG_SSE` 移除。
+本機開發時 `AIHUB_PUBLIC_ORIGIN` 設為 `http://localhost:3000`（CAFECA 允許 localhost）。
