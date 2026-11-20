@@ -152,7 +152,7 @@ Vault 位址由 CAFECA `account` 決定性衍生，任何人都能重算並驗�
 
 | 階段 | 內容 |
 | --- | --- |
-| M0 | Monorepo 骨架、CI（建置映像並推送到 registry）、Docker Compose、DB schema、在 Caloud 部署出一個空殼服務 |
+| M0 | Monorepo 骨架、CI、Dockerfile、`.caloud/` 設定、DB schema、在 Caloud 部署出一個空殼服務 |
 | M1 | Sign in with CAFECA（Boltchain 測試網）、API Key 管理 |
 | M2 | 閘道：一家上游的 chat completions + 串流、計量與扣款（先以手動加值測試） |
 | M3 | `aihub-deposit` 程式與 chain-worker，在 Solana devnet 跑通配址、入金、歸集、入帳 |
@@ -165,33 +165,28 @@ CAFECA 已有支出通道（ChannelValidator）與 x402 商家購買流程。日
 
 ## 12. 部署（Caloud）
 
-Caloud 以上傳 docker compose 檔的方式部署，流量經它的反向代理轉發到 `service:port`。它的 compose 安全政策對 AIHub 的影響：
+AIHub 以 Caloud「專案」的方式部署：Caloud 經 GitHub App 取得儲存庫，依 `.caloud/compose.yml` 在 Runner 上建置並以 gVisor 執行，每次推送會先跑十個階段的驗證（建置、靜態檢查、啟動、測試、煙霧測試等）。不需要另外推送映像到 registry。
 
-| Caloud 規則 | AIHub 的對應做法 |
+| Caloud 平臺 App 規則 | AIHub 的對應做法 |
 | --- | --- |
-| 禁止 `build`，每個 service 必須有 `image` | CI 建置 `web`、`gateway`、`chain-worker` 映像並推送到 registry，compose 只引用映像標籤 |
-| 禁止 `ports` | 不對主機開 port；`web` 與 `gateway` 各綁一個網域（例如主控台與 `api.` 子網域） |
-| 禁止 `env_file` 與主機路徑掛載，只允許具名 volume | 設定全走 `environment`；Postgres 與 Redis 作為同一個 compose 內的 service，資料放具名 volume |
-| 每個 service 記憶體上限 1 GB、程序數 512 | 服務保持精簡；Postgres 需調整設定以符合上限 |
+| 解析順序：`.caloud/compose.yml` → compose 檔 → Dockerfile → 語言範本 | 提供 `.caloud/compose.yml` 明確定義五個服務，不依賴自動解析 |
+| 允許 `build`（限儲存庫內路徑）；`ports` 會被移除 | 三個服務以同一份 `Dockerfile` 的不同 `target` 建置，以 `expose` 標示 port |
+| 每個專案只有一個對外服務 | 對外服務為 `web:3000`；`/v1/*` 由 web 以串流方式轉發到 gateway |
+| 附加資料庫密碼以 `${CALOUD_DB_PASSWORD}` 由平臺產生 | Postgres 與 gateway 的連線字串都引用它 |
+| 用戶秘密變數只注入從儲存庫建置的服務 | 上游金鑰主金鑰、Solana 操作金鑰設為專案秘密變數 |
+| 驗證可用 `.caloud/verify.yml` 覆寫（會整個取代偵測結果） | 明列測試指令與煙霧測試路徑（`/`、`/api/healthz`、`/v1/models`、`/readyz`） |
 
-已確認：
+已知事項：
 
-- 私有映像：Caloud 可拉取私有 registry 的映像。
-- 機密：上游金鑰的主金鑰、資料庫密碼、Solana 操作金鑰在 Caloud 管理介面設定為加密環境變數，不寫入 compose 檔與 repo。
-- 備份：AIHub 自行排程備份。compose 內加一個備份 service，定期 `pg_dump`、加密後上傳到主機以外的物件儲存；每日一次、保留 30 天為起點，並定期演練還原。帳本可與鏈上 `Deposited` 事件對帳，入金紀錄即使遺失也能重建，但用量扣款紀錄只存在資料庫。
-
-待實測（M0）：
-
-- 串流：`gateway` 的 SSE 長連線經反向代理時不被緩衝、不被逾時切斷。M0 的空殼服務會附一個串流測試端點來驗證；若不通過，需請 Caloud 調整代理設定後才能進 M2。
-
-待評估：
-
+- API 經 web 轉發是因應單一對外服務的暫行做法，多一層轉發。待決：Caloud 是否能讓 API 網域直達 gateway，或把 gateway 拆成另一個 Caloud 專案。
+- 備份：AIHub 自行排程備份。compose 內加一個備份 service，定期 `pg_dump`、加密後上傳到主機以外的物件儲存；每日一次、保留 30 天為起點，並定期演練還原。入金紀錄可由鏈上 `Deposited` 事件重建，但用量扣款紀錄只存在資料庫。
+- 串流：本機已驗證 SSE 經 web 轉發後仍逐筆送達；Caloud Edge 是否緩衝仍待部署後以 `/debug/sse` 實測。
 - 可用性：目前為單一主機，閘道停機即全站停機，上線前需評估可接受的停機時間。
 
 ## 13. 待決事項總表
 
 - 多簽三位簽署人名單，以及金庫出金流程
-- Caloud 串流實測（M0）、備份的異地儲存位置、可接受的停機時間
+- Caloud 串流實測（M0）、API 是否改為直達 gateway、備份的異地儲存位置、可接受的停機時間
 - 三家上游的轉售條款
 - CAFECA 主網時程
 - 入金位址顯示方式（待 devnet／主網實測）

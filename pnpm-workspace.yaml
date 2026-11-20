@@ -6,3 +6,7 @@ packages:
 onlyBuiltDependencies:
   - esbuild
   - sharp
+
+# drizzle-kit 間接依賴的舊版 esbuild 有已知漏洞（GHSA-67mh-4wv8-2f99，0.25.0 修正）
+overrides:
+  "esbuild@<0.25.0": "^0.25.0"

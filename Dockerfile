@@ -1,4 +1,5 @@
 # 多目標 Dockerfile：docker build --target gateway|web|chain-worker .
+# 一定要指定 --target。不指定時會建出最後一個階段（web，port 3000）。
 FROM node:24-slim AS build
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH NEXT_TELEMETRY_DISABLED=1
 RUN corepack enable

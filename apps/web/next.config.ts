@@ -6,6 +6,8 @@ const config: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
   transpilePackages: ["@aihub/billing"],
+  // 壓縮交給前面的反向代理；避免壓縮層緩衝串流回應
+  compress: false,
 };
 
 export default config;

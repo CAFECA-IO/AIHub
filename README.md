@@ -13,7 +13,8 @@
 | `apps/chain-worker` | Solana 入金監聽與歸集 | M0 空殼（只有心跳） |
 | `packages/db` | Drizzle schema 與 migration | 初版 schema |
 | `packages/billing` | 儲值手續費與門檻計算 | 已實作 |
-| `deploy/` | 本機開發與 Caloud 用的 compose 檔 | |
+| `deploy/` | 本機開發用的 compose 檔 | |
+| `.caloud/` | Caloud 部署與驗證設定 | |
 
 之後的里程碑會加入 `packages/auth`（M1）、`packages/providers`（M2）、`programs/aihub-deposit`（M3）。
 
@@ -38,30 +39,32 @@ pnpm dev              # gateway :8080、web :3000、chain-worker
 
 gateway 在 `RUN_MIGRATIONS=1` 時會於啟動時自動套用 migration。
 
-## 映像與部署
+## 部署（Caloud）
 
-一份 `Dockerfile` 以 `--target` 建出三個映像：
+AIHub 以 [Caloud](https://github.com/CAFECA-IO/Caloud) 專案的方式部署：Caloud 從這個儲存庫取得原始碼，依 `.caloud/compose.yml` 建置並啟動。
+
+| 檔案 | 用途 |
+| --- | --- |
+| `.caloud/compose.yml` | 服務定義。有這個檔案時 Caloud 不做自動解析 |
+| `.caloud/verify.yml` | 驗證階段的測試指令與煙霧測試路徑 |
+| `Dockerfile` | 多目標：`--target gateway`、`web`、`chain-worker` |
+
+- 對外服務是 `web`（port 3000）。Caloud 每個專案只有一個對外服務，所以 `/v1/*` 由 web 以串流方式轉發到 gateway（`apps/web/src/lib/gateway-proxy.ts`）。
+- 資料庫密碼使用 Caloud 產生的 `${CALOUD_DB_PASSWORD}`，不需手動設定。
+- 其他機密（之後的上游金鑰主金鑰、Solana 操作金鑰）在 Caloud 專案的秘密變數設定。
+
+本機要模擬 Caloud 的啟動方式：
 
 ```bash
-docker build --target gateway -t ghcr.io/cafeca-io/aihub-gateway .
-docker build --target web -t ghcr.io/cafeca-io/aihub-web .
-docker build --target chain-worker -t ghcr.io/cafeca-io/aihub-chain-worker .
+CALOUD_DB_PASSWORD=dev docker compose --project-directory . -f .caloud/compose.yml up --build
 ```
-
-推送到 `main` 時，GitHub Actions 會執行檢查並把三個映像推到 GHCR（`latest` 與 commit SHA 兩個標籤）。
-
-部署到 [Caloud](https://github.com/CAFECA-IO/Caloud)：
-
-1. 在 Caloud 管理介面設定加密環境變數 `POSTGRES_PASSWORD`，並設定拉取 GHCR 私有映像的憑證。
-2. 上傳 `deploy/caloud.compose.yml`。
-3. 把主控台網域轉發到 `web:3000`，API 網域轉發到 `gateway:8080`。
 
 ### 串流實測
 
-Caloud 的反向代理是否會緩衝 SSE 需要實測。部署後執行：
+Caloud 的 Edge 是否會緩衝 SSE 需要實測。部署後執行：
 
 ```bash
-curl -N "https://<API 網域>/debug/sse?count=10&interval=1000"
+curl -N "https://<專案網域>/debug/sse?count=10&interval=1000"
 ```
 
-事件應該每秒到達一筆。若是等 10 秒後一次全部出現，代表代理緩衝了回應，需調整 Caloud 的代理設定。驗證完成後，請把 compose 檔中的 `ENABLE_DEBUG_SSE` 移除。
+事件應該每秒到達一筆。若是等 10 秒後一次全部出現，代表 Edge 緩衝了回應。驗證完成後，請把 `.caloud/compose.yml` 中的 `ENABLE_DEBUG_SSE` 移除。

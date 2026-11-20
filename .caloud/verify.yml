@@ -1,0 +1,7 @@
+# Caloud 驗證設定。這個檔案會整個取代自動偵測，所以 test 也要寫出來。
+test:
+  image: node:24-bookworm
+  setup: corepack enable && pnpm install --frozen-lockfile
+  command: pnpm test
+# 煙霧測試：首頁、web 自身、經 web 轉發到 gateway 再連到資料庫
+smoke: [/, /api/healthz, /v1/models, /readyz]
