@@ -1,7 +1,7 @@
-# AIHub 規劃草案 v0.2
+# AIHub 規劃草案 v0.3
 
 > 狀態：討論中（2026-11-20）。標示「待決」的項目尚未定案。
-> v0.2 變更：登入改為 Sign in with CAFECA（參考 `CAFECA-IO/cafeca`）、入金改為自寫 Solana 程式（PDA）、收費與儲值政策定案。
+> v0.3 變更：不要求實名、排除 AI 子錢包、手續費 5%、多簽建議、repo 定案、部署於 Caloud。
 
 ## 1. 產品定位
 
@@ -11,14 +11,15 @@ AIHub 是類似 OpenRouter 的 AI 聚合閘道：使用者以一把 AIHub API Ke
 
 | 項目 | 決策 |
 | --- | --- |
-| 登入 | Sign in with CAFECA（EIP-712 `SignIn` + ERC-1271 驗證），帳號主鍵為身分合約地址 `account` |
+| 登入 | Sign in with CAFECA（EIP-712 `SignIn` + ERC-1271 驗證），帳號主鍵為身分合約地址 `account`；不要求實名；AI 子錢包不可登入 |
 | 儲值幣別／鏈 | USDT、USDC；Solana（第一版僅此一條） |
 | 收款方式 | 每位使用者專屬入金位址，由自寫 Solana 程式的 PDA 衍生，無每人私鑰 |
-| 收費模式 | 仿 OpenRouter：token 照上游原價，儲值時收手續費 |
+| 收費模式 | 仿 OpenRouter：token 照上游原價，儲值時收 5% 手續費 |
 | 儲值政策 | 穩定幣 1:1 美元入帳；不可退款、不可提領；最低儲值 100 USD |
 | 上游 | 第一版接 OpenAI、Anthropic、Google |
 | 技術棧 | TypeScript 全端（Next.js + Node 閘道 + PostgreSQL），加上 Rust／Anchor 的入金程式，單一 monorepo |
-| Git | 位於 `github.com/CAFECA-IO/` |
+| Git | `github.com/CAFECA-IO/AIHub`，私有 |
+| 部署 | Caloud（`CAFECA-IO/Caloud`） |
 
 ## 3. 系統架構
 
@@ -61,9 +62,8 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 - `recoveryPending` 為真時，暫停建立 API Key 等敏感操作。
 - CAFECA 身分是 Boltchain 上的 EVM 智能帳戶，與 Solana 無關。儲值時使用者可從任何 Solana 錢包或交易所轉入，額度依入金位址入帳，不看付款人。
 
-**待決 A**：是否要求實名等級？選項：(1) 不要求；(2) 登入不要求，但儲值需 `kyc_level ≥ 2`，有助於洗錢防制；(3) 一律要求。
-
-**待決 B**：是否允許 CAFECA 的 AI 子錢包登入？它是獨立地址、沒有實名等級；若採待決 A 的 (3) 就會自動排除。
+- 不要求實名等級：登入與儲值都不檢查 `kyc_level`，也不請求任何實名資料，`claims` 只要求 `handle`。
+- AI 子錢包不可登入。因為不檢查實名，改用兩道鏈上檢查排除：(1) 簽章前 20 bytes 的 validator 必須是 KeyringValidator（AI 子錢包的簽章來自 ChannelValidator）；(2) `ChannelManager.parentOf(account)` 必須為零位址（非零代表它是某人的通道帳戶）。合約位址取自錢包的 `/.well-known/cafeca-configuration`，實作時需確認其中包含 ChannelManager。
 
 **風險**：CAFECA 目前部署在 Boltchain 測試網（chainId 8018），AIHub 正式上線時程受 CAFECA 錢包正式網域與主網時程牽動。
 
@@ -72,7 +72,7 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 - 端點：`POST /v1/chat/completions`（含 SSE 串流）、`GET /v1/models`。之後擴充 embeddings、圖像、Anthropic Messages 相容端點。
 - 模型命名採 `provider/model`，與 OpenRouter 習慣一致，既有 SDK 改 base URL 即可使用。
 - API Key：格式 `sk-aihub-…`，只在建立時顯示一次，資料庫只存雜湊；每把 Key 可設額度上限、速率限制、可停用。
-- 上游金鑰以 KMS 加密保存；支援同模型多把上游金鑰的備援與重試。
+- 上游金鑰以主金鑰加密後存入資料庫（Caloud 上沒有雲端 KMS，主金鑰由環境變數注入）；支援同模型多把上游金鑰的備援與重試。
 - 用量以上游回傳的 usage 為準；串流中斷時以已送出的 token 估算結算。
 
 **待確認**：三家上游的商業條款是否允許轉售 API 存取，需逐家確認（可能要另簽協議或走雲端經銷管道）。
@@ -85,7 +85,7 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 - 請求流程：依 `max_tokens` 預扣上限 → 轉發 → 依實際用量結算、退回差額。餘額不足回 402。
 - 額度不可退款、不可提領，需在服務條款與儲值頁明示。
 
-**待決 C**：手續費率（草案暫定 5%，可由設定調整），以及 100 USD 門檻以內扣前的入金金額計算（建議）。
+手續費 5%，由入金內扣：轉入 100 USD 入帳 95 USD 額度。100 USD 門檻以內扣前的入金金額計算。費率存在後端設定中，調整時只影響之後的入金。
 
 ## 7. Solana 入金程式（`aihub-deposit`）
 
@@ -124,7 +124,18 @@ Vault 位址由 CAFECA `account` 決定性衍生，任何人都能重算並驗�
 - 官方 mint 位址由發行方文件核對後寫入 Config，其他代幣一律忽略。
 - 程式上主網前需外部審計；升級權限交給多簽，穩定後考慮凍結。
 
-**待決 D**：管理者多簽與金庫的保管方式（例如 Squads 多簽、簽署人與門檻）。
+### 多簽與金庫（建議）
+
+| 角色 | 建議 | 說明 |
+| --- | --- | --- |
+| 金庫 | Squads 多簽，起步 2-of-3 | 三位簽署人各持一支硬體錢包，分屬不同人；團隊擴大後升為 3-of-5 |
+| 程式升級權限 | 同一個多簽，加 48 小時時間鎖 | 審計並穩定運行後考慮凍結升級 |
+| Config 管理者 | 同一個多簽 | 變更金庫位址同樣受時間鎖限制，給監控留反應時間 |
+| 操作金鑰 | chain-worker 持有的熱金鑰 | 只付交易費與租金，餘額維持少量 SOL，無資金控制權 |
+
+金庫的穩定幣需定期換成法幣支付上游帳單，出金流程（由誰發起、經哪個交易所、帳務如何認列）需與財務另訂。
+
+**待決**：三位簽署人名單。
 
 ## 8. 資料模型（初稿）
 
@@ -132,16 +143,16 @@ Vault 位址由 CAFECA `account` 決定性衍生，任何人都能重算並驗�
 
 ## 9. 安全與法遵
 
-- 上游金鑰經 KMS 加密；chain-worker 的操作金鑰只有付費用途，資金控制權在多簽。
+- 上游金鑰以主金鑰加密保存；chain-worker 的操作金鑰只有付費用途，資金控制權在多簽。
 - 濫用防護：每 Key／每帳號速率限制、單次請求成本上限、異常用量告警。
 - 預設不保存請求與回應內容，只存計量中繼資料。
-- 法遵：收取穩定幣作為服務對價，可能涉及台灣虛擬資產服務相關規範、洗錢防制與稅務認列，需由法務／會計確認（本文件不構成法律意見）。CAFECA 的鏈上實名等級可作為洗錢防制的依據之一。
+- 法遵：收取穩定幣作為服務對價，可能涉及台灣虛擬資產服務相關規範、洗錢防制與稅務認列，需由法務／會計確認（本文件不構成法律意見）。目前決定不要求實名，法務若認定需要客戶審查，可改為儲值時要求 CAFECA 鏈上實名等級，登入流程不必重做。
 
 ## 10. 里程碑
 
 | 階段 | 內容 |
 | --- | --- |
-| M0 | Monorepo 骨架、CI、Docker Compose（Postgres、Redis）、DB schema |
+| M0 | Monorepo 骨架、CI（建置映像並推送到 registry）、Docker Compose、DB schema、在 Caloud 部署出一個空殼服務 |
 | M1 | Sign in with CAFECA（Boltchain 測試網）、API Key 管理 |
 | M2 | 閘道：一家上游的 chat completions + 串流、計量與扣款（先以手動加值測試） |
 | M3 | `aihub-deposit` 程式與 chain-worker，在 Solana devnet 跑通配址、入金、歸集、入帳 |
@@ -152,11 +163,35 @@ Vault 位址由 CAFECA `account` 決定性衍生，任何人都能重算並驗�
 
 CAFECA 已有支出通道（ChannelValidator）與 x402 商家購買流程。日後可評估讓使用者或 AI 代理直接以 CAFECA 支出通道支付 AIHub 用量，作為 Solana 儲值以外的第二條付款路徑。
 
-## 12. 待決事項總表
+## 12. 部署（Caloud）
 
-- A：是否要求實名等級（不要求／儲值時要求／一律要求）
-- B：是否允許 AI 子錢包登入
-- C：手續費率與門檻計算方式
-- D：多簽與金庫保管方式
-- E：Git repo 名稱（暫定 `CAFECA-IO/AIHub`）、公開或私有、授權條款
-- F：部署環境
+Caloud 以上傳 docker compose 檔的方式部署，流量經它的反向代理轉發到 `service:port`。它的 compose 安全政策對 AIHub 的影響：
+
+| Caloud 規則 | AIHub 的對應做法 |
+| --- | --- |
+| 禁止 `build`，每個 service 必須有 `image` | CI 建置 `web`、`gateway`、`chain-worker` 映像並推送到 registry，compose 只引用映像標籤 |
+| 禁止 `ports` | 不對主機開 port；`web` 與 `gateway` 各綁一個網域（例如主控台與 `api.` 子網域） |
+| 禁止 `env_file` 與主機路徑掛載，只允許具名 volume | 設定全走 `environment`；Postgres 與 Redis 作為同一個 compose 內的 service，資料放具名 volume |
+| 每個 service 記憶體上限 1 GB、程序數 512 | 服務保持精簡；Postgres 需調整設定以符合上限 |
+
+已確認：
+
+- 私有映像：Caloud 可拉取私有 registry 的映像。
+- 機密：上游金鑰的主金鑰、資料庫密碼、Solana 操作金鑰在 Caloud 管理介面設定為加密環境變數，不寫入 compose 檔與 repo。
+- 備份：AIHub 自行排程備份。compose 內加一個備份 service，定期 `pg_dump`、加密後上傳到主機以外的物件儲存；每日一次、保留 30 天為起點，並定期演練還原。帳本可與鏈上 `Deposited` 事件對帳，入金紀錄即使遺失也能重建，但用量扣款紀錄只存在資料庫。
+
+待實測（M0）：
+
+- 串流：`gateway` 的 SSE 長連線經反向代理時不被緩衝、不被逾時切斷。M0 的空殼服務會附一個串流測試端點來驗證；若不通過，需請 Caloud 調整代理設定後才能進 M2。
+
+待評估：
+
+- 可用性：目前為單一主機，閘道停機即全站停機，上線前需評估可接受的停機時間。
+
+## 13. 待決事項總表
+
+- 多簽三位簽署人名單，以及金庫出金流程
+- Caloud 串流實測（M0）、備份的異地儲存位置、可接受的停機時間
+- 三家上游的轉售條款
+- CAFECA 主網時程
+- 入金位址顯示方式（待 devnet／主網實測）
