@@ -59,6 +59,12 @@ export default async function Dashboard() {
           <pre className="mt-3 overflow-x-auto rounded-lg bg-zinc-900 p-4 font-mono text-sm text-zinc-100 dark:bg-black">
             {`curl ${baseUrl}/chat/completions \\\n  -H "Authorization: Bearer sk-aihub-…" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model": "anthropic/claude-haiku-5-5", "max_tokens": 1024,\n       "messages": [{"role": "user", "content": "你好"}]}'`}
           </pre>
+          <p className="mt-4 text-sm text-zinc-600 dark:text-zinc-400">
+            也可以直接使用 Anthropic SDK（支援工具呼叫與提示快取）：把 base URL 設為 <code className="font-mono">{publicOrigin()}</code>，API key 填 AIHub 金鑰。
+          </p>
+          <pre className="mt-3 overflow-x-auto rounded-lg bg-zinc-900 p-4 font-mono text-sm text-zinc-100 dark:bg-black">
+            {`curl ${baseUrl}/messages \\\n  -H "x-api-key: sk-aihub-…" -H "anthropic-version: 2023-06-01" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model": "claude-haiku-5-5", "max_tokens": 1024,\n       "messages": [{"role": "user", "content": "你好"}]}'`}
+          </pre>
         </section>
 
         <section aria-labelledby="usage-heading">

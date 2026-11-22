@@ -70,7 +70,7 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 
 ## 5. API 閘道
 
-- 端點：`POST /v1/chat/completions`（含 SSE 串流）、`GET /v1/models`、`GET /v1/key`。
+- 端點：`POST /v1/chat/completions`（OpenAI 相容，含 SSE 串流）、`POST /v1/messages`（Anthropic 原生）、`GET /v1/models`、`GET /v1/key`。
 - 模型命名採 `provider/model`，與 OpenRouter 習慣一致，既有 SDK 改 base URL 即可使用。
 - API Key：格式 `sk-aihub-…`，只在建立時顯示一次，資料庫只存雜湊；每把 Key 可設花費上限（資料層已支援，主控台尚未提供設定）、可撤銷。
 - 模型目錄與上游原價放在程式碼（`packages/providers/src/catalog.ts`），不放資料庫：價格變動隨版本控管，部署即生效。
@@ -79,11 +79,13 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 
 已實作（M2）：Anthropic 的 Fable 5.2、Opus 5.5、Sonnet 5.5、Haiku 5.5；文字與圖片輸入、串流。
 
-M2 的已知限制與後續：
+Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/count_tokens` 原樣直通，可直接搭配 Anthropic SDK，工具呼叫、思考區塊、提示快取都能運作，計費沿用同一套預扣與結算。為避免出現沒有計價的費用，頂層欄位採允許清單，擋下伺服器端工具、`speed`、`inference_geo`、`service_tier`、`container`、`mcp_servers`、`context_management`。
 
-- **工具呼叫尚未支援**。Claude 5.5 系列的思考恆為開啟，且在工具呼叫的往返中必須把思考區塊原樣傳回上游；OpenAI 格式沒有欄位可以攜帶它。做法是由閘道以工具呼叫代號為鍵暫存思考區塊（Redis），下一輪請求時補回。
-- **建議加開 Anthropic 原生端點**（`POST /v1/messages` 直通）：使用 Anthropic SDK 的用戶端（含各種程式代理）會自己傳回思考區塊，工具、快取等功能都能原樣運作，計費沿用同一套。直通時需擋下會額外計費而目前未計價的選項（伺服器端工具、fast mode、`inference_geo`）。
-- 取樣參數（`temperature`、`top_p`）不轉發：Claude 5.5 系列會拒絕。
+已知限制與後續：
+
+- `/v1/chat/completions` 尚未支援工具呼叫。Claude 5.5 系列的思考恆為開啟，工具往返時必須把思考區塊原樣傳回上游，而 OpenAI 格式沒有欄位可帶；要支援需由閘道以工具呼叫代號為鍵暫存思考區塊（Redis）。需要工具時先使用原生端點。
+- 伺服器端工具（網頁搜尋每 1,000 次 10 美元等）與伺服器端壓縮尚未計價，所以未開放。
+- `/v1/chat/completions` 不轉發取樣參數（`temperature`、`top_p`）：Claude 5.5 系列會拒絕。
 - 尚未做速率限制（Redis 已部署但未使用）。
 
 **待確認**：三家上游的商業條款是否允許轉售 API 存取，需逐家確認（可能要另簽協議或走雲端經銷管道）。

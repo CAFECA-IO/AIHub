@@ -5,6 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import { streamSSE } from "hono/streaming";
 import { createChatHandler, listModels, type ChatDeps } from "./chat";
+import { anthropicError, createCountTokensHandler, createMessagesHandler } from "./messages";
 
 export interface ApiKeyInfo {
   id: string;
@@ -38,20 +39,26 @@ const microToUsd = (micro: bigint): number => Number(micro) / 1_000_000;
 export function createApp(deps: AppDeps = {}) {
   const app = new Hono<Env>();
 
-  /** 要求 Authorization: Bearer sk-aihub-… */
-  const requireApiKey = createMiddleware<Env>(async (c, next) => {
-    const header = c.req.header("authorization") ?? "";
-    const token = /^Bearer\s+(\S+)$/i.exec(header)?.[1];
-    const hash = token ? hashApiKey(token) : null;
-    const key = hash ? await deps.findApiKey?.(hash) : null;
-    if (!key) {
-      c.header("WWW-Authenticate", "Bearer");
-      return c.json(apiError("Invalid or missing API key.", "authentication_error", "invalid_api_key"), 401);
-    }
-    c.set("apiKey", key);
-    deps.onApiKeyUsed?.(key);
-    await next();
-  });
+  /**
+   * 要求 AIHub 金鑰：`Authorization: Bearer sk-aihub-…`，或 Anthropic SDK 使用的 `x-api-key: sk-aihub-…`。
+   * format 決定驗證失敗時的錯誤格式。
+   */
+  const requireKey = (format: "openai" | "anthropic") =>
+    createMiddleware<Env>(async (c, next) => {
+      const bearer = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+      const token = bearer ?? c.req.header("x-api-key");
+      const hash = token ? hashApiKey(token) : null;
+      const key = hash ? await deps.findApiKey?.(hash) : null;
+      if (!key) {
+        if (format === "anthropic") return c.json(anthropicError("authentication_error", "Invalid or missing API key."), 401);
+        c.header("WWW-Authenticate", "Bearer");
+        return c.json(apiError("Invalid or missing API key.", "authentication_error", "invalid_api_key"), 401);
+      }
+      c.set("apiKey", key);
+      deps.onApiKeyUsed?.(key);
+      await next();
+    });
+  const requireApiKey = requireKey("openai");
 
   // 存活檢查：程序有回應即可
   app.get("/healthz", (c) => c.json({ status: "ok" }));
@@ -77,6 +84,11 @@ export function createApp(deps: AppDeps = {}) {
       bodyLimit({ maxSize: 20 * 1024 * 1024, onError: (c) => c.json(apiError("Request body is too large (limit 20 MB).", "invalid_request_error", "request_too_large"), 413) }),
       chat,
     );
+
+    // Anthropic 原生端點：請求與回應原樣直通，可直接搭配 Anthropic SDK 使用
+    const messagesLimit = bodyLimit({ maxSize: 32 * 1024 * 1024, onError: (c) => c.json(anthropicError("request_too_large", "Request body is too large (limit 32 MB)."), 413) });
+    app.post("/v1/messages", requireKey("anthropic"), messagesLimit, createMessagesHandler({ ...deps.chat, getBalanceMicro: deps.getBalanceMicro ?? (async () => 0n) }));
+    app.post("/v1/messages/count_tokens", requireKey("anthropic"), messagesLimit, createCountTokensHandler(deps.chat));
   }
 
   // 目前這把金鑰的資訊與帳號餘額；也用來確認金鑰是否有效
