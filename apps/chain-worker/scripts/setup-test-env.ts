@@ -11,11 +11,8 @@
  *   MINT_TO、MINT_USD       選填：鑄造測試代幣給這個錢包，每種各 MINT_USD（預設 10000）
  *   NEW_ADMIN               選填：完成後提名這個位址為新的管理者（對方需自行 accept_admin）
  */
-import { findConfigPda, findTokenAccount, getInitializeInstruction, getProposeAdminInstruction } from "@aihub/solana";
-import { getCreateAccountInstruction } from "@solana-program/system";
-import { TOKEN_PROGRAM_ADDRESS, getCreateAssociatedTokenIdempotentInstruction, getInitializeMintInstruction, getMintSize, getMintToInstruction } from "@solana-program/token";
-import { address, generateKeyPairSigner, type Address, type Instruction } from "@solana/kit";
-import { DepositChain, loadOperator } from "../src/chain";
+import { MINT_SIZE, TOKEN_PROGRAM, assertAddress, createAccount, createTokenAccountIdempotent, deposit, findTokenAccount, generateKeypair, initializeMint, mintTo, parseKeypair, type Address, type Instruction } from "@aihub/solana";
+import { DepositChain } from "../src/chain";
 
 const need = (k: string) => {
   const v = process.env[k];
@@ -23,55 +20,55 @@ const need = (k: string) => {
   return v;
 };
 
-const authority = await loadOperator(need("AUTHORITY_KEY"));
-const chain = new DepositChain(need("SOLANA_RPC_URL"), address(need("AIHUB_DEPOSIT_PROGRAM")), authority);
-const treasury = address(need("TREASURY"));
+const authority = parseKeypair(need("AUTHORITY_KEY"));
+const chain = new DepositChain(need("SOLANA_RPC_URL"), assertAddress(need("AIHUB_DEPOSIT_PROGRAM")), authority);
+const treasury = assertAddress(need("TREASURY"));
 const minSweep = BigInt(process.env.MIN_SWEEP_USD ?? "100") * 1_000_000n;
 
 async function createMint(): Promise<Address> {
-  const mint = await generateKeyPairSigner();
-  const space = BigInt(getMintSize());
-  const rent = await chain.rpc.getMinimumBalanceForRentExemption(space).send();
-  await chain.send([
-    getCreateAccountInstruction({ payer: authority, newAccount: mint, lamports: rent, space, programAddress: TOKEN_PROGRAM_ADDRESS }),
-    getInitializeMintInstruction({ mint: mint.address, decimals: 6, mintAuthority: authority.address }),
-  ]);
+  const mint = generateKeypair();
+  const lamports = await chain.rpc.getMinimumBalanceForRentExemption(MINT_SIZE);
+  await chain.send(
+    [
+      createAccount({ payer: authority.address, newAccount: mint.address, lamports, space: MINT_SIZE, owner: TOKEN_PROGRAM }),
+      initializeMint({ mint: mint.address, decimals: 6, mintAuthority: authority.address }),
+    ],
+    [mint],
+  );
   return mint.address;
 }
 
-const existing = await chain.rpc.getAccountInfo(await findConfigPda(chain.program), { encoding: "base64" }).send();
 let usdt: Address;
 let usdc: Address;
-if (existing.value) {
-  const cfg = await chain.config();
-  ({ usdtMint: usdt, usdcMint: usdc } = cfg);
+if (await chain.rpc.getAccount(deposit.findConfigAddress(chain.program))) {
+  ({ usdtMint: usdt, usdcMint: usdc } = await chain.config());
   console.log("config already initialized; reusing its mints");
 } else {
   usdt = await createMint();
   usdc = await createMint();
-  await chain.send([await getInitializeInstruction({ program: chain.program, authority, treasury, usdtMint: usdt, usdcMint: usdc, minSweepAmount: minSweep })]);
+  await chain.send([deposit.initialize({ program: chain.program, authority: authority.address, treasury, usdtMint: usdt, usdcMint: usdc, minSweepAmount: minSweep })]);
   console.log("config initialized");
 }
 
 // 金庫錢包的代幣帳戶必須先存在，歸集才有目的地
-const ataIx = async (owner: Address, mint: Address) => getCreateAssociatedTokenIdempotentInstruction({ payer: authority, ata: await findTokenAccount(owner, mint), owner, mint });
-await chain.send([await ataIx(treasury, usdt), await ataIx(treasury, usdc)]);
+await chain.send([createTokenAccountIdempotent({ payer: authority.address, owner: treasury, mint: usdt }), createTokenAccountIdempotent({ payer: authority.address, owner: treasury, mint: usdc })]);
 
-const mintTo = process.env.MINT_TO ? address(process.env.MINT_TO) : null;
-if (mintTo) {
+const mintRecipient = process.env.MINT_TO ? assertAddress(process.env.MINT_TO) : null;
+if (mintRecipient) {
   const amount = BigInt(process.env.MINT_USD ?? "10000") * 1_000_000n;
   const ixs: Instruction[] = [];
   for (const mint of [usdt, usdc]) {
-    ixs.push(await ataIx(mintTo, mint), getMintToInstruction({ mint, token: await findTokenAccount(mintTo, mint), mintAuthority: authority, amount }));
+    ixs.push(createTokenAccountIdempotent({ payer: authority.address, owner: mintRecipient, mint }), mintTo({ mint, tokenAccount: findTokenAccount(mintRecipient, mint), mintAuthority: authority.address, amount }));
   }
   await chain.send(ixs);
-  console.log(`minted ${amount / 1_000_000n} test USDT and USDC to ${mintTo}`);
+  console.log(`minted ${amount / 1_000_000n} test USDT and USDC to ${mintRecipient}`);
 }
 
 if (process.env.NEW_ADMIN) {
-  await chain.send([await getProposeAdminInstruction({ program: chain.program, admin: authority, newAdmin: address(process.env.NEW_ADMIN) })]);
-  console.log(`proposed ${process.env.NEW_ADMIN} as the new admin (they must call accept_admin)`);
+  const newAdmin = assertAddress(process.env.NEW_ADMIN);
+  await chain.send([deposit.proposeAdmin({ program: chain.program, admin: authority.address, newAdmin })]);
+  console.log(`proposed ${newAdmin} as the new admin (they must call accept_admin)`);
 }
 
 const cfg = await chain.config();
-console.log(JSON.stringify({ program: chain.program, config: await findConfigPda(chain.program), admin: cfg.admin, treasury: cfg.treasury, usdtMint: cfg.usdtMint, usdcMint: cfg.usdcMint, minSweepUsd: Number(cfg.minSweepAmount / 1_000_000n) }, null, 2));
+console.log(JSON.stringify({ program: chain.program, config: deposit.findConfigAddress(chain.program), admin: cfg.admin, treasury: cfg.treasury, usdtMint: cfg.usdtMint, usdcMint: cfg.usdcMint, minSweepUsd: Number(cfg.minSweepAmount / 1_000_000n) }, null, 2));

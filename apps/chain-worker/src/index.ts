@@ -1,6 +1,6 @@
 import { createDb } from "@aihub/db";
-import { address } from "@solana/kit";
-import { DepositChain, loadOperator } from "./chain";
+import { assertAddress, parseKeypair } from "@aihub/solana";
+import { DepositChain } from "./chain";
 import { DepositWorker } from "./worker";
 
 const env = process.env;
@@ -25,8 +25,8 @@ if (missing.length > 0) {
   try {
     const cluster = env.SOLANA_CLUSTER ?? "devnet";
     const rpcUrl = env.SOLANA_RPC_URL ?? (cluster === "mainnet-beta" ? "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com");
-    const operator = await loadOperator(env.SOLANA_OPERATOR_KEY!);
-    const chain = new DepositChain(rpcUrl, address(env.AIHUB_DEPOSIT_PROGRAM!), operator);
+    const operator = parseKeypair(env.SOLANA_OPERATOR_KEY!);
+    const chain = new DepositChain(rpcUrl, assertAddress(env.AIHUB_DEPOSIT_PROGRAM!), operator);
     const { db, close } = createDb(env.DATABASE_URL!, { max: 3 });
     closeDb = close;
     const worker = new DepositWorker(db, chain, cluster);

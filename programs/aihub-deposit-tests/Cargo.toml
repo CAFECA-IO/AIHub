@@ -1,0 +1,22 @@
+[package]
+name = "aihub-deposit-tests"
+version = "0.1.0"
+description = "aihub-deposit 的程式測試：在 LiteSVM（行程內的 Solana 執行環境）執行編譯後的程式"
+edition = "2021"
+publish = false
+
+# 測試放在獨立的 crate，讓測試工具的相依不影響鏈上程式的相依與鎖定檔
+[dev-dependencies]
+aihub-deposit = { path = "../aihub-deposit", features = ["no-entrypoint"] }
+anchor-lang = { version = "=1.2.2", features = ["event-cpi"] }
+litesvm = "0.18"
+solana-account = "4"
+solana-address = "2"
+solana-clock = "3"
+solana-instruction = "3"
+solana-keypair = "3"
+solana-message = "4"
+solana-signer = "3"
+solana-transaction = "4"
+
+[workspace]

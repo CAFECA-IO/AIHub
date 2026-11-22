@@ -14,7 +14,7 @@
     "db:generate": "pnpm --filter @aihub/db generate",
     "db:migrate": "pnpm --filter @aihub/db migrate",
     "program:build": "cd programs/aihub-deposit && cargo-build-sbf",
-    "program:test": "pnpm program:build && pnpm --filter @aihub/solana test"
+    "program:test": "pnpm program:build && cd programs/aihub-deposit-tests && cargo test"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

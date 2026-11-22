@@ -12,11 +12,6 @@
   "dependencies": {
     "@aihub/billing": "workspace:*",
     "@aihub/db": "workspace:*",
-    "@aihub/solana": "workspace:*",
-    "@solana-program/token": "^0.18.0",
-    "@solana/kit": "^8.6.0"
-  },
-  "devDependencies": {
-    "@solana-program/system": "^0.16.0"
+    "@aihub/solana": "workspace:*"
   }
 }

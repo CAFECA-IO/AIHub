@@ -106,7 +106,9 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 
 ## 7. Solana 入金程式（`aihub-deposit`）
 
-以 Anchor 1.2 撰寫，已實作並有 15 個在本機模擬鏈上執行的測試；**尚未審計**。
+以 Anchor 1.2 撰寫，已實作並有 15 個 Rust 測試（在 LiteSVM 執行編譯後的程式）；**尚未審計**。
+
+後端不使用任何第三方 Solana JS 套件：base58、PDA 衍生、交易序列化與簽署、JSON-RPC 都在 `packages/solana` 以 Node 內建模組實作。
 
 ### 帳戶
 

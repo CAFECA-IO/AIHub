@@ -1,7 +1,6 @@
 import { depositFeeMicro } from "@aihub/billing";
 import { creditDeposit, getChainState, listOpenVaults, listUnopenedVaults, markVaultOpened, setChainState, updateVaultPending, type Db } from "@aihub/db";
-import { accountIdBytes, type DepositConfig } from "@aihub/solana";
-import type { Address } from "@solana/kit";
+import { deposit, type Address, type DepositConfig } from "@aihub/solana";
 import type { DepositChain } from "./chain";
 
 const CURSOR_KEY = "deposit_cursor";
@@ -51,7 +50,7 @@ export class DepositWorker {
     const cfg = await this.config();
     let n = 0;
     for (const { account } of await listUnopenedVaults(this.db)) {
-      const v = await this.chain.openVault(accountIdBytes(account), cfg);
+      const v = await this.chain.openVault(deposit.accountIdBytes(account), cfg);
       await markVaultOpened(this.db, { account, vaultAddress: v.vault, usdtTokenAccount: v.usdt, usdcTokenAccount: v.usdc });
       log("vault_opened", { account, usdt: v.usdt, usdc: v.usdc });
       n += 1;
@@ -74,7 +73,7 @@ export class DepositWorker {
       for (const [symbol, mint, amount] of [["USDT", cfg.usdtMint, usdt], ["USDC", cfg.usdcMint, usdc]] as const) {
         if (amount === 0n || amount < cfg.minSweepAmount) continue;
         try {
-          const signature = await this.chain.sweep(accountIdBytes(v.account), mint, cfg);
+          const signature = await this.chain.sweep(deposit.accountIdBytes(v.account), mint, cfg);
           log("sweep_sent", { account: v.account, symbol, amount, signature });
           swept += 1;
         } catch (e) {
@@ -93,7 +92,7 @@ export class DepositWorker {
     const symbols = new Map<string, string>([[cfg.usdtMint, "USDT"], [cfg.usdcMint, "USDC"]]);
     const cursor = await getChainState(this.db, CURSOR_KEY);
     let credited = 0;
-    for (const tx of await this.chain.transactionsSince(cursor)) {
+    for await (const tx of this.chain.transactionsSince(cursor)) {
       for (const ev of tx.events) {
         const symbol = symbols.get(ev.mint);
         if (!symbol) {

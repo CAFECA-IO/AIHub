@@ -24,15 +24,10 @@ jobs:
       - run: pnpm build
 
   program:
-    # 編譯入金程式，並在本機模擬鏈上執行程式測試
+    # 編譯入金程式，並在 LiteSVM（行程內的 Solana 執行環境）執行程式測試
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
       - name: Install Solana toolchain
         run: |
           mkdir -p "$HOME/solana"
@@ -45,6 +40,11 @@ jobs:
             ~/.cargo/git
             ~/.cache/solana
             programs/aihub-deposit/target
-          key: program-${{ hashFiles('programs/aihub-deposit/Cargo.lock') }}
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm program:test
+            programs/aihub-deposit-tests/target
+          key: program-${{ hashFiles('programs/*/Cargo.lock') }}
+      - name: Build program
+        working-directory: programs/aihub-deposit
+        run: cargo-build-sbf
+      - name: Test program
+        working-directory: programs/aihub-deposit-tests
+        run: cargo test

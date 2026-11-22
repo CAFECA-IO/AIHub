@@ -13,7 +13,8 @@
 | `packages/auth` | Sign in with CAFECA 驗證、nonce／session／金鑰工具 | 已實作 |
 | `apps/chain-worker` | Solana 入金：建立金庫代幣帳戶、歸集、依鏈上事件入帳 | 已實作 |
 | `programs/aihub-deposit` | Solana 鏈上程式（Anchor）：金庫 PDA 與歸集 | 已實作，未審計 |
-| `packages/solana` | 入金程式的用戶端（位址衍生、指令、事件解碼）與程式測試 | 已實作 |
+| `programs/aihub-deposit-tests` | 程式測試（Rust，在 LiteSVM 執行編譯後的程式） | 15 個測試 |
+| `packages/solana` | 自行實作的 Solana 用戶端（base58、PDA 衍生、交易簽署、JSON-RPC）與入金程式的指令、事件解碼；不依賴第三方 Solana 套件 | 已實作 |
 | `packages/db` | Drizzle schema 與 migration | 初版 schema |
 | `packages/billing` | 儲值手續費與門檻、依價格級距計算成本 | 已實作 |
 | `packages/providers` | 模型目錄與上游原價、OpenAI ↔ Anthropic 轉換 | Anthropic 已實作 |
@@ -135,18 +136,35 @@ const client = new Anthropic({ apiKey: "sk-aihub-…", baseURL: "https://<專案
 - 變更金庫錢包要等 48 小時才生效；管理權移交需要對方自己簽名接受。
 - **程式尚未經過外部審計，不可部署到主網。**
 
+### 不使用第三方 Solana JS 套件
+
+repo 內沒有 `@solana/web3.js`、`@solana/kit`、`@solana-program/*` 這類套件。chain-worker 需要的功能都在 `packages/solana` 以 Node 內建模組實作，只涵蓋本專案用得到的部分：
+
+| 功能 | 實作 |
+| --- | --- |
+| base58 | `base58.ts` |
+| Ed25519 金鑰與簽章 | `ed25519.ts`，使用 `node:crypto` |
+| 判斷位址是否在曲線上（衍生 PDA 所必需） | `ed25519.ts`，以 BigInt 實作，做法同 Solana 所用的 curve25519-dalek |
+| PDA 與關聯代幣帳戶位址 | `address.ts` |
+| 交易序列化與簽署（legacy 格式） | `transaction.ts` |
+| JSON-RPC（以 `fetch` 呼叫，含限流重試） | `rpc.ts` |
+| 系統程式、SPL Token、ATA 程式的指令 | `programs.ts` |
+
+正確性的依據：PDA 衍生在移除參考套件前與它比對過 3,000 組隨機輸入，其中 40 組（含需要往下找多次 bump 的情況）留作固定測試向量；其餘測試使用實際從鏈上取得的位址、設定帳戶與事件資料。交易格式則以本機 validator 的端到端流程驗證。
+
 ### 開發與測試
 
 需要 Rust 與 Solana 工具鏈（`cargo-build-sbf`）。
 
 ```bash
 pnpm program:build    # 編譯成 programs/aihub-deposit/target/deploy/aihub_deposit.so
-pnpm program:test     # 編譯後在 LiteSVM（本機模擬鏈）執行 15 個程式測試
+pnpm program:test     # 編譯後執行 15 個 Rust 程式測試（programs/aihub-deposit-tests）
+pnpm test             # 其餘測試，含 packages/solana 的 17 個用戶端測試；不需要 Solana 工具鏈
 ```
 
-沒有編譯產物時，`pnpm test` 會略過程式測試。`programs/aihub-deposit/target/` 內含程式的金鑰，已列入 `.gitignore`。
+程式測試放在獨立的 crate，測試工具的相依不會影響鏈上程式的相依與鎖定檔。`target/` 內含程式的金鑰，已列入 `.gitignore`。
 
-目前 `declare_id!` 是開發用的臨時程式 ID。正式部署前要換成由部署者保管的金鑰所對應的位址，並同步修改 `packages/solana/src/program.test.ts`。
+目前 `declare_id!` 是開發用的臨時程式 ID。正式部署前要換成由部署者保管的金鑰所對應的位址。
 
 ### 部署到 devnet
 
@@ -163,6 +181,10 @@ AUTHORITY_KEY="$(cat <部署者金鑰檔>)" TREASURY=<金庫錢包> MINT_TO=<要
 
 # 3. 產生操作金鑰（只印在終端機上），並轉一些 SOL 給它付交易費與租金
 pnpm --filter @aihub/chain-worker exec tsx scripts/new-keypair.ts
+
+# 選用：從自己的錢包轉測試代幣到入金位址，模擬使用者入金
+SOLANA_RPC_URL=https://api.devnet.solana.com FROM_KEY="$(cat <錢包金鑰檔>)" MINT=<mint> TO=<入金位址> AMOUNT_USD=120 \
+  pnpm --filter @aihub/chain-worker exec tsx scripts/send-test-tokens.ts
 ```
 
 接著在 Caloud 專案變數設定 `AIHUB_DEPOSIT_PROGRAM`、`SOLANA_OPERATOR_KEY`（秘密變數）、`SOLANA_CLUSTER=devnet`。三項都設定後 chain-worker 才會啟動入金流程；缺少或格式錯誤時它只待命並把原因寫進日誌，不會反覆重啟。
