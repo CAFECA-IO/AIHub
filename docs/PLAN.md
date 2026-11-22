@@ -183,7 +183,7 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 | M0 | Monorepo 骨架、CI、Dockerfile、`.caloud/` 設定、DB schema、在 Caloud 部署出一個空殼服務 |
 | M1 | Sign in with CAFECA（Boltchain 測試網）、API Key 管理 |
 | M2 | 閘道：一家上游的 chat completions + 串流、計量與扣款（先以手動加值測試） |
-| M3 | `aihub-deposit` 程式與 chain-worker（已完成，並在本機 validator 跑通配址、入金、歸集、入帳）；部署到 devnet 實測（待辦） |
+| M3 | `aihub-deposit` 程式與 chain-worker（已完成）；已部署到 devnet 並以測試帳號跑通配址、入金、歸集、入帳；主控台與真實錢包的實測待辦 |
 | M4 | 主控台：餘額、儲值頁、用量報表；補齊另外兩家上游 |
 | M5 | 程式審計、主網部署、監控、對帳報表、壓測 |
 

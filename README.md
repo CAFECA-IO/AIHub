@@ -2,7 +2,7 @@
 
 以單一 API Key 使用多家 AI 模型的聚合閘道（參考 OpenRouter）。以 CAFECA 數位身分登入，並以 Solana 上的 USDT / USDC 儲值使用額度。
 
-完整規劃見 [docs/PLAN.md](docs/PLAN.md)。目前進度：**M3（Solana 入金）程式與後端已完成，尚未部署到 devnet**。部署前主控台顯示「儲值功能尚未開放」，額度仍可由管理者手動加值。
+完整規劃見 [docs/PLAN.md](docs/PLAN.md)。目前進度：**M3（Solana 入金）已部署到 devnet**。在 Caloud 設定入金相關的專案變數後即可測試；設定前主控台顯示「儲值功能尚未開放」。
 
 ## 專案結構
 
@@ -165,6 +165,23 @@ pnpm test             # 其餘測試，含 packages/solana 的 17 個用戶端�
 程式測試放在獨立的 crate，測試工具的相依不會影響鏈上程式的相依與鎖定檔。`target/` 內含程式的金鑰，已列入 `.gitignore`。
 
 目前 `declare_id!` 是開發用的臨時程式 ID。正式部署前要換成由部署者保管的金鑰所對應的位址。
+
+### 目前的 devnet 部署
+
+| 項目 | 值 |
+| --- | --- |
+| 程式 ID（開發用臨時 ID） | `5ZespQccYY2WqxRkdC53YW4JL8KXVomeS9yGGFWjeMAw` |
+| 設定帳戶 | `6ZFeMCDERQTmRwwgNCF293LXpXFXerGyyQTkCRgBRQmG` |
+| 測試 USDT 的 mint | `3qeQr9MnpH8pRj55gGGmFLWAG7s1hxgvRH2q8dGBz1QT` |
+| 測試 USDC 的 mint | `95zXQptmJqfvUGDqBEwDUxLsJuZSHt67jfzrjarZeJxZ` |
+| 金庫錢包、程式升級權限、測試代幣鑄造權限 | `8rr2THSeoq3Lp44ZGHJzp5KDLiJWggHs4aEUZs3VN3pq` |
+| 最低歸集金額 | 100 |
+
+兩個測試代幣是自建的，不是 Circle 或 Tether 在 devnet 的代幣。
+
+管理者目前仍是部署時使用的臨時金鑰（已不保留），並已提名 `8rr2…N3pq` 為新管理者。暫停、調整門檻、變更金庫、關閉空帳戶這些管理功能，要等 `8rr2…N3pq` 執行 `scripts/accept-admin.ts` 接受後才能使用；歸集與入帳不受影響。
+
+部署時已用帳號 `0x0000000000000000000000000000000000000001` 做過一次 120 測試 USDC 的入金驗證。chain-worker 第一次啟動時會掃到這筆事件，在資料庫建立這個帳號並入帳 114 額度；它無法登入，可以忽略。
 
 ### 部署到 devnet
 
