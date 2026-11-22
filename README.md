@@ -2,7 +2,7 @@
 
 以單一 API Key 使用多家 AI 模型的聚合閘道（參考 OpenRouter）。以 CAFECA 數位身分登入，並以 Solana 上的 USDT / USDC 儲值使用額度。
 
-完整規劃見 [docs/PLAN.md](docs/PLAN.md)。目前進度：**M2（Anthropic 模型呼叫與計量扣款，含原生端點）**。鏈上儲值（M3）尚未實作，額度暫由管理者手動加值。
+完整規劃見 [docs/PLAN.md](docs/PLAN.md)。目前進度：**M3（Solana 入金）程式與後端已完成，尚未部署到 devnet**。部署前主控台顯示「儲值功能尚未開放」，額度仍可由管理者手動加值。
 
 ## 專案結構
 
@@ -11,14 +11,15 @@
 | `apps/gateway` | 對外 API（Hono）：`/v1/chat/completions`、`/v1/messages`、`/v1/models`、`/v1/key` | Anthropic 已接上 |
 | `apps/web` | 主控台（Next.js）：CAFECA 登入、API 金鑰管理；並把 `/v1/*` 轉發到 gateway | 已實作 |
 | `packages/auth` | Sign in with CAFECA 驗證、nonce／session／金鑰工具 | 已實作 |
-| `apps/chain-worker` | Solana 入金監聽與歸集 | M0 空殼（只有心跳） |
+| `apps/chain-worker` | Solana 入金：建立金庫代幣帳戶、歸集、依鏈上事件入帳 | 已實作 |
+| `programs/aihub-deposit` | Solana 鏈上程式（Anchor）：金庫 PDA 與歸集 | 已實作，未審計 |
+| `packages/solana` | 入金程式的用戶端（位址衍生、指令、事件解碼）與程式測試 | 已實作 |
 | `packages/db` | Drizzle schema 與 migration | 初版 schema |
 | `packages/billing` | 儲值手續費與門檻、依價格級距計算成本 | 已實作 |
 | `packages/providers` | 模型目錄與上游原價、OpenAI ↔ Anthropic 轉換 | Anthropic 已實作 |
 | `deploy/` | 本機開發用的 compose 檔 | |
 | `.caloud/` | Caloud 部署與驗證設定 | |
 
-之後的里程碑會加入 `programs/aihub-deposit`（M3）。
 
 ## 開發
 
@@ -116,4 +117,55 @@ const client = new Anthropic({ apiKey: "sk-aihub-…", baseURL: "https://<專案
 5. gateway 異常中止而停在「進行中」的請求，30 分鐘後自動全額退回預扣。
 
 每筆呼叫在帳本留下兩筆分錄（預扣、結算），餘額一律由帳本加總而來。請求與回應的內容不會保存，只記錄模型、token 數、成本與延遲。
+
+## Solana 入金
+
+### 運作方式
+
+1. 使用者在主控台按「取得入金位址」。chain-worker 以使用者的 CAFECA 身分地址衍生金庫 PDA，在鏈上為它建立 USDT 與 USDC 兩個代幣帳戶，主控台顯示這兩個位址。金庫沒有私鑰。
+2. 使用者把代幣轉進對應的位址。chain-worker 每 20 秒檢查餘額，未達最低儲值金額時顯示為「已到帳、待入帳」。
+3. 某個代幣的餘額達到門檻時，chain-worker 送出 `sweep`：程式把全額轉到設定中的金庫錢包，並發出 `Deposited` 事件。
+4. 交易 finalized 後，chain-worker 從程式的交易紀錄讀出事件並入帳：帳本記一筆入金全額、一筆 5% 手續費。以（交易簽章, 事件位置）去重，重複處理不會重複入帳。
+
+安全性質：
+
+- `sweep` 任何人都能呼叫，但目的地只能是鏈上設定的金庫錢包，所以操作金鑰外洩也無法盜走資金。入帳以程式的交易紀錄為準，別人代為歸集一樣會入帳。
+- 事件以自我 CPI 發出，需要只有本程式簽得出的位址，無法偽造，也不會像日誌一樣被截斷。
+- 初始化只有程式的升級權限持有者能做；兩個代幣的 mint 之後不可更改。
+- 變更金庫錢包要等 48 小時才生效；管理權移交需要對方自己簽名接受。
+- **程式尚未經過外部審計，不可部署到主網。**
+
+### 開發與測試
+
+需要 Rust 與 Solana 工具鏈（`cargo-build-sbf`）。
+
+```bash
+pnpm program:build    # 編譯成 programs/aihub-deposit/target/deploy/aihub_deposit.so
+pnpm program:test     # 編譯後在 LiteSVM（本機模擬鏈）執行 15 個程式測試
+```
+
+沒有編譯產物時，`pnpm test` 會略過程式測試。`programs/aihub-deposit/target/` 內含程式的金鑰，已列入 `.gitignore`。
+
+目前 `declare_id!` 是開發用的臨時程式 ID。正式部署前要換成由部署者保管的金鑰所對應的位址，並同步修改 `packages/solana/src/program.test.ts`。
+
+### 部署到 devnet
+
+```bash
+# 1. 部署程式（部署者成為升級權限持有者；需要約 3 SOL，部署完成後大部分會退回）
+solana program deploy -u devnet \
+  --program-id programs/aihub-deposit/target/deploy/aihub_deposit-keypair.json \
+  programs/aihub-deposit/target/deploy/aihub_deposit.so
+
+# 2. 建立測試代幣、初始化設定、建立金庫錢包的代幣帳戶，並鑄測試代幣給自己
+SOLANA_RPC_URL=https://api.devnet.solana.com AIHUB_DEPOSIT_PROGRAM=<程式 ID> \
+AUTHORITY_KEY="$(cat <部署者金鑰檔>)" TREASURY=<金庫錢包> MINT_TO=<要拿測試代幣的錢包> \
+  pnpm --filter @aihub/chain-worker exec tsx scripts/setup-test-env.ts
+
+# 3. 產生操作金鑰（只印在終端機上），並轉一些 SOL 給它付交易費與租金
+pnpm --filter @aihub/chain-worker exec tsx scripts/new-keypair.ts
+```
+
+接著在 Caloud 專案變數設定 `AIHUB_DEPOSIT_PROGRAM`、`SOLANA_OPERATOR_KEY`（秘密變數）、`SOLANA_CLUSTER=devnet`。三項都設定後 chain-worker 才會啟動入金流程；缺少或格式錯誤時它只待命並把原因寫進日誌，不會反覆重啟。
+
+每開一個金庫，操作金鑰要付兩個代幣帳戶的租金（合計約 0.003 SOL，之後可由管理者關閉空帳戶收回），每次歸集付一筆交易費。
 

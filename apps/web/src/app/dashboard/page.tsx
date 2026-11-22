@@ -1,6 +1,7 @@
 import { getBalanceMicro, listRecentRequests } from "@aihub/db";
 import { redirect } from "next/navigation";
 import { AdminCredit } from "@/components/AdminCredit";
+import { DepositPanel } from "@/components/DepositPanel";
 import { KeysPanel } from "@/components/KeysPanel";
 import { LogoutButton } from "@/components/LogoutButton";
 import { isAdmin } from "@/server/admin";
@@ -40,8 +41,10 @@ export default async function Dashboard() {
             可用額度
           </h2>
           <p className="mt-1 text-3xl font-semibold tabular-nums">{usd(balance)}</p>
-          <p className="mt-2 text-sm text-zinc-500">儲值功能即將開放。模型用量依上游原價從額度扣除。</p>
+          <p className="mt-2 text-sm text-zinc-500">模型用量依上游原價從額度扣除。</p>
         </section>
+
+        <DepositPanel />
 
         <KeysPanel canCreate={!s.recoveryPending} />
 

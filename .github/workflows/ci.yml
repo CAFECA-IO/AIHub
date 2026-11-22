@@ -22,3 +22,29 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+
+  program:
+    # 編譯入金程式，並在本機模擬鏈上執行程式測試
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install Solana toolchain
+        run: |
+          mkdir -p "$HOME/solana"
+          curl -sSfL https://release.anza.xyz/stable/solana-release-x86_64-unknown-linux-gnu.tar.bz2 | tar xj -C "$HOME/solana"
+          echo "$HOME/solana/solana-release/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/solana
+            programs/aihub-deposit/target
+          key: program-${{ hashFiles('programs/aihub-deposit/Cargo.lock') }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm program:test

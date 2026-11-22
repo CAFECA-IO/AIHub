@@ -10,3 +10,7 @@ next-env.d.ts
 !.env.example
 *.log
 .DS_Store
+
+# Rust／Solana 建置產物（含程式金鑰，不可提交）
+target/
+test-ledger/

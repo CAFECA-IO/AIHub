@@ -66,18 +66,36 @@ export const apiKeys = pgTable(
   (t) => [uniqueIndex("api_keys_key_hash_uq").on(t.keyHash), index("api_keys_account_idx").on(t.account)],
 );
 
-/** 每位使用者在 aihub-deposit 程式下的入金金庫（PDA） */
+/**
+ * 每位使用者在 aihub-deposit 程式下的入金金庫。
+ * 使用者在主控台要求入金位址時建立這一列；chain-worker 在鏈上建好代幣帳戶後填入位址與 opened_at。
+ */
 export const vaults = pgTable(
   "vaults",
   {
     account: text("account").primaryKey().references(() => users.account),
-    vaultAddress: text("vault_address").notNull(),
-    usdtTokenAccount: text("usdt_token_account").notNull(),
-    usdcTokenAccount: text("usdc_token_account").notNull(),
-    openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    /** 金庫 PDA（代幣帳戶的擁有者） */
+    vaultAddress: text("vault_address"),
+    /** 使用者轉入 USDT／USDC 的代幣帳戶位址 */
+    usdtTokenAccount: text("usdt_token_account"),
+    usdcTokenAccount: text("usdc_token_account"),
+    /** 鏈上代幣帳戶建立完成的時間；null 表示尚未就緒 */
+    openedAt: timestamp("opened_at", { withTimezone: true }),
+    /** 已到帳但尚未歸集入帳的餘額（低於最低儲值門檻時會停在這裡） */
+    pendingUsdtMicro: micro("pending_usdt_micro").notNull().default(sql`0`),
+    pendingUsdcMicro: micro("pending_usdc_micro").notNull().default(sql`0`),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
   },
   (t) => [uniqueIndex("vaults_vault_address_uq").on(t.vaultAddress)],
 );
+
+/** chain-worker 的處理進度與鏈上設定快照（供主控台顯示，不需要自己連 RPC） */
+export const chainState = pgTable("chain_state", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 /** 已 finalized 的歸集事件（Deposited），一筆事件入帳一次 */
 export const deposits = pgTable(
@@ -86,6 +104,8 @@ export const deposits = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     account: text("account").notNull().references(() => users.account),
     mint: text("mint").notNull(),
+    /** USDT 或 USDC */
+    symbol: text("symbol").notNull(),
     grossMicro: micro("gross_micro").notNull(),
     feeMicro: micro("fee_micro").notNull(),
     creditMicro: micro("credit_micro").notNull(),

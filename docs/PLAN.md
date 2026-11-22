@@ -99,47 +99,56 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 - 價格支援級距（例如 Haiku 5.5 的提示超過 100,000 token 時整個請求改用較高單價）與快取讀寫的個別單價。
 - 串流中途斷線時不中止上游，讀完後以確切用量結算（原規劃為估算，但上游只在結尾回報輸出 token，且思考 token 不可見，估算會系統性低收）。
 - 停在進行中超過 30 分鐘的請求自動全額退回預扣。
-- 入金功能（M3）上線前，額度由管理者在主控台手動調整（`AIHUB_ADMIN_ACCOUNTS`），每次調整寫入帳本並記下操作者。
+- 入金功能部署前，額度由管理者在主控台手動調整（`AIHUB_ADMIN_ACCOUNTS`），每次調整寫入帳本並記下操作者。
 - 額度不可退款、不可提領，需在服務條款與儲值頁明示。
 
 手續費 5%，由入金內扣：轉入 100 USD 入帳 95 USD 額度。100 USD 門檻以內扣前的入金金額計算。費率存在後端設定中，調整時只影響之後的入金。
 
 ## 7. Solana 入金程式（`aihub-deposit`）
 
+以 Anchor 1.2 撰寫，已實作並有 15 個在本機模擬鏈上執行的測試；**尚未審計**。
+
 ### 帳戶
 
 | 帳戶 | 種子 | 內容 |
 | --- | --- | --- |
-| Config | `["config"]` | 管理者（多簽）、金庫位址、允許的 mint（USDT、USDC）、最低歸集金額、暫停旗標 |
-| Vault | `["vault", account(20 bytes)]` | 每位使用者一個，作為其 USDT、USDC token account 的擁有者 |
+| Config | `["config"]` | 管理者、待接受的管理者、金庫錢包、待生效的金庫錢包與生效時間、USDT 與 USDC 的 mint、最低歸集金額、暫停旗標 |
+| 金庫 PDA | `["vault", account(20 bytes)]` | 沒有資料也不需要建立；只作為使用者兩個代幣帳戶（ATA）的擁有者 |
 
-Vault 位址由 CAFECA `account` 決定性衍生，任何人都能重算並驗證，沒有每人私鑰。
+金庫位址由 CAFECA `account` 決定性衍生，任何人都能重算並驗證，沒有每人私鑰。
 
 ### 指令
 
 | 指令 | 權限 | 行為 |
 | --- | --- | --- |
-| `initialize` / `update_config` | 管理者多簽 | 設定金庫、mint、門檻；變更金庫建議加時間鎖 |
-| `open_vault(account)` | 任何人（由 AIHub 付租金） | 建立 Vault 與兩個 token account |
-| `sweep(account, mint)` | 任何人 | 餘額達門檻時，把 Vault 該幣別全額轉入 Config 指定的金庫，並發出 `Deposited { account, mint, amount }` 事件 |
-| `close_vault(account)` | 管理者 | 餘額為零時關閉帳戶、回收租金 |
+| `initialize` | 程式的升級權限持有者 | 設定金庫錢包、兩個 mint（須為 6 位小數，之後不可改）、最低歸集金額；呼叫者成為管理者 |
+| `sweep(account)` | 任何人 | 餘額達門檻時，把金庫該代幣全額轉入金庫錢包的代幣帳戶，並以自我 CPI 發出 `Deposited { account, mint, amount }` |
+| `close_vault_token(account)` | 管理者 | 關閉餘額為零的金庫代幣帳戶、收回租金 |
+| `set_paused`、`set_min_sweep_amount` | 管理者 | 暫停歸集、調整門檻 |
+| `propose_treasury`、`apply_treasury` | 管理者 | 變更金庫錢包，提出後 48 小時才能生效；可取消 |
+| `propose_admin`、`accept_admin` | 管理者／被提名者 | 兩段式移交管理權 |
 
-`sweep` 的目的地寫死為金庫，所以不需要權限控管：chain-worker 的操作金鑰只用來付交易費，外洩也無法盜走資金。
+與原規劃的差異：
+
+- 沒有 `open_vault` 指令。金庫代幣帳戶直接用 SPL 的關聯代幣帳戶程式建立，鏈上程式少一個指令、少一塊要審計的範圍。
+- 事件改用自我 CPI（`emit_cpi!`）而不是日誌：不會被截斷，且需要只有本程式簽得出的位址，後端只要確認「交易成功、內部指令的程式是本程式」就能信任事件。
+- 主控台顯示的是兩個代幣帳戶位址（USDT、USDC 各一），而不是金庫 PDA。直接轉到代幣帳戶在各種錢包與交易所都可行；轉錯代幣會直接失敗，不會卡住資產。
+- 最低門檻以每種代幣分開計算。
 
 ### 入帳流程
 
-1. 使用者開啟儲值頁 → 後端呼叫 `open_vault`（若尚未建立）→ 顯示入金位址。
-2. 使用者轉入 USDT 或 USDC。chain-worker 偵測到餘額後顯示「待入帳」。
-3. 餘額 ≥ 100 USD 時 chain-worker 送出 `sweep`；交易 `finalized` 後依 `Deposited` 事件入帳，以（交易簽章, 事件序號）為唯一鍵防止重複。
-4. 低於 100 USD 的入金留在 Vault，累積達門檻才歸集入帳，不需要退款流程。
+1. 使用者在主控台要求入金位址 → chain-worker 在鏈上建立兩個代幣帳戶（操作金鑰付租金）→ 主控台顯示位址。
+2. chain-worker 每 20 秒讀取所有金庫的餘額，未達門檻的顯示為「已到帳、待入帳」。
+3. 餘額達門檻時送出 `sweep`。
+4. chain-worker 以 `getSignaturesForAddress(程式)` 取得 finalized 的交易，從內部指令解出 `Deposited` 事件後入帳（入金全額與手續費各一筆分錄），以（交易簽章, 事件位置）為唯一鍵。游標存在資料庫；遺失時會重掃全部歷史，不會重複入帳。
+5. 事件中的帳號若從未登入過，會先建立使用者，額度在對方登入後即可使用。
 
-以歸集事件而非原始轉帳作為入帳依據，好處是事件格式由自家程式定義，不必解析各種錢包與交易所的轉帳形式，且最低儲值門檻由鏈上程式強制。
+### 尚待驗證與處理
 
-### 需在 devnet／主網驗證的事項
-
-- PDA 是 off-curve 位址，部分錢包或交易所可能拒絕以它作為收款人。備案是在儲值頁直接顯示各幣別的 token account 位址（USDT、USDC 各一）。需以主流錢包與交易所實測後決定顯示方式。
-- 官方 mint 位址由發行方文件核對後寫入 Config，其他代幣一律忽略。
-- 程式上主網前需外部審計；升級權限交給多簽，穩定後考慮凍結。
+- 主流錢包與交易所是否都能直接轉到代幣帳戶位址（devnet 部署後實測）。
+- 公用 RPC 有流量限制，金庫數量多時要改用付費 RPC 或改以 webhook／Geyser 取得事件。
+- 官方 mint 位址在主網初始化時由發行方文件核對。
+- 程式上主網前需外部審計；升級權限與管理權交給多簽。
 
 ### 多簽與金庫（建議）
 
@@ -156,7 +165,7 @@ Vault 位址由 CAFECA `account` 決定性衍生，任何人都能重算並驗�
 
 ## 8. 資料模型（初稿）
 
-`users`（主鍵為 CAFECA `account`）、`sessions`、`auth_nonces`、`api_keys`、`vaults`、`deposits`、`ledger_entries`、`requests`（每次呼叫的模型、token 數、預扣額、成本、延遲、狀態）。
+`users`（主鍵為 CAFECA `account`）、`sessions`、`auth_nonces`、`api_keys`、`vaults`（入金位址與待入帳餘額）、`deposits`、`chain_state`（事件游標與鏈上設定快照）、`ledger_entries`、`requests`（每次呼叫的模型、token 數、預扣額、成本、延遲、狀態）。
 
 ## 9. 安全與法遵
 
@@ -172,7 +181,7 @@ Vault 位址由 CAFECA `account` 決定性衍生，任何人都能重算並驗�
 | M0 | Monorepo 骨架、CI、Dockerfile、`.caloud/` 設定、DB schema、在 Caloud 部署出一個空殼服務 |
 | M1 | Sign in with CAFECA（Boltchain 測試網）、API Key 管理 |
 | M2 | 閘道：一家上游的 chat completions + 串流、計量與扣款（先以手動加值測試） |
-| M3 | `aihub-deposit` 程式與 chain-worker，在 Solana devnet 跑通配址、入金、歸集、入帳 |
+| M3 | `aihub-deposit` 程式與 chain-worker（已完成，並在本機 validator 跑通配址、入金、歸集、入帳）；部署到 devnet 實測（待辦） |
 | M4 | 主控台：餘額、儲值頁、用量報表；補齊另外兩家上游 |
 | M5 | 程式審計、主網部署、監控、對帳報表、壓測 |
 

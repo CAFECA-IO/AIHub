@@ -42,3 +42,8 @@ export function quoteDeposit(grossMicro: bigint, policy: DepositPolicy = DEFAULT
   return { grossMicro, feeMicro, creditMicro: grossMicro - feeMicro };
 }
 export * from "./cost";
+
+/** 儲值手續費（無條件捨去至 micro-USD）；不檢查最低金額，用於鏈上已歸集的入金 */
+export function depositFeeMicro(grossMicro: bigint, feeBps: bigint = DEFAULT_DEPOSIT_POLICY.feeBps): bigint {
+  return (grossMicro * feeBps) / 10_000n;
+}

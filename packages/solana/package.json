@@ -1,0 +1,21 @@
+{
+  "name": "@aihub/solana",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@solana-program/token": "^0.18.0",
+    "@solana/kit": "^8.6.0"
+  },
+  "devDependencies": {
+    "@solana-program/system": "^0.16.0",
+    "litesvm": "^1.6.2"
+  }
+}

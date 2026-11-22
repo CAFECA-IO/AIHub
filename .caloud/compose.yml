@@ -4,6 +4,11 @@
 #     AIHUB_PUBLIC_ORIGIN   必填。對外網址；沒設定無法登入
 #     ANTHROPIC_API_KEY     必填。上游金鑰；沒設定時 /v1/chat/completions 回 503
 #     AIHUB_ADMIN_ACCOUNTS  選填。可手動調整額度的管理者帳號（CAFECA 身分地址，逗號分隔）
+#   入金（三項都設定後 chain-worker 才會啟動入金流程，否則只待命）：
+#     AIHUB_DEPOSIT_PROGRAM 入金程式的 ID
+#     SOLANA_OPERATOR_KEY   操作金鑰（只付交易費與租金，無資金控制權）；JSON 陣列或 base58
+#     SOLANA_CLUSTER        devnet（預設）或 mainnet-beta
+#     SOLANA_RPC_URL        選填。未設定時使用該網路的公用 RPC
 # - ${CALOUD_DB_PASSWORD} 由 Caloud 在第一次部署時產生並注入
 # - 不寫 ports：對外流量一律經 Caloud 的 Edge 路由
 services:
@@ -40,6 +45,11 @@ services:
     build:
       context: .
       target: chain-worker
+    environment:
+      DATABASE_URL: postgres://aihub:${CALOUD_DB_PASSWORD}@postgres:5432/aihub
+    depends_on:
+      gateway:
+        condition: service_started
 
   postgres:
     image: postgres:17-alpine
