@@ -41,3 +41,4 @@ export function quoteDeposit(grossMicro: bigint, policy: DepositPolicy = DEFAULT
   const feeMicro = (grossMicro * policy.feeBps) / 10_000n;
   return { grossMicro, feeMicro, creditMicro: grossMicro - feeMicro };
 }
+export * from "./cost";

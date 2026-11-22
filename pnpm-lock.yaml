@@ -34,9 +34,15 @@ importers:
       '@aihub/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@aihub/billing':
+        specifier: workspace:*
+        version: link:../../packages/billing
       '@aihub/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@aihub/providers':
+        specifier: workspace:*
+        version: link:../../packages/providers
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.19)
@@ -104,6 +110,12 @@ importers:
       drizzle-kit:
         specifier: ^0.31.11
         version: 0.31.11
+
+  packages/providers:
+    dependencies:
+      '@aihub/billing':
+        specifier: workspace:*
+        version: link:../billing
 
 packages:
 

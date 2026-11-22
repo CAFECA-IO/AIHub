@@ -70,11 +70,21 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 
 ## 5. API 閘道
 
-- 端點：`POST /v1/chat/completions`（含 SSE 串流）、`GET /v1/models`。之後擴充 embeddings、圖像、Anthropic Messages 相容端點。
+- 端點：`POST /v1/chat/completions`（含 SSE 串流）、`GET /v1/models`、`GET /v1/key`。
 - 模型命名採 `provider/model`，與 OpenRouter 習慣一致，既有 SDK 改 base URL 即可使用。
-- API Key：格式 `sk-aihub-…`，只在建立時顯示一次，資料庫只存雜湊；每把 Key 可設額度上限、速率限制、可停用。
-- 上游金鑰以主金鑰加密後存入資料庫（Caloud 上沒有雲端 KMS，主金鑰由環境變數注入）；支援同模型多把上游金鑰的備援與重試。
-- 用量以上游回傳的 usage 為準；串流中斷時以已送出的 token 估算結算。
+- API Key：格式 `sk-aihub-…`，只在建立時顯示一次，資料庫只存雜湊；每把 Key 可設花費上限（資料層已支援，主控台尚未提供設定）、可撤銷。
+- 模型目錄與上游原價放在程式碼（`packages/providers/src/catalog.ts`），不放資料庫：價格變動隨版本控管，部署即生效。
+- 上游金鑰目前以 Caloud 專案秘密變數（`ANTHROPIC_API_KEY`）提供，每家一把。多把金鑰輪替與備援留待之後。
+- 用量以上游回傳的 usage 為準。
+
+已實作（M2）：Anthropic 的 Fable 5.2、Opus 5.5、Sonnet 5.5、Haiku 5.5；文字與圖片輸入、串流。
+
+M2 的已知限制與後續：
+
+- **工具呼叫尚未支援**。Claude 5.5 系列的思考恆為開啟，且在工具呼叫的往返中必須把思考區塊原樣傳回上游；OpenAI 格式沒有欄位可以攜帶它。做法是由閘道以工具呼叫代號為鍵暫存思考區塊（Redis），下一輪請求時補回。
+- **建議加開 Anthropic 原生端點**（`POST /v1/messages` 直通）：使用 Anthropic SDK 的用戶端（含各種程式代理）會自己傳回思考區塊，工具、快取等功能都能原樣運作，計費沿用同一套。直通時需擋下會額外計費而目前未計價的選項（伺服器端工具、fast mode、`inference_geo`）。
+- 取樣參數（`temperature`、`top_p`）不轉發：Claude 5.5 系列會拒絕。
+- 尚未做速率限制（Redis 已部署但未使用）。
 
 **待確認**：三家上游的商業條款是否允許轉售 API 存取，需逐家確認（可能要另簽協議或走雲端經銷管道）。
 
@@ -83,7 +93,11 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 - 記帳單位為 micro-USD 整數（1 USD = 1,000,000）。Solana 上 USDT、USDC 皆為 6 位小數，鏈上最小單位 1:1 對應。
 - Token 價格照上游原價，不加成。營收來自儲值手續費：入帳額度 = 入金金額 ×（1 − 費率），手續費另記一筆分錄。
 - 帳本採只增不改的分錄（deposit / fee / reserve / settle / adjust），餘額由分錄彙總，可隨時與鏈上事件對帳。
-- 請求流程：依 `max_tokens` 預扣上限 → 轉發 → 依實際用量結算、退回差額。餘額不足回 402。
+- 請求流程：依「估計輸入 + `max_tokens`」預扣上限 → 轉發 → 依實際用量結算、退回差額。餘額不足回 402。同一帳號的並發請求以資料庫鎖排隊檢查餘額，不會超支。
+- 價格支援級距（例如 Haiku 5.5 的提示超過 100,000 token 時整個請求改用較高單價）與快取讀寫的個別單價。
+- 串流中途斷線時不中止上游，讀完後以確切用量結算（原規劃為估算，但上游只在結尾回報輸出 token，且思考 token 不可見，估算會系統性低收）。
+- 停在進行中超過 30 分鐘的請求自動全額退回預扣。
+- 入金功能（M3）上線前，額度由管理者在主控台手動調整（`AIHUB_ADMIN_ACCOUNTS`），每次調整寫入帳本並記下操作者。
 - 額度不可退款、不可提領，需在服務條款與儲值頁明示。
 
 手續費 5%，由入金內扣：轉入 100 USD 入帳 95 USD 額度。100 USD 門檻以內扣前的入金金額計算。費率存在後端設定中，調整時只影響之後的入金。
@@ -140,7 +154,7 @@ Vault 位址由 CAFECA `account` 決定性衍生，任何人都能重算並驗�
 
 ## 8. 資料模型（初稿）
 
-`users`（主鍵為 CAFECA `account`）、`sessions`、`api_keys`、`vaults`、`deposits`、`ledger_entries`、`requests`（每次呼叫的模型、token 數、成本、延遲）、`models`、`model_prices`、`provider_keys`。
+`users`（主鍵為 CAFECA `account`）、`sessions`、`auth_nonces`、`api_keys`、`vaults`、`deposits`、`ledger_entries`、`requests`（每次呼叫的模型、token 數、預扣額、成本、延遲、狀態）。
 
 ## 9. 安全與法遵
 

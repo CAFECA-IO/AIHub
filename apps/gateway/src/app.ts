@@ -1,7 +1,10 @@
 import { hashApiKey } from "@aihub/auth";
+import { MODELS } from "@aihub/providers";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import { streamSSE } from "hono/streaming";
+import { createChatHandler, listModels, type ChatDeps } from "./chat";
 
 export interface ApiKeyInfo {
   id: string;
@@ -21,6 +24,8 @@ export interface AppDeps {
   /** 驗證通過後呼叫（更新最後使用時間）；失敗不影響請求 */
   onApiKeyUsed?: (key: ApiKeyInfo) => void;
   getBalanceMicro?: (account: string) => Promise<bigint>;
+  /** 聊天端點所需的上游與計費相依；未提供時不註冊 /v1/chat/completions */
+  chat?: Omit<ChatDeps, "getBalanceMicro">;
 }
 
 type Env = { Variables: { apiKey: ApiKeyInfo } };
@@ -61,8 +66,18 @@ export function createApp(deps: AppDeps = {}) {
     }
   });
 
-  // OpenAI 相容的模型清單；M2 接上資料庫的 models 表
-  app.get("/v1/models", (c) => c.json({ object: "list", data: [] }));
+  // OpenAI 相容的模型清單，附上游原價
+  app.get("/v1/models", (c) => c.json(listModels(MODELS)));
+
+  if (deps.chat) {
+    const chat = createChatHandler({ ...deps.chat, getBalanceMicro: deps.getBalanceMicro ?? (async () => 0n) });
+    app.post(
+      "/v1/chat/completions",
+      requireApiKey,
+      bodyLimit({ maxSize: 20 * 1024 * 1024, onError: (c) => c.json(apiError("Request body is too large (limit 20 MB).", "invalid_request_error", "request_too_large"), 413) }),
+      chat,
+    );
+  }
 
   // 目前這把金鑰的資訊與帳號餘額；也用來確認金鑰是否有效
   app.get("/v1/key", requireApiKey, async (c) => {

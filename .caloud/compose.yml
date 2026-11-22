@@ -1,6 +1,9 @@
 # Caloud 專案部署用的 compose 檔。Caloud 看到這個檔案就不做自動解析，直接從儲存庫建置。
 # - 對外服務是 web（port 3000）；API 路徑 /v1/* 由 web 轉發到 gateway
-# - 需在 Caloud 專案變數設定 AIHUB_PUBLIC_ORIGIN，否則無法登入
+# - Caloud 專案變數（會自動注入從儲存庫建置的服務，不必寫在這個檔案裡）：
+#     AIHUB_PUBLIC_ORIGIN   必填。對外網址；沒設定無法登入
+#     ANTHROPIC_API_KEY     必填。上游金鑰；沒設定時 /v1/chat/completions 回 503
+#     AIHUB_ADMIN_ACCOUNTS  選填。可手動調整額度的管理者帳號（CAFECA 身分地址，逗號分隔）
 # - ${CALOUD_DB_PASSWORD} 由 Caloud 在第一次部署時產生並注入
 # - 不寫 ports：對外流量一律經 Caloud 的 Edge 路由
 services:

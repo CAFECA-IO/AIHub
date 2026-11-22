@@ -7,7 +7,6 @@ import {
   integer,
   pgEnum,
   pgTable,
-  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -120,53 +119,40 @@ export const ledgerEntries = pgTable(
   (t) => [index("ledger_entries_account_idx").on(t.account, t.id)],
 );
 
-export const models = pgTable("models", {
-  /** 對外名稱：provider/model */
-  id: text("id").primaryKey(),
-  provider: text("provider").notNull(),
-  /** 上游實際的模型代號 */
-  upstreamId: text("upstream_id").notNull(),
-  enabled: boolean("enabled").notNull().default(true),
-  createdAt: createdAt(),
-});
-
-/** 上游原價，單位為每百萬 token 的 micro-USD */
-export const modelPrices = pgTable(
-  "model_prices",
-  {
-    modelId: text("model_id").notNull().references(() => models.id),
-    effectiveFrom: timestamp("effective_from", { withTimezone: true }).notNull(),
-    inputMicroPerMtok: micro("input_micro_per_mtok").notNull(),
-    outputMicroPerMtok: micro("output_micro_per_mtok").notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.modelId, t.effectiveFrom] })],
-);
-
-/** 上游金鑰，以主金鑰加密後保存 */
-export const providerKeys = pgTable("provider_keys", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  provider: text("provider").notNull(),
-  label: text("label").notNull(),
-  ciphertext: text("ciphertext").notNull(),
-  enabled: boolean("enabled").notNull().default(true),
-  createdAt: createdAt(),
-});
-
-/** 每次 API 呼叫的計量紀錄；不保存請求與回應內容 */
+/**
+ * 每次 API 呼叫的計量紀錄；不保存請求與回應內容。
+ * status：pending（已預扣、進行中）→ ok／error／aborted（已結算）。
+ */
 export const requests = pgTable(
   "requests",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     account: text("account").notNull().references(() => users.account),
     apiKeyId: uuid("api_key_id").references(() => apiKeys.id),
+    /** 對外模型名稱，例如 anthropic/claude-sonnet-5-5（模型目錄在程式碼中，見 @aihub/providers） */
     modelId: text("model_id").notNull(),
     provider: text("provider").notNull(),
     status: text("status").notNull(),
+    stream: boolean("stream").notNull().default(false),
+    /** 提示 token 總數（含快取讀寫） */
     promptTokens: integer("prompt_tokens").notNull().default(0),
     completionTokens: integer("completion_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
+    /** 呼叫前預扣的額度上限 */
+    reserveMicro: micro("reserve_micro").notNull().default(sql`0`),
+    /** 結算後的實際成本（上游原價） */
     costMicro: micro("cost_micro").notNull().default(sql`0`),
     latencyMs: integer("latency_ms"),
+    /** 上游回傳的訊息代號，供對帳與除錯 */
+    upstreamId: text("upstream_id"),
+    errorCode: text("error_code"),
     createdAt: createdAt(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
   },
-  (t) => [index("requests_account_created_idx").on(t.account, t.createdAt)],
+  (t) => [
+    index("requests_account_created_idx").on(t.account, t.createdAt),
+    index("requests_api_key_idx").on(t.apiKeyId),
+    index("requests_pending_idx").on(t.createdAt).where(sql`${t.status} = 'pending'`),
+  ],
 );

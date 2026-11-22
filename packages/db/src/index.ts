@@ -30,3 +30,4 @@ export async function runMigrations(databaseUrl: string, migrationsFolder: strin
   }
 }
 export * from "./queries";
+export * from "./ledger";
