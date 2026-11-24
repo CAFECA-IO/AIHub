@@ -2,7 +2,7 @@
 
 以單一 API Key 使用多家 AI 模型的聚合閘道（參考 OpenRouter）。以 CAFECA 數位身分登入，並以 Solana 上的 USDC 儲值使用額度。
 
-完整規劃見 [docs/PLAN.md](docs/PLAN.md)。目前進度：**M3（Solana 入金）改為只接受 USDC**。新版程式尚未部署到 devnet；先前部署的舊版（同時接受 USDT 與 USDC）已不相容，不要再使用。
+完整規劃見 [docs/PLAN.md](docs/PLAN.md)。目前進度：**M3（Solana 入金，只接受 USDC）已部署到 devnet**。在 Caloud 設定入金相關的專案變數後即可測試。
 
 ## 專案結構
 
@@ -170,11 +170,21 @@ pnpm test             # 其餘測試，含 packages/solana 的 17 個用戶端�
 
 目前 `declare_id!` 是開發用的臨時程式 ID。正式部署前要換成由部署者保管的金鑰所對應的位址。
 
-### devnet 部署
+### 目前的 devnet 部署
 
-USDC 專用的新版程式（臨時 ID `7QT13oKnB4od5ErRnZzccMugBHQjCAg1LXqiDRSLQmAs`）尚未部署。
+| 項目 | 值 |
+| --- | --- |
+| 程式 ID（開發用臨時 ID） | `7QT13oKnB4od5ErRnZzccMugBHQjCAg1LXqiDRSLQmAs` |
+| 設定帳戶 | `BKhJhvDrKQe5HEbZiyQ2VqmEK8GPA5413PPr32LyxWxj` |
+| 測試 USDC 的 mint（自建，不是 Circle 的 devnet USDC） | `F7WNxPiUwcZKj3h5EbLJdTGXUBJWVM7jARcjBqNUrsY7` |
+| 金庫錢包、程式升級權限、測試 USDC 的鑄造權限 | `8rr2THSeoq3Lp44ZGHJzp5KDLiJWggHs4aEUZs3VN3pq` |
+| 最低歸集金額 | 100 |
 
-舊版部署（程式 `5ZespQccYY2WqxRkdC53YW4JL8KXVomeS9yGGFWjeMAw`，同時接受測試 USDT 與測試 USDC）仍在 devnet 上，但與目前的後端不相容：chain-worker 會拒絕讀取它的設定。它的升級權限在 `8rr2THSeoq3Lp44ZGHJzp5KDLiJWggHs4aEUZs3VN3pq`，可用 `solana program close` 收回約 1.18 SOL 的租金。
+管理者目前仍是部署時使用的臨時金鑰（已不保留），並已提名 `8rr2…N3pq` 為新管理者。暫停、調整門檻、變更金庫、關閉空帳戶這些管理功能，要等 `8rr2…N3pq` 執行 `scripts/accept-admin.ts` 接受後才能使用；歸集與入帳不受影響。
+
+部署時已用帳號 `0x0000000000000000000000000000000000000001` 做過一次 110 測試 USDC 的入金驗證。chain-worker 第一次以這個程式啟動時會掃到這筆事件，在資料庫入帳 104.50 額度給這個帳號；它無法登入，可以忽略。
+
+舊版部署（程式 `5ZespQccYY2WqxRkdC53YW4JL8KXVomeS9yGGFWjeMAw`，同時接受測試 USDT 與測試 USDC）仍在 devnet 上，但與目前的後端不相容。它的升級權限在 `8rr2…N3pq`，可用 `solana program close` 收回約 1.18 SOL 的租金。
 
 ### 部署到 devnet
 
