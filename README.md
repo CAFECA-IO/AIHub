@@ -1,8 +1,8 @@
 # AIHub
 
-以單一 API Key 使用多家 AI 模型的聚合閘道（參考 OpenRouter）。以 CAFECA 數位身分登入，並以 Solana 上的 USDT / USDC 儲值使用額度。
+以單一 API Key 使用多家 AI 模型的聚合閘道（參考 OpenRouter）。以 CAFECA 數位身分登入，並以 Solana 上的 USDC 儲值使用額度。
 
-完整規劃見 [docs/PLAN.md](docs/PLAN.md)。目前進度：**M3（Solana 入金）已部署到 devnet**。在 Caloud 設定入金相關的專案變數後即可測試；設定前主控台顯示「儲值功能尚未開放」。
+完整規劃見 [docs/PLAN.md](docs/PLAN.md)。目前進度：**M3（Solana 入金）改為只接受 USDC**。新版程式尚未部署到 devnet；先前部署的舊版（同時接受 USDT 與 USDC）已不相容，不要再使用。
 
 ## 專案結構
 
@@ -123,16 +123,20 @@ const client = new Anthropic({ apiKey: "sk-aihub-…", baseURL: "https://<專案
 
 ### 運作方式
 
-1. 使用者在主控台按「取得入金位址」。chain-worker 以使用者的 CAFECA 身分地址衍生金庫 PDA，在鏈上為它建立 USDT 與 USDC 兩個代幣帳戶，主控台顯示這兩個位址。金庫沒有私鑰。
-2. 使用者把代幣轉進對應的位址。chain-worker 每 20 秒檢查餘額，未達最低儲值金額時顯示為「已到帳、待入帳」。
-3. 某個代幣的餘額達到門檻時，chain-worker 送出 `sweep`：程式把全額轉到設定中的金庫錢包，並發出 `Deposited` 事件。
+只接受 Solana 上的 **USDC**。程式初始化時指定唯一接受的代幣，之後不可更改；其他代幣（包含 USDT）無法歸集，也不會入帳。
+
+1. 使用者在主控台按「取得入金位址」。chain-worker 以使用者的 CAFECA 身分地址衍生金庫 PDA，在鏈上為它建立 USDC 代幣帳戶，主控台顯示這個位址。金庫沒有私鑰。
+2. 使用者把 USDC 轉進這個位址。chain-worker 每 20 秒檢查餘額，未達最低儲值金額時顯示為「已到帳、待入帳」。
+3. 餘額達到門檻時，chain-worker 送出 `sweep`：程式把全額轉到設定中的金庫錢包，並發出 `Deposited` 事件。
 4. 交易 finalized 後，chain-worker 從程式的交易紀錄讀出事件並入帳：帳本記一筆入金全額、一筆 5% 手續費。以（交易簽章, 事件位置）去重，重複處理不會重複入帳。
+
+入金位址由程式 ID 衍生。`AIHUB_DEPOSIT_PROGRAM` 換成另一個程式時（例如從臨時 ID 換成正式 ID），chain-worker 會自動清掉事件游標並重設所有金庫，使用者會拿到新的入金位址；已入帳的紀錄不受影響。**換程式前要確認舊位址裡沒有尚未歸集的餘額。**
 
 安全性質：
 
 - `sweep` 任何人都能呼叫，但目的地只能是鏈上設定的金庫錢包，所以操作金鑰外洩也無法盜走資金。入帳以程式的交易紀錄為準，別人代為歸集一樣會入帳。
 - 事件以自我 CPI 發出，需要只有本程式簽得出的位址，無法偽造，也不會像日誌一樣被截斷。
-- 初始化只有程式的升級權限持有者能做；兩個代幣的 mint 之後不可更改。
+- 初始化只有程式的升級權限持有者能做；接受的代幣之後不可更改。
 - 變更金庫錢包要等 48 小時才生效；管理權移交需要對方自己簽名接受。
 - **程式尚未經過外部審計，不可部署到主網。**
 
@@ -166,22 +170,11 @@ pnpm test             # 其餘測試，含 packages/solana 的 17 個用戶端�
 
 目前 `declare_id!` 是開發用的臨時程式 ID。正式部署前要換成由部署者保管的金鑰所對應的位址。
 
-### 目前的 devnet 部署
+### devnet 部署
 
-| 項目 | 值 |
-| --- | --- |
-| 程式 ID（開發用臨時 ID） | `5ZespQccYY2WqxRkdC53YW4JL8KXVomeS9yGGFWjeMAw` |
-| 設定帳戶 | `6ZFeMCDERQTmRwwgNCF293LXpXFXerGyyQTkCRgBRQmG` |
-| 測試 USDT 的 mint | `3qeQr9MnpH8pRj55gGGmFLWAG7s1hxgvRH2q8dGBz1QT` |
-| 測試 USDC 的 mint | `95zXQptmJqfvUGDqBEwDUxLsJuZSHt67jfzrjarZeJxZ` |
-| 金庫錢包、程式升級權限、測試代幣鑄造權限 | `8rr2THSeoq3Lp44ZGHJzp5KDLiJWggHs4aEUZs3VN3pq` |
-| 最低歸集金額 | 100 |
+USDC 專用的新版程式（臨時 ID `7QT13oKnB4od5ErRnZzccMugBHQjCAg1LXqiDRSLQmAs`）尚未部署。
 
-兩個測試代幣是自建的，不是 Circle 或 Tether 在 devnet 的代幣。
-
-管理者目前仍是部署時使用的臨時金鑰（已不保留），並已提名 `8rr2…N3pq` 為新管理者。暫停、調整門檻、變更金庫、關閉空帳戶這些管理功能，要等 `8rr2…N3pq` 執行 `scripts/accept-admin.ts` 接受後才能使用；歸集與入帳不受影響。
-
-部署時已用帳號 `0x0000000000000000000000000000000000000001` 做過一次 120 測試 USDC 的入金驗證。chain-worker 第一次啟動時會掃到這筆事件，在資料庫建立這個帳號並入帳 114 額度；它無法登入，可以忽略。
+舊版部署（程式 `5ZespQccYY2WqxRkdC53YW4JL8KXVomeS9yGGFWjeMAw`，同時接受測試 USDT 與測試 USDC）仍在 devnet 上，但與目前的後端不相容：chain-worker 會拒絕讀取它的設定。它的升級權限在 `8rr2THSeoq3Lp44ZGHJzp5KDLiJWggHs4aEUZs3VN3pq`，可用 `solana program close` 收回約 1.18 SOL 的租金。
 
 ### 部署到 devnet
 
@@ -191,7 +184,8 @@ solana program deploy -u devnet \
   --program-id programs/aihub-deposit/target/deploy/aihub_deposit-keypair.json \
   programs/aihub-deposit/target/deploy/aihub_deposit.so
 
-# 2. 建立測試代幣、初始化設定、建立金庫錢包的代幣帳戶，並鑄測試代幣給自己
+# 2. 建立測試用的 USDC、初始化設定、建立金庫錢包的代幣帳戶，並鑄測試代幣給自己
+#    （要改用既有的代幣，例如 Circle 的 devnet USDC，加上 USDC_MINT=<mint>，並拿掉 MINT_TO）
 SOLANA_RPC_URL=https://api.devnet.solana.com AIHUB_DEPOSIT_PROGRAM=<程式 ID> \
 AUTHORITY_KEY="$(cat <部署者金鑰檔>)" TREASURY=<金庫錢包> MINT_TO=<要拿測試代幣的錢包> \
   pnpm --filter @aihub/chain-worker exec tsx scripts/setup-test-env.ts
@@ -206,5 +200,5 @@ SOLANA_RPC_URL=https://api.devnet.solana.com FROM_KEY="$(cat <錢包金鑰檔>)"
 
 接著在 Caloud 專案變數設定 `AIHUB_DEPOSIT_PROGRAM`、`SOLANA_OPERATOR_KEY`（秘密變數）、`SOLANA_CLUSTER=devnet`。三項都設定後 chain-worker 才會啟動入金流程；缺少或格式錯誤時它只待命並把原因寫進日誌，不會反覆重啟。
 
-每開一個金庫，操作金鑰要付兩個代幣帳戶的租金（合計約 0.003 SOL，之後可由管理者關閉空帳戶收回），每次歸集付一筆交易費。
+每開一個金庫，操作金鑰要付一個代幣帳戶的租金（約 0.0015 SOL，之後可由管理者關閉空帳戶收回），每次歸集付一筆交易費。
 

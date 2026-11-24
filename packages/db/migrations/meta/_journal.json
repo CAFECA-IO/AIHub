@@ -29,6 +29,13 @@
       "when": 1795341475695,
       "tag": "0003_deposits",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795487133755,
+      "tag": "0004_usdc_only",
+      "breakpoints": true
     }
   ]
 }

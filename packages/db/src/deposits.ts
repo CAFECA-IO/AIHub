@@ -51,22 +51,39 @@ export async function listUnopenedVaults(db: Db, limit = 20) {
   return db.select({ account: vaults.account }).from(vaults).where(isNull(vaults.openedAt)).orderBy(vaults.requestedAt).limit(limit);
 }
 
-export async function markVaultOpened(db: Db, v: { account: string; vaultAddress: string; usdtTokenAccount: string; usdcTokenAccount: string }): Promise<void> {
+export async function markVaultOpened(db: Db, v: { account: string; vaultAddress: string; usdcTokenAccount: string }): Promise<void> {
   await db
     .update(vaults)
-    .set({ vaultAddress: v.vaultAddress, usdtTokenAccount: v.usdtTokenAccount, usdcTokenAccount: v.usdcTokenAccount, openedAt: sql`now()` })
+    .set({ vaultAddress: v.vaultAddress, usdcTokenAccount: v.usdcTokenAccount, openedAt: sql`now()` })
     .where(eq(vaults.account, v.account));
 }
 
 export async function listOpenVaults(db: Db) {
   return db
-    .select({ account: vaults.account, usdtTokenAccount: vaults.usdtTokenAccount, usdcTokenAccount: vaults.usdcTokenAccount })
+    .select({ account: vaults.account, usdcTokenAccount: vaults.usdcTokenAccount })
     .from(vaults)
-    .where(and(isNotNull(vaults.openedAt), isNotNull(vaults.usdtTokenAccount), isNotNull(vaults.usdcTokenAccount)));
+    .where(and(isNotNull(vaults.openedAt), isNotNull(vaults.usdcTokenAccount)));
 }
 
-export async function updateVaultPending(db: Db, account: string, pendingUsdtMicro: bigint, pendingUsdcMicro: bigint): Promise<void> {
-  await db.update(vaults).set({ pendingUsdtMicro, pendingUsdcMicro, checkedAt: sql`now()` }).where(eq(vaults.account, account));
+export async function updateVaultPending(db: Db, account: string, pendingUsdcMicro: bigint): Promise<void> {
+  await db.update(vaults).set({ pendingUsdcMicro, checkedAt: sql`now()` }).where(eq(vaults.account, account));
+}
+
+/**
+ * 入金程式換了（例如從開發用的臨時 ID 換成正式 ID，或程式重新部署）：入金位址由程式 ID 衍生，
+ * 舊位址全部失效。把所有金庫退回「已要求、未建立」，chain-worker 會在新程式下重新建立；
+ * 已入帳的入金紀錄與帳本不受影響。回傳重設的金庫數。
+ */
+export async function resetVaults(db: Db): Promise<number> {
+  const rows = await db
+    .update(vaults)
+    .set({ vaultAddress: null, usdcTokenAccount: null, openedAt: null, pendingUsdcMicro: 0n, checkedAt: null })
+    .returning({ account: vaults.account });
+  return rows.length;
+}
+
+export async function deleteChainState(db: Db, key: string): Promise<void> {
+  await db.delete(chainState).where(eq(chainState.key, key));
 }
 
 export async function listRecentDeposits(db: Db, account: string, limit = 10) {

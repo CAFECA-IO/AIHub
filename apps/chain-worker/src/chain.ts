@@ -40,14 +40,11 @@ export class DepositChain {
     return this.rpc.sendAndConfirm({ feePayer: this.operator, instructions, signers });
   }
 
-  /** 為使用者建立兩個代幣帳戶（已存在則不動），回傳位址 */
-  async openVault(accountId: Uint8Array, cfg: DepositConfig): Promise<{ vault: Address; usdt: Address; usdc: Address }> {
+  /** 為使用者建立 USDC 代幣帳戶（已存在則不動），回傳位址 */
+  async openVault(accountId: Uint8Array, cfg: DepositConfig): Promise<{ vault: Address; usdc: Address }> {
     const vault = deposit.findVaultAddress(this.program, accountId);
-    await this.send([
-      createTokenAccountIdempotent({ payer: this.operator.address, owner: vault, mint: cfg.usdtMint }),
-      createTokenAccountIdempotent({ payer: this.operator.address, owner: vault, mint: cfg.usdcMint }),
-    ]);
-    return { vault, usdt: findTokenAccount(vault, cfg.usdtMint), usdc: findTokenAccount(vault, cfg.usdcMint) };
+    await this.send([createTokenAccountIdempotent({ payer: this.operator.address, owner: vault, mint: cfg.mint })]);
+    return { vault, usdc: findTokenAccount(vault, cfg.mint) };
   }
 
   /** 讀取多個代幣帳戶的餘額；不存在的帳戶視為 0 */
@@ -55,8 +52,8 @@ export class DepositChain {
     return (await this.rpc.getAccounts(accounts)).map((a) => (a ? tokenAmount(a.data) : 0n));
   }
 
-  sweep(accountId: Uint8Array, mint: Address, cfg: DepositConfig): Promise<string> {
-    return this.send([deposit.sweep({ program: this.program, accountId, mint, treasury: cfg.treasury })]);
+  sweep(accountId: Uint8Array, cfg: DepositConfig): Promise<string> {
+    return this.send([deposit.sweep({ program: this.program, accountId, mint: cfg.mint, treasury: cfg.treasury })]);
   }
 
   /**

@@ -29,10 +29,9 @@ import vectors from "./pda-vectors.json" with { type: "json" };
 const hex = (s: string) => Uint8Array.from(Buffer.from(s, "hex"));
 
 // 以下位址與資料取自實際在 Solana validator 上執行的結果（本專案的端到端測試）
-const PROGRAM = "5ZespQccYY2WqxRkdC53YW4JL8KXVomeS9yGGFWjeMAw";
+const PROGRAM = "7QT13oKnB4od5ErRnZzccMugBHQjCAg1LXqiDRSLQmAs";
 const ALICE = "0x64fdac51a74bec427e3024f8bd6cab20d3a37418";
-const USDT = "7j6WePWQ2TprgmjvB8PHdB7s1o7SSaE1e6KpL2nZboAs";
-const USDC = "2pbNmSmy2X6n3jTrZmTKwbCHnwMWSwiQ2Yg1y2ThocFv";
+const USDC = "4ia95LrWh8ZqDnAZJpKX3ttFcxWukjKskqGES4nv56QV";
 const TREASURY = "8rr2THSeoq3Lp44ZGHJzp5KDLiJWggHs4aEUZs3VN3pq";
 
 describe("base58", () => {
@@ -70,14 +69,13 @@ describe("程式衍生位址", () => {
 
   it("入金程式的位址與鏈上實際使用的相同", () => {
     const id = deposit.accountIdBytes(ALICE);
-    expect(deposit.findConfigAddress(PROGRAM)).toBe("6ZFeMCDERQTmRwwgNCF293LXpXFXerGyyQTkCRgBRQmG");
-    expect(deposit.findVaultAddress(PROGRAM, id)).toBe("F59MBUqfgKMkc1u2zL8CA8YRV9b4BXwo7iajjMg22ASW");
-    expect(deposit.findVaultTokenAccount(PROGRAM, id, USDC)).toBe("HqadnMRQcgro6DPzm6WxTyvLCfo7MANRezzatDC9V1Y7");
-    expect(deposit.findVaultTokenAccount(PROGRAM, id, USDT)).toBe("iqkJ7HfY3LYFsBLK6FLDhdJHNbvfeNWqV3uQZzzr4EZ");
+    expect(deposit.findConfigAddress(PROGRAM)).toBe("BKhJhvDrKQe5HEbZiyQ2VqmEK8GPA5413PPr32LyxWxj");
+    expect(deposit.findVaultAddress(PROGRAM, id)).toBe("CkoVtaCcpQohSNeCn8gt98BNbmTBxbnKQgw4sWdPT3u1");
+    expect(deposit.findVaultTokenAccount(PROGRAM, id, USDC)).toBe("BLf9x43eb4BaeY2yMawavmWcyywRoNoUSF7zSCxgFWCj");
   });
 
   it("帳號的大小寫不影響金庫位址；格式錯誤的帳號被拒絕", () => {
-    expect(deposit.findVaultAddress(PROGRAM, deposit.accountIdBytes(ALICE.toUpperCase().replace("0X", "0x")))).toBe("F59MBUqfgKMkc1u2zL8CA8YRV9b4BXwo7iajjMg22ASW");
+    expect(deposit.findVaultAddress(PROGRAM, deposit.accountIdBytes(ALICE.toUpperCase().replace("0X", "0x")))).toBe("CkoVtaCcpQohSNeCn8gt98BNbmTBxbnKQgw4sWdPT3u1");
     for (const bad of ["64fdac51a74bec427e3024f8bd6cab20d3a37418", "0x64fd", `${ALICE}00`, "0xzzfdac51a74bec427e3024f8bd6cab20d3a37418"]) expect(() => deposit.accountIdBytes(bad)).toThrow(RangeError);
     expect(() => deposit.findVaultAddress(PROGRAM, new Uint8Array(19))).toThrow(RangeError);
   });
@@ -165,10 +163,10 @@ describe("指令", () => {
     const id = deposit.accountIdBytes(ALICE);
     const ix = deposit.sweep({ program: PROGRAM, accountId: id, mint: USDC, treasury: TREASURY });
     expect(ix.accounts.map((a) => a.address)).toEqual([
-      "6ZFeMCDERQTmRwwgNCF293LXpXFXerGyyQTkCRgBRQmG",
-      "F59MBUqfgKMkc1u2zL8CA8YRV9b4BXwo7iajjMg22ASW",
+      "BKhJhvDrKQe5HEbZiyQ2VqmEK8GPA5413PPr32LyxWxj",
+      "CkoVtaCcpQohSNeCn8gt98BNbmTBxbnKQgw4sWdPT3u1",
       USDC,
-      "HqadnMRQcgro6DPzm6WxTyvLCfo7MANRezzatDC9V1Y7",
+      "BLf9x43eb4BaeY2yMawavmWcyywRoNoUSF7zSCxgFWCj",
       findTokenAccount(TREASURY, USDC),
       TOKEN_PROGRAM,
       findProgramAddress([new TextEncoder().encode("__event_authority")], PROGRAM).address,
@@ -185,7 +183,7 @@ describe("帳戶與事件解碼", () => {
   it("解出鏈上的設定帳戶", () => {
     const data = Uint8Array.from(
       Buffer.from(
-        "mwyq4B76zIJpfj7HlOvX2drF0qXvUI8E8ywXiNA1XmJkL0iwsxRrDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdMazcHqQKEy5vELIsDWPdKeUijeFHXmkmDdKW5Uu9OYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY+6/OdBR5Bwrg7Fn4XwMjLKxZTclkIUUCtcPfJh6c+QbDNprwX1u+fF5wHZ/rtg1zKHIj0P/Ahne82EaafFbfQDh9QUAAAAAAP4=",
+        "mwyq4B76zIJpfj7HlOvX2drF0qXvUI8E8ywXiNA1XmJkL0iwsxRrDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdMazcHqQKEy5vELIsDWPdKeUijeFHXmkmDdKW5Uu9OYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAANzlYNvexelryTiMpKpSqa9Urt2zOkgg3FNK09nQ5tVYA4fUFAAAAAAD+",
         "base64",
       ),
     );
@@ -195,18 +193,19 @@ describe("帳戶與事件解碼", () => {
       treasury: TREASURY,
       pendingTreasury: SYSTEM_PROGRAM,
       treasuryChangeAt: 0n,
-      usdtMint: USDT,
-      usdcMint: USDC,
+      mint: USDC,
       minSweepAmount: 100_000_000n,
       paused: false,
       bump: 254,
     });
     expect(() => deposit.decodeConfig(data.subarray(8))).toThrow();
+    // 舊版程式的設定帳戶多一個 mint 欄位（長 32 bytes），必須拒絕而不是錯位解讀
+    expect(() => deposit.decodeConfig(Uint8Array.from([...data, ...new Uint8Array(32)]))).toThrow(/older deployment/);
     expect(() => deposit.decodeConfig(new Uint8Array(data.length))).toThrow();
   });
 
   it("解出鏈上的 Deposited 事件；其他資料回傳 null", () => {
-    const data = base58Decode("P3n4dygFcsRKPacJWWoXP3jvgfGhKwcaXEmxbjukgsWEKeS3HgDhFwYYpsyBWnzgNBeqwXYBPxAp5EdAQxv5yXFMztLBPVLS4tnP7n9m");
+    const data = base58Decode("P3n4dygFcsRKPacJWWoXP3jvgfGhKwcaXEmxbjukgsWEKeS3HhctUHhMeFtiBwxg4UQSfRd9wdPCT3DwBwmtf1QXen2ykqdrhKT5GBdR");
     expect(deposit.decodeDepositedEvent(data)).toEqual({ account: ALICE, mint: USDC, amount: 110_000_000n });
     // 同一筆交易裡 SPL Token 的轉帳指令不是事件
     expect(deposit.decodeDepositedEvent(base58Decode("hjnq1ABpig2Sq"))).toBeNull();

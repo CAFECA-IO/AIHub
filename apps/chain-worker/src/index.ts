@@ -41,9 +41,11 @@ if (missing.length > 0) {
           lastRefresh = Date.now();
         } catch (e) {
           console.error(JSON.stringify({ event: "config_refresh_failed", error: String(e) }));
+          await worker.markUnavailable().catch(() => {});
         }
       }
-      await worker.tick();
+      // 設定讀不到時這一輪不做任何鏈上操作，下一輪再試
+      if (lastRefresh > 0) await worker.tick();
       if (!stopping) timer = setTimeout(loop, POLL_MS);
     };
     void loop();

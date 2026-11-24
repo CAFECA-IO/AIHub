@@ -5,14 +5,14 @@
 
 ## 1. 產品定位
 
-AIHub 是類似 OpenRouter 的 AI 聚合閘道：使用者以一把 AIHub API Key 呼叫多家 AI 模型，以 CAFECA 數位身分登入，並以 Solana 鏈上的 USDT / USDC 儲值使用額度，按實際用量扣款。
+AIHub 是類似 OpenRouter 的 AI 聚合閘道：使用者以一把 AIHub API Key 呼叫多家 AI 模型，以 CAFECA 數位身分登入，並以 Solana 鏈上的 USDC 儲值使用額度，按實際用量扣款。
 
 ## 2. 已確認的決策
 
 | 項目 | 決策 |
 | --- | --- |
 | 登入 | Sign in with CAFECA（EIP-712 `SignIn` + ERC-1271 驗證），帳號主鍵為身分合約地址 `account`；不要求實名；AI 子錢包不可登入 |
-| 儲值幣別／鏈 | USDT、USDC；Solana（第一版僅此一條） |
+| 儲值幣別／鏈 | 只接受 USDC；Solana（第一版僅此一條）。原規劃含 USDT，2026-11-24 決定不支援 |
 | 收款方式 | 每位使用者專屬入金位址，由自寫 Solana 程式的 PDA 衍生，無每人私鑰 |
 | 收費模式 | 仿 OpenRouter：token 照上游原價，儲值時收 5% 手續費 |
 | 儲值政策 | 穩定幣 1:1 美元入帳；不可退款、不可提領；最低儲值 100 USD |
@@ -92,7 +92,7 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 
 ## 6. 額度與計費
 
-- 記帳單位為 micro-USD 整數（1 USD = 1,000,000）。Solana 上 USDT、USDC 皆為 6 位小數，鏈上最小單位 1:1 對應。
+- 記帳單位為 micro-USD 整數（1 USD = 1,000,000）。Solana 上的 USDC 是 6 位小數，鏈上最小單位 1:1 對應。
 - Token 價格照上游原價，不加成。營收來自儲值手續費：入帳額度 = 入金金額 ×（1 − 費率），手續費另記一筆分錄。
 - 帳本採只增不改的分錄（deposit / fee / reserve / settle / adjust），餘額由分錄彙總，可隨時與鏈上事件對帳。
 - 請求流程：依「估計輸入 + `max_tokens`」預扣上限 → 轉發 → 依實際用量結算、退回差額。餘額不足回 402。同一帳號的並發請求以資料庫鎖排隊檢查餘額，不會超支。
@@ -114,8 +114,8 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 
 | 帳戶 | 種子 | 內容 |
 | --- | --- | --- |
-| Config | `["config"]` | 管理者、待接受的管理者、金庫錢包、待生效的金庫錢包與生效時間、USDT 與 USDC 的 mint、最低歸集金額、暫停旗標 |
-| 金庫 PDA | `["vault", account(20 bytes)]` | 沒有資料也不需要建立；只作為使用者兩個代幣帳戶（ATA）的擁有者 |
+| Config | `["config"]` | 管理者、待接受的管理者、金庫錢包、待生效的金庫錢包與生效時間、唯一接受的代幣（USDC）的 mint、最低歸集金額、暫停旗標 |
+| 金庫 PDA | `["vault", account(20 bytes)]` | 沒有資料也不需要建立；只作為使用者 USDC 代幣帳戶（ATA）的擁有者 |
 
 金庫位址由 CAFECA `account` 決定性衍生，任何人都能重算並驗證，沒有每人私鑰。
 
@@ -123,8 +123,8 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 
 | 指令 | 權限 | 行為 |
 | --- | --- | --- |
-| `initialize` | 程式的升級權限持有者 | 設定金庫錢包、兩個 mint（須為 6 位小數，之後不可改）、最低歸集金額；呼叫者成為管理者 |
-| `sweep(account)` | 任何人 | 餘額達門檻時，把金庫該代幣全額轉入金庫錢包的代幣帳戶，並以自我 CPI 發出 `Deposited { account, mint, amount }` |
+| `initialize` | 程式的升級權限持有者 | 設定金庫錢包、接受的代幣（須為 6 位小數，之後不可改）、最低歸集金額；呼叫者成為管理者 |
+| `sweep(account)` | 任何人 | 餘額達門檻時，把金庫的 USDC 全額轉入金庫錢包的代幣帳戶，並以自我 CPI 發出 `Deposited { account, mint, amount }`；其他代幣一律拒絕 |
 | `close_vault_token(account)` | 管理者 | 關閉餘額為零的金庫代幣帳戶、收回租金 |
 | `set_paused`、`set_min_sweep_amount` | 管理者 | 暫停歸集、調整門檻 |
 | `propose_treasury`、`apply_treasury` | 管理者 | 變更金庫錢包，提出後 48 小時才能生效；可取消 |
@@ -134,12 +134,13 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 
 - 沒有 `open_vault` 指令。金庫代幣帳戶直接用 SPL 的關聯代幣帳戶程式建立，鏈上程式少一個指令、少一塊要審計的範圍。
 - 事件改用自我 CPI（`emit_cpi!`）而不是日誌：不會被截斷，且需要只有本程式簽得出的位址，後端只要確認「交易成功、內部指令的程式是本程式」就能信任事件。
-- 主控台顯示的是兩個代幣帳戶位址（USDT、USDC 各一），而不是金庫 PDA。直接轉到代幣帳戶在各種錢包與交易所都可行；轉錯代幣會直接失敗，不會卡住資產。
-- 最低門檻以每種代幣分開計算。
+- 主控台顯示的是 USDC 代幣帳戶的位址，而不是金庫 PDA。直接轉到代幣帳戶在各種錢包與交易所都可行；轉錯代幣會直接失敗，不會卡住資產。
+- 只接受 USDC。程式設定裡只有一個 mint，USDT 等其他代幣無法歸集。
+- 入金位址由程式 ID 衍生；換程式時 chain-worker 會自動重設金庫與事件游標。
 
 ### 入帳流程
 
-1. 使用者在主控台要求入金位址 → chain-worker 在鏈上建立兩個代幣帳戶（操作金鑰付租金）→ 主控台顯示位址。
+1. 使用者在主控台要求入金位址 → chain-worker 在鏈上建立 USDC 代幣帳戶（操作金鑰付租金）→ 主控台顯示位址。
 2. chain-worker 每 20 秒讀取所有金庫的餘額，未達門檻的顯示為「已到帳、待入帳」。
 3. 餘額達門檻時送出 `sweep`。
 4. chain-worker 以 `getSignaturesForAddress(程式)` 取得 finalized 的交易，從內部指令解出 `Deposited` 事件後入帳（入金全額與手續費各一筆分錄），以（交易簽章, 事件位置）為唯一鍵。游標存在資料庫；遺失時會重掃全部歷史，不會重複入帳。
@@ -183,7 +184,7 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 | M0 | Monorepo 骨架、CI、Dockerfile、`.caloud/` 設定、DB schema、在 Caloud 部署出一個空殼服務 |
 | M1 | Sign in with CAFECA（Boltchain 測試網）、API Key 管理 |
 | M2 | 閘道：一家上游的 chat completions + 串流、計量與扣款（先以手動加值測試） |
-| M3 | `aihub-deposit` 程式與 chain-worker（已完成）；已部署到 devnet 並以測試帳號跑通配址、入金、歸集、入帳；主控台與真實錢包的實測待辦 |
+| M3 | `aihub-deposit` 程式與 chain-worker（已完成）；改為只接受 USDC 後需重新部署到 devnet（待辦）；舊版曾在 devnet 跑通配址、入金、歸集、入帳 |
 | M4 | 主控台：餘額、儲值頁、用量報表；補齊另外兩家上游 |
 | M5 | 程式審計、主網部署、監控、對帳報表、壓測 |
 

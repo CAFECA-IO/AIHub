@@ -14,7 +14,7 @@ export default async function Home() {
   const facts = [
     ["一把金鑰", "OpenAI 相容的 API，改掉 base URL 就能用。"],
     ["原價計費", `模型用量照上游原價，只在儲值時收 ${feePercent}% 手續費。`],
-    ["穩定幣儲值", `以 Solana 上的 USDT／USDC 儲值，最低 ${minUsd} USD。`],
+    ["USDC 儲值", `以 Solana 上的 USDC 儲值，最低 ${minUsd} USD。`],
   ];
 
   return (

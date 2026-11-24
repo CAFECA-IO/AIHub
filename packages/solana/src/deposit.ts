@@ -24,7 +24,7 @@ export const accountIdHex = (id: Uint8Array): string => `0x${Buffer.from(id).toS
 
 export const findConfigAddress = (program: Address): Address => findProgramAddress([utf8("config")], program).address;
 
-/** 使用者的金庫 PDA：兩個代幣帳戶的擁有者，沒有私鑰 */
+/** 使用者的金庫 PDA：USDC 代幣帳戶的擁有者，沒有私鑰 */
 export function findVaultAddress(program: Address, accountId: Uint8Array): Address {
   if (accountId.length !== 20) throw new RangeError("accountId must be 20 bytes");
   return findProgramAddress([utf8("vault"), accountId], program).address;
@@ -33,12 +33,12 @@ export function findVaultAddress(program: Address, accountId: Uint8Array): Addre
 const findEventAuthority = (program: Address): Address => findProgramAddress([utf8("__event_authority")], program).address;
 export const findProgramDataAddress = (program: Address): Address => findProgramAddress([addressBytes(program)], UPGRADEABLE_LOADER).address;
 
-/** 使用者金庫對某個 mint 的代幣帳戶；入金實際存放的地方，也是顯示給使用者的入金位址 */
+/** 使用者金庫對 mint 的代幣帳戶；入金實際存放的地方，也是顯示給使用者的入金位址 */
 export const findVaultTokenAccount = (program: Address, accountId: Uint8Array, mint: Address): Address => findTokenAccount(findVaultAddress(program, accountId), mint);
 
 // ───────────────────────── 指令 ─────────────────────────
 
-/** 歸集：把金庫中某個代幣的全部餘額轉到金庫錢包。任何人都可以送出（只需付交易費）。 */
+/** 歸集：把金庫中的全部餘額轉到金庫錢包。任何人都可以送出（只需付交易費）。mint 必須是設定中的那一個。 */
 export function sweep(p: { program: Address; accountId: Uint8Array; mint: Address; treasury: Address }): Instruction {
   const vault = findVaultAddress(p.program, p.accountId);
   return {
@@ -57,11 +57,11 @@ export function sweep(p: { program: Address; accountId: Uint8Array; mint: Addres
   };
 }
 
-/** 建立設定。authority 必須是程式的升級權限持有者，並成為管理者。 */
-export function initialize(p: { program: Address; authority: Address; treasury: Address; usdtMint: Address; usdcMint: Address; minSweepAmount: bigint }): Instruction {
+/** 建立設定。authority 必須是程式的升級權限持有者，並成為管理者。mint 是唯一接受的代幣（USDC），之後不可更改。 */
+export function initialize(p: { program: Address; authority: Address; treasury: Address; mint: Address; minSweepAmount: bigint }): Instruction {
   return {
     program: p.program,
-    accounts: [writable(findConfigAddress(p.program)), signer(p.authority, true), readonly(p.program), readonly(findProgramDataAddress(p.program)), readonly(p.usdtMint), readonly(p.usdcMint), readonly(SYSTEM_PROGRAM)],
+    accounts: [writable(findConfigAddress(p.program)), signer(p.authority, true), readonly(p.program), readonly(findProgramDataAddress(p.program)), readonly(p.mint), readonly(SYSTEM_PROGRAM)],
     data: concat(ix("initialize"), addressBytes(p.treasury), u64le(p.minSweepAmount)),
   };
 }
@@ -100,18 +100,19 @@ export interface DepositConfig {
   pendingTreasury: Address;
   /** 待生效的金庫變更可以套用的時間（Unix 秒）；沒有時為 0 */
   treasuryChangeAt: bigint;
-  usdtMint: Address;
-  usdcMint: Address;
+  /** 唯一接受的代幣（USDC）的 mint */
+  mint: Address;
   minSweepAmount: bigint;
   paused: boolean;
   bump: number;
 }
 
 const CONFIG_DISCRIMINATOR = sha8("account:Config");
-export const CONFIG_SIZE = 8 + 32 * 4 + 8 + 32 * 2 + 8 + 1 + 1;
+export const CONFIG_SIZE = 8 + 32 * 4 + 8 + 32 + 8 + 1 + 1;
 
 export function decodeConfig(data: Uint8Array): DepositConfig {
-  if (data.length < CONFIG_SIZE || !eq(data.subarray(0, 8), CONFIG_DISCRIMINATOR)) throw new Error("not an aihub-deposit Config account");
+  // 長度必須完全相符：舊版程式（同時接受 USDT 與 USDC）的設定帳戶較長，欄位位置不同，不能當成新版解讀
+  if (data.length !== CONFIG_SIZE || !eq(data.subarray(0, 8), CONFIG_DISCRIMINATOR)) throw new Error("not an aihub-deposit Config account (wrong size or type; is AIHUB_DEPOSIT_PROGRAM an older deployment?)");
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   let o = 8;
   const key = () => base58Encode(data.subarray(o, (o += 32)));
@@ -121,11 +122,10 @@ export function decodeConfig(data: Uint8Array): DepositConfig {
   const pendingTreasury = key();
   const treasuryChangeAt = view.getBigInt64(o, true);
   o += 8;
-  const usdtMint = key();
-  const usdcMint = key();
+  const mint = key();
   const minSweepAmount = view.getBigUint64(o, true);
   o += 8;
-  return { admin: adminKey, pendingAdmin, treasury, pendingTreasury, treasuryChangeAt, usdtMint, usdcMint, minSweepAmount, paused: data[o] === 1, bump: data[o + 1]! };
+  return { admin: adminKey, pendingAdmin, treasury, pendingTreasury, treasuryChangeAt, mint, minSweepAmount, paused: data[o] === 1, bump: data[o + 1]! };
 }
 
 // ───────────────────────── 事件 ─────────────────────────

@@ -22,9 +22,7 @@ export async function GET() {
     vault: vault
       ? {
           ready: vault.openedAt !== null,
-          usdtAddress: vault.usdtTokenAccount,
           usdcAddress: vault.usdcTokenAccount,
-          pendingUsdtMicro: vault.pendingUsdtMicro.toString(),
           pendingUsdcMicro: vault.pendingUsdcMicro.toString(),
         }
       : null,

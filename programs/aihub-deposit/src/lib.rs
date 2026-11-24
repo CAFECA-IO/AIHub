@@ -1,7 +1,7 @@
 //! AIHub 入金程式
 //!
-//! 每位使用者有一個由 CAFECA 身分地址（20 bytes）衍生的金庫 PDA，USDT／USDC 轉入金庫的
-//! 關聯代幣帳戶（ATA）。任何人都可以呼叫 `sweep` 把金庫餘額歸集到 Config 指定的金庫錢包；
+//! 每位使用者有一個由 CAFECA 身分地址（20 bytes）衍生的金庫 PDA，USDC 轉入金庫的
+//! 關聯代幣帳戶（ATA）。只接受設定中的單一代幣（USDC）。任何人都可以呼叫 `sweep` 把金庫餘額歸集到 Config 指定的金庫錢包；
 //! 目的地寫死在鏈上設定裡，所以歸集不需要權限控管。AIHub 後端依 `Deposited` 事件入帳。
 //!
 //! 金庫 PDA 沒有私鑰，也不需要建立資料帳戶；它只作為代幣帳戶的擁有者。
@@ -9,7 +9,7 @@ use anchor_lang::prelude::*;
 use anchor_spl::token::{self, CloseAccount, Mint, Token, TokenAccount, TransferChecked};
 
 // 開發用的臨時程式 ID；正式部署前換成由部署者保管的金鑰所對應的位址
-declare_id!("5ZespQccYY2WqxRkdC53YW4JL8KXVomeS9yGGFWjeMAw");
+declare_id!("7QT13oKnB4od5ErRnZzccMugBHQjCAg1LXqiDRSLQmAs");
 
 /// 記帳單位是 micro-USD，所以只接受 6 位小數的代幣（鏈上最小單位 1:1 對應）
 pub const TOKEN_DECIMALS: u8 = 6;
@@ -24,10 +24,9 @@ pub mod aihub_deposit {
     use super::*;
 
     /// 建立設定。只有程式的升級權限持有者可以呼叫，避免部署後被別人搶先初始化。
-    /// 兩個代幣的 mint 之後不可更改。
+    /// 接受的代幣（USDC 的 mint）之後不可更改。
     pub fn initialize(ctx: Context<Initialize>, treasury: Pubkey, min_sweep_amount: u64) -> Result<()> {
-        require_keys_neq!(ctx.accounts.usdt_mint.key(), ctx.accounts.usdc_mint.key(), DepositError::DuplicateMint);
-        require!(ctx.accounts.usdt_mint.decimals == TOKEN_DECIMALS && ctx.accounts.usdc_mint.decimals == TOKEN_DECIMALS, DepositError::UnsupportedDecimals);
+        require!(ctx.accounts.mint.decimals == TOKEN_DECIMALS, DepositError::UnsupportedDecimals);
         require_keys_neq!(treasury, Pubkey::default(), DepositError::InvalidTreasury);
 
         let config = &mut ctx.accounts.config;
@@ -36,15 +35,14 @@ pub mod aihub_deposit {
         config.treasury = treasury;
         config.pending_treasury = Pubkey::default();
         config.treasury_change_at = 0;
-        config.usdt_mint = ctx.accounts.usdt_mint.key();
-        config.usdc_mint = ctx.accounts.usdc_mint.key();
+        config.mint = ctx.accounts.mint.key();
         config.min_sweep_amount = min_sweep_amount;
         config.paused = false;
         config.bump = ctx.bumps.config;
         Ok(())
     }
 
-    /// 把某位使用者金庫中某個代幣的全部餘額歸集到金庫錢包，並發出 `Deposited` 事件。
+    /// 把某位使用者金庫中的全部餘額歸集到金庫錢包，並發出 `Deposited` 事件。
     /// 任何人都可以呼叫（付交易費）；餘額低於門檻時拒絕，資金留在金庫等待累積。
     pub fn sweep(ctx: Context<Sweep>, account_id: [u8; 20]) -> Result<()> {
         let config = &ctx.accounts.config;
@@ -146,9 +144,9 @@ pub struct Config {
     pub pending_treasury: Pubkey,
     /// `pending_treasury` 可以生效的時間（Unix 秒）；沒有待生效的變更時為 0
     pub treasury_change_at: i64,
-    pub usdt_mint: Pubkey,
-    pub usdc_mint: Pubkey,
-    /// 單一代幣的最低歸集金額（最小單位）；低於它的餘額留在金庫
+    /// 唯一接受的代幣（USDC）的 mint
+    pub mint: Pubkey,
+    /// 最低歸集金額（最小單位）；低於它的餘額留在金庫
     pub min_sweep_amount: u64,
     pub paused: bool,
     pub bump: u8,
@@ -164,8 +162,7 @@ pub struct Initialize<'info> {
     pub program: Program<'info, crate::program::AihubDeposit>,
     #[account(constraint = program_data.upgrade_authority_address == Some(authority.key()) @ DepositError::NotUpgradeAuthority)]
     pub program_data: Account<'info, ProgramData>,
-    pub usdt_mint: Account<'info, Mint>,
-    pub usdc_mint: Account<'info, Mint>,
+    pub mint: Account<'info, Mint>,
     pub system_program: Program<'info, System>,
 }
 
@@ -178,7 +175,7 @@ pub struct Sweep<'info> {
     /// CHECK: 金庫 PDA，只作為代幣帳戶的擁有者與簽署者；由 seeds 驗證，沒有資料
     #[account(seeds = [VAULT_SEED, account_id.as_ref()], bump)]
     pub vault: UncheckedAccount<'info>,
-    #[account(constraint = (mint.key() == config.usdt_mint || mint.key() == config.usdc_mint) @ DepositError::UnsupportedMint)]
+    #[account(address = config.mint @ DepositError::UnsupportedMint)]
     pub mint: Account<'info, Mint>,
     #[account(mut, associated_token::mint = mint, associated_token::authority = vault)]
     pub vault_token: Account<'info, TokenAccount>,
@@ -242,8 +239,6 @@ pub enum DepositError {
     NotAdmin,
     #[msg("Signer is not the pending admin")]
     NotPendingAdmin,
-    #[msg("USDT and USDC mints must be different")]
-    DuplicateMint,
     #[msg("Only 6-decimal tokens are supported")]
     UnsupportedDecimals,
     #[msg("Treasury must not be the default address")]

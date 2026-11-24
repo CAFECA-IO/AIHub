@@ -4,14 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 
 interface DepositInfo {
   config: { cluster: string; minDepositMicro: string; paused: boolean; feeBps: number } | null;
-  vault: { ready: boolean; usdtAddress: string | null; usdcAddress: string | null; pendingUsdtMicro: string; pendingUsdcMicro: string } | null;
+  vault: { ready: boolean; usdcAddress: string | null; pendingUsdcMicro: string } | null;
   deposits: { id: string; symbol: string; grossMicro: string; feeMicro: string; creditMicro: string; txSignature: string; createdAt: string }[];
 }
 
 const usd = (micro: string) => (Number(micro) / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
 const explorer = (sig: string, cluster: string) => `https://explorer.solana.com/tx/${sig}${cluster === "mainnet-beta" ? "" : `?cluster=${cluster}`}`;
 
-function AddressRow({ symbol, address, pendingMicro }: { symbol: string; address: string; pendingMicro: string }) {
+function AddressRow({ address, pendingMicro }: { address: string; pendingMicro: string }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     await navigator.clipboard.writeText(address);
@@ -21,7 +21,7 @@ function AddressRow({ symbol, address, pendingMicro }: { symbol: string; address
   return (
     <div className="p-4">
       <div className="flex items-baseline justify-between gap-2">
-        <p className="font-medium">{symbol}</p>
+        <p className="font-medium">USDC 入金位址</p>
         {pendingMicro !== "0" && <p className="text-sm text-amber-700 dark:text-amber-400">已到帳、待入帳：{usd(pendingMicro)}</p>}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -93,18 +93,18 @@ export function DepositPanel() {
         <>
           {testnet && (
             <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950/40">
-              目前連接的是 Solana 測試網（{cfg.cluster}）。<strong>請勿轉入真實資產</strong>，只接受這個環境的測試代幣。
+              目前連接的是 Solana 測試網（{cfg.cluster}）。<strong>請勿轉入真實資產</strong>，只接受這個環境的測試 USDC。
             </p>
           )}
           <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-zinc-600 dark:text-zinc-400">
             <li>
-              只接受 <strong>Solana</strong> 上的 USDT 與 USDC。從其他鏈轉入，或轉入其他代幣，資產將無法找回。
+              只接受 <strong>Solana</strong> 上的 <strong>USDC</strong>。不接受 USDT 或其他代幣；從其他鏈轉入，或轉入其他代幣，資產將無法找回。
             </li>
             <li>
-              最低儲值 {usd(cfg.minDepositMicro)} USD（每種代幣分開計算）。未達門檻的金額會保留，累積到門檻後一併入帳。
+              最低儲值 {usd(cfg.minDepositMicro)} USDC。未達門檻的金額會保留，累積到門檻後一併入帳。
             </li>
             <li>
-              儲值收取 {cfg.feeBps / 100}% 手續費：轉入 100 USD 入帳 95 USD 額度。額度<strong>不可退款、不可提領</strong>。
+              儲值收取 {cfg.feeBps / 100}% 手續費：轉入 100 USDC 入帳 95 USD 額度。額度<strong>不可退款、不可提領</strong>。
             </li>
             <li>轉帳在鏈上最終確認後入帳，通常需要一到兩分鐘。</li>
           </ul>
@@ -121,12 +121,11 @@ export function DepositPanel() {
             </button>
           )}
           {vault && !vault.ready && <p className="mt-4 text-sm text-zinc-500">正在鏈上建立你的入金位址，通常不到一分鐘…</p>}
-          {vault?.ready && vault.usdtAddress && vault.usdcAddress && (
+          {vault?.ready && vault.usdcAddress && (
             <>
-              <p className="mt-4 text-sm text-zinc-600 dark:text-zinc-400">這是你專屬的入金位址，可以重複使用。每種代幣有各自的位址，請轉到對應的那一個。</p>
-              <div className="mt-2 divide-y divide-zinc-200 overflow-hidden rounded-lg border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
-                <AddressRow symbol="USDC" address={vault.usdcAddress} pendingMicro={vault.pendingUsdcMicro} />
-                <AddressRow symbol="USDT" address={vault.usdtAddress} pendingMicro={vault.pendingUsdtMicro} />
+              <p className="mt-4 text-sm text-zinc-600 dark:text-zinc-400">這是你專屬的入金位址，可以重複使用。</p>
+              <div className="mt-2 overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+                <AddressRow address={vault.usdcAddress} pendingMicro={vault.pendingUsdcMicro} />
               </div>
             </>
           )}
@@ -147,8 +146,7 @@ export function DepositPanel() {
               <thead className="text-xs text-zinc-500">
                 <tr>
                   <th scope="col" className="px-4 py-2 font-medium">時間</th>
-                  <th scope="col" className="px-4 py-2 font-medium">代幣</th>
-                  <th scope="col" className="px-4 py-2 text-right font-medium">轉入</th>
+                  <th scope="col" className="px-4 py-2 text-right font-medium">轉入（USDC）</th>
                   <th scope="col" className="px-4 py-2 text-right font-medium">手續費</th>
                   <th scope="col" className="px-4 py-2 text-right font-medium">入帳額度</th>
                   <th scope="col" className="px-4 py-2 font-medium">交易</th>
@@ -158,7 +156,6 @@ export function DepositPanel() {
                 {info.deposits.map((d) => (
                   <tr key={d.id}>
                     <td className="whitespace-nowrap px-4 py-2 text-zinc-500">{new Date(d.createdAt).toLocaleString("zh-TW", { dateStyle: "short", timeStyle: "short" })}</td>
-                    <td className="px-4 py-2">{d.symbol}</td>
                     <td className="px-4 py-2 text-right tabular-nums">{usd(d.grossMicro)}</td>
                     <td className="px-4 py-2 text-right tabular-nums">{usd(d.feeMicro)}</td>
                     <td className="px-4 py-2 text-right tabular-nums">${usd(d.creditMicro)}</td>

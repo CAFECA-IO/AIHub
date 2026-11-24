@@ -68,7 +68,7 @@ export const apiKeys = pgTable(
 
 /**
  * 每位使用者在 aihub-deposit 程式下的入金金庫。
- * 使用者在主控台要求入金位址時建立這一列；chain-worker 在鏈上建好代幣帳戶後填入位址與 opened_at。
+ * 使用者在主控台要求入金位址時建立這一列；chain-worker 在鏈上建好 USDC 代幣帳戶後填入位址與 opened_at。
  */
 export const vaults = pgTable(
   "vaults",
@@ -77,13 +77,11 @@ export const vaults = pgTable(
     requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
     /** 金庫 PDA（代幣帳戶的擁有者） */
     vaultAddress: text("vault_address"),
-    /** 使用者轉入 USDT／USDC 的代幣帳戶位址 */
-    usdtTokenAccount: text("usdt_token_account"),
+    /** 使用者轉入 USDC 的代幣帳戶位址（入金位址） */
     usdcTokenAccount: text("usdc_token_account"),
     /** 鏈上代幣帳戶建立完成的時間；null 表示尚未就緒 */
     openedAt: timestamp("opened_at", { withTimezone: true }),
     /** 已到帳但尚未歸集入帳的餘額（低於最低儲值門檻時會停在這裡） */
-    pendingUsdtMicro: micro("pending_usdt_micro").notNull().default(sql`0`),
     pendingUsdcMicro: micro("pending_usdc_micro").notNull().default(sql`0`),
     checkedAt: timestamp("checked_at", { withTimezone: true }),
   },
@@ -104,7 +102,7 @@ export const deposits = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     account: text("account").notNull().references(() => users.account),
     mint: text("mint").notNull(),
-    /** USDT 或 USDC */
+    /** 代幣代號；目前只接受 USDC */
     symbol: text("symbol").notNull(),
     grossMicro: micro("gross_micro").notNull(),
     feeMicro: micro("fee_micro").notNull(),

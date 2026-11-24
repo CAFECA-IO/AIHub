@@ -61,12 +61,12 @@ struct Chain {
     payer: Keypair,
     authority: Keypair,
     treasury: Address,
-    usdt: Address,
+    /// 設定中唯一接受的代幣（測試裡代表 USDC）
     usdc: Address,
 }
 
 impl Chain {
-    /// 載入程式（升級權限為 authority）、建立兩個 6 位小數的 mint；`initialized` 為真時一併初始化設定
+    /// 載入程式（升級權限為 authority）、建立一個 6 位小數的 mint；`initialized` 為真時一併初始化設定
     fn new(initialized: bool) -> Self {
         let mut svm = LiteSVM::new();
         let payer = Keypair::new();
@@ -92,14 +92,12 @@ impl Chain {
         let prog_lamports = rent(&svm, prog.len());
         svm.set_account(program_id(), Account { lamports: prog_lamports, data: prog, owner: LOADER, executable: true, rent_epoch: 0 }).unwrap();
 
-        let mut chain = Chain { svm, payer, authority, treasury: Keypair::new().pubkey(), usdt: Address::default(), usdc: Address::default() };
-        chain.usdt = chain.create_mint(6);
+        let mut chain = Chain { svm, payer, authority, treasury: Keypair::new().pubkey(), usdc: Address::default() };
         chain.usdc = chain.create_mint(6);
         if initialized {
-            let init = chain.initialize_ix(&chain.authority.pubkey(), chain.treasury, chain.usdt, chain.usdc, MIN);
+            let init = chain.initialize_ix(&chain.authority.pubkey(), chain.treasury, chain.usdc, MIN);
             chain.ok(&[init], &[&chain.authority.insecure_clone()]);
-            let (t, usdt, usdc) = (chain.treasury, chain.usdt, chain.usdc);
-            chain.fund(&t, &usdt, 0);
+            let (t, usdc) = (chain.treasury, chain.usdc);
             chain.fund(&t, &usdc, 0);
         }
         chain
@@ -188,15 +186,14 @@ impl Chain {
         self.svm.set_sysvar(&clock);
     }
 
-    fn initialize_ix(&self, authority: &Address, treasury: Address, usdt: Address, usdc: Address, min: u64) -> Instruction {
+    fn initialize_ix(&self, authority: &Address, treasury: Address, mint: Address, min: u64) -> Instruction {
         ix(
             accounts::Initialize {
                 config: pk(&config_address()),
                 authority: pk(authority),
                 program: pk(&program_id()),
                 program_data: pk(&pda(&[program_id().as_ref()], &LOADER)),
-                usdt_mint: pk(&usdt),
-                usdc_mint: pk(&usdc),
+                mint: pk(&mint),
                 system_program: pk(&SYSTEM),
             },
             instruction::Initialize { treasury: pk(&treasury), min_sweep_amount: min },
@@ -248,16 +245,16 @@ fn deposited_events(meta: &TransactionMetadata) -> Vec<Deposited> {
 fn only_the_upgrade_authority_can_initialize_and_only_once() {
     let mut c = Chain::new(false);
     let stranger = c.payer.insecure_clone();
-    let by_stranger = c.initialize_ix(&stranger.pubkey(), stranger.pubkey(), c.usdt, c.usdc, 0);
+    let by_stranger = c.initialize_ix(&stranger.pubkey(), stranger.pubkey(), c.usdc, 0);
     c.fails_with(&[by_stranger], &[], DepositError::NotUpgradeAuthority);
 
     let authority = c.authority.insecure_clone();
-    let init = c.initialize_ix(&authority.pubkey(), c.treasury, c.usdt, c.usdc, MIN);
+    let init = c.initialize_ix(&authority.pubkey(), c.treasury, c.usdc, MIN);
     c.ok(&[init.clone()], &[&authority]);
     let cfg = c.config();
     assert_eq!(cfg.admin, pk(&authority.pubkey()));
     assert_eq!(cfg.treasury, pk(&c.treasury));
-    assert_eq!((cfg.usdt_mint, cfg.usdc_mint), (pk(&c.usdt), pk(&c.usdc)));
+    assert_eq!(cfg.mint, pk(&c.usdc));
     assert_eq!(cfg.min_sweep_amount, MIN);
     assert!(!cfg.paused);
     assert_eq!(cfg.pending_admin, Default::default());
@@ -267,15 +264,13 @@ fn only_the_upgrade_authority_can_initialize_and_only_once() {
 }
 
 #[test]
-fn initialize_rejects_non_six_decimal_and_duplicate_mints() {
+fn initialize_rejects_a_non_six_decimal_mint_and_a_missing_treasury() {
     let mut c = Chain::new(false);
     let authority = c.authority.insecure_clone();
     let nine = c.create_mint(9);
-    let bad_decimals = c.initialize_ix(&authority.pubkey(), c.treasury, c.usdt, nine, MIN);
+    let bad_decimals = c.initialize_ix(&authority.pubkey(), c.treasury, nine, MIN);
     c.fails_with(&[bad_decimals], &[&authority], DepositError::UnsupportedDecimals);
-    let duplicate = c.initialize_ix(&authority.pubkey(), c.treasury, c.usdt, c.usdt, MIN);
-    c.fails_with(&[duplicate], &[&authority], DepositError::DuplicateMint);
-    let no_treasury = c.initialize_ix(&authority.pubkey(), Address::default(), c.usdt, c.usdc, MIN);
+    let no_treasury = c.initialize_ix(&authority.pubkey(), Address::default(), c.usdc, MIN);
     c.fails_with(&[no_treasury], &[&authority], DepositError::InvalidTreasury);
 }
 
@@ -299,17 +294,16 @@ fn sweep_moves_the_full_balance_to_the_treasury_and_emits_deposited() {
 }
 
 #[test]
-fn anyone_can_sweep_and_each_token_has_its_own_threshold() {
+fn anyone_can_sweep_exactly_at_the_threshold_but_not_one_unit_below() {
     let mut c = Chain::new(true);
-    let (usdt, usdc) = (c.usdt, c.usdc);
-    // payer 不是管理者，也不是升級權限持有者
-    c.deposit(&ALICE, &usdt, 100_000_000);
+    let usdc = c.usdc;
+    // 送出交易的 payer 不是管理者，也不是升級權限持有者
     c.deposit(&ALICE, &usdc, 99_999_999);
-    let sweep_usdt = c.sweep_ix(&ALICE, &usdt);
-    c.ok(&[sweep_usdt], &[]);
-    assert_eq!(c.balance(&token_account(&c.treasury, &usdt)), 100_000_000);
-    let sweep_usdc = c.sweep_ix(&ALICE, &usdc);
-    c.fails_with(&[sweep_usdc], &[], DepositError::BelowMinimum);
+    let sweep = c.sweep_ix(&ALICE, &usdc);
+    c.fails_with(&[sweep.clone()], &[], DepositError::BelowMinimum);
+    c.deposit(&ALICE, &usdc, 1);
+    c.ok(&[sweep], &[]);
+    assert_eq!(c.balance(&token_account(&c.treasury, &usdc)), 100_000_000);
 }
 
 #[test]
@@ -365,14 +359,16 @@ fn a_vault_cannot_be_swept_under_another_account_id() {
 }
 
 #[test]
-fn only_configured_mints_are_accepted() {
+fn only_the_configured_mint_is_accepted() {
     let mut c = Chain::new(true);
+    // 另一個 6 位小數的代幣（例如 USDT）：即使金庫與金庫錢包都有它的代幣帳戶，也不能歸集
     let other = c.create_mint(6);
     let treasury = c.treasury;
     c.fund(&treasury, &other, 0);
     c.deposit(&ALICE, &other, 500_000_000);
     let sweep = c.sweep_ix(&ALICE, &other);
     c.fails_with(&[sweep], &[], DepositError::UnsupportedMint);
+    assert_eq!(c.balance(&token_account(&vault_address(&ALICE), &other)), 500_000_000);
 }
 
 #[test]
