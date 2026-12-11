@@ -32,7 +32,7 @@
 <rect x="660" y="254" width="260" height="86" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
 <text x="790.0" y="286.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">計費</text>
 <text x="790.0" y="305.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">用量記在金鑰所屬的帳號</text>
-<text x="790.0" y="322.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">不保存請求與回應的內容</text>
+<text x="790.0" y="322.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">不解析、不改寫請求內容</text>
 <path d="M190,190 L250,190" fill="none" stroke="#9aa5b1" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
 <text x="220" y="180" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="13" font-weight="400" fill="#52606d" text-anchor="middle">①</text>
 <path d="M550,104 L640,104" fill="none" stroke="#9aa5b1" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow)"/>

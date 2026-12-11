@@ -264,7 +264,7 @@ def external_projects():
     s.container(640, 30, 300, 330, "AIHub")
     s.box(660, 66, 260, 76, "模型呼叫", ["/v1/messages", "/v1/chat/completions"], mono_lines=True)
     s.box(660, 160, 260, 76, "工具呼叫", ["模型提出的呼叫原樣交回呼叫端", "AIHub 不代為執行"])
-    s.box(660, 254, 260, 86, "計費", ["用量記在金鑰所屬的帳號", "不保存請求與回應的內容"])
+    s.box(660, 254, 260, 86, "計費", ["用量記在金鑰所屬的帳號", "不解析、不改寫請求內容"])
 
     s.arrow([(190, 190), (250, 190)], dashed=True)
     s.text(220, 180, "①", 13, fill=MUTED)
