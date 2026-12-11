@@ -85,6 +85,13 @@
       "when": 1796997193929,
       "tag": "0011_rename_dashscope",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796997374760,
+      "tag": "0012_rename_qwen_again",
+      "breakpoints": true
     }
   ]
 }
