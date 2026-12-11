@@ -4,7 +4,7 @@
 
 以單一 API Key 使用多家 AI 模型的聚合閘道（參考 OpenRouter）。以 CAFECA 數位身分登入，並以 Solana 上的 USDC 儲值使用額度。
 
-目前進度：登入、API 金鑰、七家上游（Anthropic、OpenAI、Gemini、Grok、DeepSeek、Qwen、Kimi）的模型呼叫與計量扣款、優惠券、內部服務金鑰、管理後臺已實作；Solana 入金（只接受 USDC）已部署到 devnet。自動選擇模型是規劃中的設計；記憶、知識庫、技能、工具不在本專案的範圍，由外部專案提供。見下方「設計總覽」。完整規劃與待決事項見 [docs/PLAN.md](docs/PLAN.md)。 API 的用法見 [docs/API.md](docs/API.md)。
+目前進度：登入、API 金鑰、七家上游（Anthropic、OpenAI、Gemini、Grok、DeepSeek、DashScope、Kimi）的模型呼叫與計量扣款、優惠券、內部服務金鑰、管理後臺已實作；Solana 入金（只接受 USDC）已部署到 devnet。自動選擇模型是規劃中的設計；記憶、知識庫、技能、工具不在本專案的範圍，由外部專案提供。見下方「設計總覽」。完整規劃與待決事項見 [docs/PLAN.md](docs/PLAN.md)。 API 的用法見 [docs/API.md](docs/API.md)。
 
 ## 設計總覽
 
@@ -273,14 +273,14 @@ curl https://<專案網域>/v1/chat/completions \
   -d '{"model": "anthropic/claude-haiku-5-5", "max_tokens": 1024, "messages": [{"role": "user", "content": "你好"}]}'
 ```
 
-- 上游有七家：Anthropic、OpenAI、Google Gemini、xAI Grok、DeepSeek、Qwen（阿里雲 DashScope）、Moonshot Kimi。不接 OpenRouter 這類聚合服務。供應商由 migration 建立，後臺不能新增供應商或改上游網址。
+- 上游有七家：Anthropic、OpenAI、Google Gemini、xAI Grok、DeepSeek、DashScope、Moonshot Kimi。不接 OpenRouter 這類聚合服務。供應商由 migration 建立，後臺不能新增供應商或改上游網址。
 - 供應商、模型與價格存在資料庫（`providers`、`models`），由後臺「供應商與模型」頁管理；閘道每 15 秒重讀一次，異動不必重新部署。`GET /v1/models` 只列出可呼叫的模型：供應商與模型都啟用，且供應商有金鑰。
 - **Anthropic 的模型**：`/v1/chat/completions` 會把請求轉成 Messages 格式（`packages/providers/src/anthropic.ts`）。支援文字與圖片輸入、system 訊息、`stop`、`max_tokens`、串流；工具呼叫與結構化輸出回 400（請改用 `/v1/messages`）；`temperature` 等取樣參數不轉發，因為 Claude 5.5 系列不接受。
 - **其他六家**都提供 OpenAI 相容端點，請求原樣轉發（`packages/providers/src/compat.ts`、`apps/gateway/src/compat.ts`），只換模型代號、補上輸出上限，串流時一律向上游要用量。工具呼叫、結構化輸出、取樣參數由上游決定是否接受。
 - 會讓上游另外計價的選項一律回 400：`service_tier`、上游代為執行的搜尋與內建工具、語音輸出、`n > 1`。
 - 用量解析涵蓋各家的差異：快取命中的欄位（`prompt_tokens_details.cached_tokens` 或 DeepSeek 的 `prompt_cache_hit_tokens`）；有些上游的 `completion_tokens` 不含思考 token，這時以 `total_tokens` 補上。串流正常結束但上游沒回報用量時，以估算值入帳，請求紀錄的錯誤碼欄位記為 `usage_estimated`。
 - 沒指定 `max_tokens` 時預設 16,000。思考 token 算在輸出與上限內，設太小回應容易被截斷。
-- 價格模型的限制：一個模型只有一張依提示長度分級的價目表。DeepSeek 分尖峰與離峰，目錄登錄的是尖峰價；Qwen 部分模型的思考模式輸出價不同，這類模型沒有放進初始目錄。
+- 價格模型的限制：一個模型只有一張依提示長度分級的價目表。DeepSeek 分尖峰與離峰，目錄登錄的是尖峰價；DashScope 部分模型的思考模式輸出價不同，這類模型沒有放進初始目錄。
 
 ### 月費方案與知識經驗
 

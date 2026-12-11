@@ -1,5 +1,5 @@
 /**
- * OpenAI 相容上游（OpenAI、Gemini、Grok、DeepSeek、Qwen、Kimi）：
+ * OpenAI 相容上游（OpenAI、Gemini、Grok、DeepSeek、DashScope、Kimi）：
  * /v1/chat/completions 的請求原樣轉給上游，只換模型代號、補上輸出上限與用量回報。
  * 工具呼叫、結構化輸出、圖片輸入等由上游決定是否支援。
  */
@@ -102,7 +102,7 @@ const int = (v: unknown): number => (typeof v === "number" && Number.isFinite(v)
 
 /**
  * 上游回報的用量 → 計費用量；沒有可用的用量時回傳 null。
- * - 快取命中：prompt_tokens_details.cached_tokens（OpenAI、Gemini、Grok、Qwen、Kimi）或 prompt_cache_hit_tokens（DeepSeek）
+ * - 快取命中：prompt_tokens_details.cached_tokens（OpenAI、Gemini、Grok、DashScope、Kimi）或 prompt_cache_hit_tokens（DeepSeek）
  * - 快取寫入：prompt_tokens_details.cache_write_tokens／cache_creation_tokens（有回報才計）
  * - 輸出：有些上游的 completion_tokens 不含思考 token，但 total_tokens 有算進去；取兩種算法中較大的
  */
