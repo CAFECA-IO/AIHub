@@ -156,7 +156,7 @@ AIHub 這一側為此需要補上的只有兩項，都屬於模型集成的範�
 | 路徑 | 內容 | 狀態 |
 | --- | --- | --- |
 | `apps/gateway` | 對外 API（Hono）：`/v1/chat/completions`、`/v1/messages`、`/v1/models`、`/v1/key` | Anthropic 已接上 |
-| `apps/web` | 主控台（Next.js）：CAFECA 登入、API 金鑰管理；並把 `/v1/*` 轉發到 gateway | 已實作 |
+| `apps/web` | 主控台（Next.js）：登入、總覽、儲值、API 金鑰、用量、模型與價格、API 文件；並把 `/v1/*` 轉發到 gateway | 已實作 |
 | `packages/auth` | Sign in with CAFECA 驗證、nonce／session／金鑰工具 | 已實作 |
 | `apps/chain-worker` | Solana 入金：建立金庫代幣帳戶、歸集、依鏈上事件入帳 | 已實作 |
 | `programs/aihub-deposit` | Solana 鏈上程式（Anchor）：金庫 PDA 與歸集 | 已實作，未審計 |
@@ -213,6 +213,26 @@ AIHub 以 [Caloud](https://github.com/CAFECA-IO/Caloud) 專案的方式部署：
 ```bash
 CALOUD_DB_PASSWORD=dev docker compose --project-directory . -f .caloud/compose.yml up --build
 ```
+
+## 主控台
+
+| 路徑 | 內容 | 需要登入 |
+| --- | --- | --- |
+| `/` | 首頁與登入 | 否 |
+| `/dashboard` | 總覽：餘額、本月花費與請求數、最近的請求 | 是 |
+| `/deposit` | 儲值：入金位址、規則、入金紀錄 | 是 |
+| `/keys` | API 金鑰：建立（可設累計花費上限）、已花費、撤銷 | 是 |
+| `/usage` | 用量：依期間、金鑰、模型、狀態篩選；每日花費；請求紀錄；匯出 CSV | 是 |
+| `/models` | 模型與價格（來自程式碼裡的模型目錄） | 否 |
+| `/docs` | API 文件，由 [docs/API.md](docs/API.md) 在建置時產生 | 否 |
+| `/admin` | 管理者：手動調整額度。其餘後臺功能尚未實作 | 管理者 |
+
+- 外觀有深色與淺色，預設跟隨系統設定，頁首的按鈕可以切換，選擇記在瀏覽器。配色定義在 `apps/web/src/app/globals.css` 的 CSS 變數。
+- 手機上導覽改為底部分頁列，四欄以上的表格改成逐筆的清單。
+- `docs/API.md` 在 `pnpm dev`、`build`、`typecheck` 之前由 `apps/web/scripts/gen-docs.mjs` 轉成 `apps/web/src/generated/api-doc.ts`（不提交）。修改 API 文件只要改 `docs/API.md`。
+- 統計以台北時間切日。
+
+設計稿包含更多尚未實作的頁面（後臺的供應商與模型、用量統計、成本與收入、優惠券、內部服務金鑰，以及月費方案與知識經驗），實作順序見 [docs/PLAN.md](docs/PLAN.md) 第 15 節。
 
 ## 登入與金鑰
 

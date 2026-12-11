@@ -3,15 +3,17 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "dev": "node --env-file-if-exists=../../.env node_modules/next/dist/bin/next dev --port 3000",
-    "build": "next build",
+    "dev": "node scripts/gen-docs.mjs && node --env-file-if-exists=../../.env node_modules/next/dist/bin/next dev --port 3000",
+    "build": "node scripts/gen-docs.mjs && next build",
     "start": "next start",
-    "typecheck": "next typegen && tsc -p ."
+    "typecheck": "node scripts/gen-docs.mjs && next typegen && tsc -p .",
+    "gen": "node scripts/gen-docs.mjs"
   },
   "dependencies": {
     "@aihub/auth": "workspace:*",
     "@aihub/billing": "workspace:*",
     "@aihub/db": "workspace:*",
+    "@aihub/providers": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "next": "^16.4.6",
     "react": "^19.3.1",

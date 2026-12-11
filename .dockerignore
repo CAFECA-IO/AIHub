@@ -4,6 +4,6 @@
 .git
 .env
 .env.*
-docs
+docs/images
 **/target
 programs

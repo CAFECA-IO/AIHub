@@ -87,12 +87,12 @@ export function LoginButton({ wallet }: { wallet: string }) {
         type="button"
         onClick={onClick}
         disabled={!ready || busy}
-        className="rounded-lg bg-accent px-5 py-2.5 font-medium text-white transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
+        className="btn"
       >
         {busy ? "登入中…" : "以 CAFECA 登入"}
       </button>
       {error && (
-        <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="mt-3 text-bad">
           {error}
         </p>
       )}

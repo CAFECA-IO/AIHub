@@ -1,17 +1,104 @@
 @import "tailwindcss";
 
-@theme {
-  --font-sans: ui-sans-serif, system-ui, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --color-accent: oklch(0.55 0.13 195);
-  --color-accent-strong: oklch(0.47 0.12 195);
+/*
+ * 配色取自 Borg explorer 的設計：深色為預設，淺色是同一套色相推導的。
+ * 使用者沒有選擇時跟隨系統設定；選擇後寫在 <html data-theme>。
+ */
+:root {
+  --bg: #0b0f17; --card: #111823; --line: #1e2938; --line2: #22303f; --field: #0f1622;
+  --ink: #e7edf5; --ink2: #cfd8e3; --mut: #8b9ab0; --acc: #63b3ff; --btn: #2f6fcf;
+  --on: rgba(99, 179, 255, 0.16); --onink: #fff;
+  --ok: #4fc38a; --okb: rgba(79, 195, 138, 0.13); --warn: #f0b64d; --warnb: rgba(240, 182, 77, 0.13);
+  --bad: #ff6b6b; --badb: rgba(255, 107, 107, 0.13); --accb: rgba(59, 130, 224, 0.14);
+  --teal: #6cc3bb; --mutb: #172131; --bar: #3b82e0;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #f4f6f9; --card: #fff; --line: #dbe2ea; --line2: #c3cdd9; --field: #fff;
+  --ink: #16202c; --ink2: #2b3746; --mut: #566376; --acc: #1c5fc4; --btn: #2f6fcf;
+  --on: rgba(47, 111, 207, 0.12); --onink: #174a9c;
+  --ok: #18794e; --okb: rgba(24, 121, 78, 0.1); --warn: #8a5a00; --warnb: rgba(240, 182, 77, 0.22);
+  --bad: #c62f2f; --badb: rgba(198, 47, 47, 0.09); --accb: rgba(47, 111, 207, 0.1);
+  --teal: #1d7f77; --mutb: #e9edf2; --bar: #2f6fcf;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --bg: #f4f6f9; --card: #fff; --line: #dbe2ea; --line2: #c3cdd9; --field: #fff;
+    --ink: #16202c; --ink2: #2b3746; --mut: #566376; --acc: #1c5fc4; --btn: #2f6fcf;
+    --on: rgba(47, 111, 207, 0.12); --onink: #174a9c;
+    --ok: #18794e; --okb: rgba(24, 121, 78, 0.1); --warn: #8a5a00; --warnb: rgba(240, 182, 77, 0.22);
+    --bad: #c62f2f; --badb: rgba(198, 47, 47, 0.09); --accb: rgba(47, 111, 207, 0.1);
+    --teal: #1d7f77; --mutb: #e9edf2; --bar: #2f6fcf;
+    color-scheme: light;
+  }
 }
 
-body {
-  @apply bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
+@theme inline {
+  --font-sans: system-ui, -apple-system, "Segoe UI", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --color-bg: var(--bg);
+  --color-card: var(--card);
+  --color-line: var(--line);
+  --color-line2: var(--line2);
+  --color-field: var(--field);
+  --color-ink: var(--ink);
+  --color-ink2: var(--ink2);
+  --color-mut: var(--mut);
+  --color-acc: var(--acc);
+  --color-btn: var(--btn);
+  --color-on: var(--on);
+  --color-onink: var(--onink);
+  --color-ok: var(--ok);
+  --color-okb: var(--okb);
+  --color-warn: var(--warn);
+  --color-warnb: var(--warnb);
+  --color-bad: var(--bad);
+  --color-badb: var(--badb);
+  --color-accb: var(--accb);
+  --color-teal: var(--teal);
+  --color-mutb: var(--mutb);
+  --color-bar: var(--bar);
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+/* 放在 base 層：元件與工具類別（例如分頁的 text-mut）才能蓋過這些預設樣式 */
+@layer base {
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--acc); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+}
+
+@layer components {
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  /* 按鈕與欄位：桌面 38px，手機放大到 44px 以利觸控 */
+  .btn { display: inline-flex; align-items: center; justify-content: center; height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--btn); background: var(--btn); color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+  .btn:hover { text-decoration: none; filter: brightness(1.08); }
+  .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+  .btn-ghost { background: var(--field); border-color: var(--line2); color: var(--ink2); }
+  .btn-danger { background: var(--field); border-color: var(--line2); color: var(--bad); }
+  .btn-sm { height: 44px; padding: 0 10px; border-radius: 8px; font-weight: 500; }
+  .input { box-sizing: border-box; height: 44px; max-width: 100%; padding: 0 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--field); color: var(--ink); font-size: 14px; }
+  .label { font-size: 12px; font-weight: 600; color: var(--mut); }
+  .chip { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .chip-ok { color: var(--ok); background: var(--okb); }
+  .chip-warn { color: var(--warn); background: var(--warnb); }
+  .chip-bad { color: var(--bad); background: var(--badb); }
+  .chip-mute { color: var(--mut); background: var(--mutb); }
+  .chip-acc { color: var(--acc); background: var(--accb); }
+  .note { padding: 10px 14px; border-radius: 10px; font-size: 14px; color: var(--ink2); }
+  .tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+  .tbl th, .tbl td { padding: 10px 14px; border-top: 1px solid var(--line); font-weight: 400; text-align: left; vertical-align: middle; }
+  .tbl thead th { border-top: 0; font-size: 12px; font-weight: 600; color: var(--mut); }
+  .tbl .r { text-align: right; font-variant-numeric: tabular-nums; }
+  @media (min-width: 768px) {
+    .btn, .input { height: 38px; }
+    .btn-sm { height: 32px; }
+  }
 }

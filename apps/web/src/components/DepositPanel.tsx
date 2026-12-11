@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 interface DepositInfo {
   config: { cluster: string; minDepositMicro: string; paused: boolean; feeBps: number } | null;
@@ -11,25 +11,29 @@ interface DepositInfo {
 const usd = (micro: string) => (Number(micro) / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
 const explorer = (sig: string, cluster: string) => `https://explorer.solana.com/tx/${sig}${cluster === "mainnet-beta" ? "" : `?cluster=${cluster}`}`;
 
-function AddressRow({ address, pendingMicro }: { address: string; pendingMicro: string }) {
+function AddressCard({ address, pendingMicro, minMicro }: { address: string; pendingMicro: string; minMicro: string }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     await navigator.clipboard.writeText(address);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
+  const pending = BigInt(pendingMicro);
+  const short = BigInt(minMicro) - pending;
   return (
-    <div className="p-4">
-      <div className="flex items-baseline justify-between gap-2">
-        <p className="font-medium">USDC 入金位址</p>
-        {pendingMicro !== "0" && <p className="text-sm text-amber-700 dark:text-amber-400">已到帳、待入帳：{usd(pendingMicro)}</p>}
+    <div className="card min-w-0 flex-[2_1_480px] p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-[15px] font-[650]">你的 USDC 入金位址</h2>
+        {pending > 0n && <span className="chip chip-warn">已到帳、待入帳 {usd(pendingMicro)} USDC</span>}
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <code className="min-w-0 flex-1 break-all rounded bg-zinc-100 px-3 py-2 font-mono text-sm dark:bg-zinc-800">{address}</code>
-        <button type="button" onClick={copy} className="rounded-md border border-zinc-300 px-3 py-2 text-sm hover:bg-zinc-50 dark:border-zinc-600 dark:hover:bg-zinc-800">
+      <p className="mb-3.5 mt-2 text-mut">這是你專屬的位址，可以重複使用。</p>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <code className="min-w-0 flex-[1_1_320px] break-all rounded-lg bg-mutb px-3.5 py-3 font-mono text-[13px]">{address}</code>
+        <button type="button" onClick={copy} className="btn btn-ghost">
           {copied ? "已複製" : "複製"}
         </button>
       </div>
+      {pending > 0n && short > 0n && <p className="mt-3.5 text-[13px] text-mut">待入帳的金額未達最低儲值，再轉入 {usd(short.toString())} USDC 就會一併入帳。</p>}
     </div>
   );
 }
@@ -81,86 +85,87 @@ export function DepositPanel() {
   const testnet = cfg && cfg.cluster !== "mainnet-beta";
 
   return (
-    <section aria-labelledby="deposit-heading">
-      <h2 id="deposit-heading" className="text-lg font-semibold">
-        儲值
-      </h2>
-
-      {info === null && !error && <p className="mt-3 text-sm text-zinc-500">載入中…</p>}
-      {info && !cfg && <p className="mt-3 text-sm text-zinc-500">儲值功能尚未開放。</p>}
+    <div className="flex flex-col gap-[18px]">
+      {info === null && !error && <p className="text-mut">載入中…</p>}
+      {info && !cfg && <p className="card p-4 text-mut">儲值功能尚未開放。</p>}
 
       {cfg && (
         <>
           {testnet && (
-            <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950/40">
+            <p className="note bg-warnb">
               目前連接的是 Solana 測試網（{cfg.cluster}）。<strong>請勿轉入真實資產</strong>，只接受這個環境的測試 USDC。
             </p>
           )}
-          <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-zinc-600 dark:text-zinc-400">
-            <li>
-              只接受 <strong>Solana</strong> 上的 <strong>USDC</strong>。不接受 USDT 或其他代幣；從其他鏈轉入，或轉入其他代幣，資產將無法找回。
-            </li>
-            <li>
-              最低儲值 {usd(cfg.minDepositMicro)} USDC。未達門檻的金額會保留，累積到門檻後一併入帳。
-            </li>
-            <li>
-              儲值收取 {cfg.feeBps / 100}% 手續費：轉入 100 USDC 入帳 95 USD 額度。額度<strong>不可退款、不可提領</strong>。
-            </li>
-            <li>轉帳在鏈上最終確認後入帳，通常需要一到兩分鐘。</li>
-          </ul>
-          {cfg.paused && <p className="mt-3 text-sm text-red-600 dark:text-red-400">入帳目前暫停中。已轉入的資金不會遺失，恢復後會自動入帳。</p>}
-
-          {!vault && (
-            <button
-              type="button"
-              onClick={request}
-              disabled={requesting}
-              className="mt-4 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {requesting ? "處理中…" : "取得入金位址"}
-            </button>
+          {cfg.paused && (
+            <p className="note bg-badb" role="status">
+              入帳目前暫停中。已轉入的資金不會遺失，恢復後會自動入帳。
+            </p>
           )}
-          {vault && !vault.ready && <p className="mt-4 text-sm text-zinc-500">正在鏈上建立你的入金位址，通常不到一分鐘…</p>}
-          {vault?.ready && vault.usdcAddress && (
-            <>
-              <p className="mt-4 text-sm text-zinc-600 dark:text-zinc-400">這是你專屬的入金位址，可以重複使用。</p>
-              <div className="mt-2 overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-                <AddressRow address={vault.usdcAddress} pendingMicro={vault.pendingUsdcMicro} />
+          <div className="flex flex-wrap gap-4">
+            {vault?.ready && vault.usdcAddress ? (
+              <AddressCard address={vault.usdcAddress} pendingMicro={vault.pendingUsdcMicro} minMicro={cfg.minDepositMicro} />
+            ) : (
+              <div className="card min-w-0 flex-[2_1_480px] p-5">
+                <h2 className="text-[15px] font-[650]">你的 USDC 入金位址</h2>
+                {vault ? (
+                  <p className="mt-2 text-mut" role="status">
+                    正在鏈上建立你的入金位址，通常不到一分鐘…
+                  </p>
+                ) : (
+                  <>
+                    <p className="mb-3.5 mt-2 text-mut">每個帳號有一個專屬的入金位址，建立後可以重複使用。</p>
+                    <button type="button" onClick={request} disabled={requesting} className="btn">
+                      {requesting ? "處理中…" : "取得入金位址"}
+                    </button>
+                  </>
+                )}
               </div>
-            </>
-          )}
+            )}
+            <div className="card min-w-0 flex-[1_1_320px] p-5">
+              <h2 className="mb-2.5 text-[15px] font-[650]">儲值規則</h2>
+              <ul className="m-0 flex list-disc flex-col gap-2 pl-5 text-mut">
+                <li>
+                  只接受 <strong className="text-ink">Solana</strong> 上的 <strong className="text-ink">USDC</strong>。從其他鏈或以其他代幣轉入，資產無法找回。
+                </li>
+                <li>最低儲值 {usd(cfg.minDepositMicro)} USDC，未達的金額會累積。</li>
+                <li>手續費 {cfg.feeBps / 100}%：轉入 100 USDC，入帳 {100 - cfg.feeBps / 100} USD 額度。</li>
+                <li>鏈上最終確認後入帳，通常一到兩分鐘。</li>
+                <li>額度不可退款、不可提領。</li>
+              </ul>
+            </div>
+          </div>
         </>
       )}
 
       {error && (
-        <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="text-bad">
           {error}
         </p>
       )}
 
       {info && cfg && info.deposits.length > 0 && (
-        <div className="mt-6">
-          <h3 className="text-sm font-medium">入金紀錄</h3>
-          <div className="mt-2 overflow-x-auto rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-            <table className="w-full text-left text-sm">
-              <thead className="text-xs text-zinc-500">
+        <section className="flex flex-col gap-2.5">
+          <h2 className="text-[15px] font-[650]">入金紀錄</h2>
+          <div className="card hidden overflow-x-auto md:block">
+            <table className="tbl">
+              <thead>
                 <tr>
-                  <th scope="col" className="px-4 py-2 font-medium">時間</th>
-                  <th scope="col" className="px-4 py-2 text-right font-medium">轉入（USDC）</th>
-                  <th scope="col" className="px-4 py-2 text-right font-medium">手續費</th>
-                  <th scope="col" className="px-4 py-2 text-right font-medium">入帳額度</th>
-                  <th scope="col" className="px-4 py-2 font-medium">交易</th>
+                  <th scope="col">時間</th>
+                  <th scope="col" className="r">轉入（USDC）</th>
+                  <th scope="col" className="r">手續費</th>
+                  <th scope="col" className="r">入帳額度</th>
+                  <th scope="col">交易</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+              <tbody>
                 {info.deposits.map((d) => (
                   <tr key={d.id}>
-                    <td className="whitespace-nowrap px-4 py-2 text-zinc-500">{new Date(d.createdAt).toLocaleString("zh-TW", { dateStyle: "short", timeStyle: "short" })}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{usd(d.grossMicro)}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{usd(d.feeMicro)}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">${usd(d.creditMicro)}</td>
-                    <td className="px-4 py-2">
-                      <a href={explorer(d.txSignature, cfg.cluster)} target="_blank" rel="noreferrer" className="font-mono text-accent underline underline-offset-4">
+                    <th scope="row">{when(d.createdAt)}</th>
+                    <td className="r">{usd(d.grossMicro)}</td>
+                    <td className="r">{usd(d.feeMicro)}</td>
+                    <td className="r">${usd(d.creditMicro)}</td>
+                    <td>
+                      <a href={explorer(d.txSignature, cfg.cluster)} target="_blank" rel="noreferrer" className="font-mono text-[13px]">
                         {d.txSignature.slice(0, 8)}…
                       </a>
                     </td>
@@ -169,8 +174,37 @@ export function DepositPanel() {
               </tbody>
             </table>
           </div>
-        </div>
+          <div className="card md:hidden">
+            {info.deposits.map((d, i) => (
+              <dl key={d.id} className={`m-0 flex flex-col gap-1.5 px-3.5 py-3 ${i ? "border-t border-line" : ""}`}>
+                <dt className="font-[650]">{when(d.createdAt)}</dt>
+                <Line label="轉入（USDC）" value={usd(d.grossMicro)} />
+                <Line label="手續費" value={usd(d.feeMicro)} />
+                <Line label="入帳額度" value={`$${usd(d.creditMicro)}`} />
+                <Line
+                  label="交易"
+                  value={
+                    <a href={explorer(d.txSignature, cfg.cluster)} target="_blank" rel="noreferrer" className="font-mono text-[13px]">
+                      {d.txSignature.slice(0, 8)}…
+                    </a>
+                  }
+                />
+              </dl>
+            ))}
+          </div>
+        </section>
       )}
-    </section>
+    </div>
+  );
+}
+
+const when = (iso: string) => new Date(iso).toLocaleString("zh-TW", { dateStyle: "short", timeStyle: "short" });
+
+function Line({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-xs text-mut">{label}</span>
+      <dd className="m-0 text-right tabular-nums">{value}</dd>
+    </div>
   );
 }

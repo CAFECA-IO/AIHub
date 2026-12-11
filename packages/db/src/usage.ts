@@ -1,0 +1,97 @@
+import { and, desc, eq, gte, isNull, sql, type SQL } from "drizzle-orm";
+import type { Db } from "./index";
+import { apiKeys, requests } from "./schema";
+
+/** 主控台的統計以這個時區切日 */
+export const REPORT_TZ = "Asia/Taipei";
+
+export interface UsageFilter {
+  account: string;
+  /** 只看這個時間之後的請求 */
+  since: Date;
+  apiKeyId?: string;
+  modelId?: string;
+  status?: "ok" | "error" | "aborted";
+}
+
+function where(f: UsageFilter): SQL {
+  const c: SQL[] = [eq(requests.account, f.account), gte(requests.createdAt, f.since)];
+  if (f.apiKeyId) c.push(eq(requests.apiKeyId, f.apiKeyId));
+  if (f.modelId) c.push(eq(requests.modelId, f.modelId));
+  if (f.status) c.push(eq(requests.status, f.status));
+  return and(...c)!;
+}
+
+export interface UsageSummary {
+  costMicro: bigint;
+  requests: number;
+  failed: number;
+  promptTokens: number;
+  completionTokens: number;
+}
+
+/** 期間內的花費、請求數與 token 數。進行中的請求不計入花費。 */
+export async function usageSummary(db: Db, f: UsageFilter): Promise<UsageSummary> {
+  const [r] = await db
+    .select({
+      cost: sql<string>`coalesce(sum(${requests.costMicro}), 0)::text`,
+      n: sql<number>`count(*)::int`,
+      failed: sql<number>`count(*) filter (where ${requests.status} = 'error')::int`,
+      prompt: sql<string>`coalesce(sum(${requests.promptTokens}), 0)::text`,
+      completion: sql<string>`coalesce(sum(${requests.completionTokens}), 0)::text`,
+    })
+    .from(requests)
+    .where(where(f));
+  return { costMicro: BigInt(r?.cost ?? "0"), requests: r?.n ?? 0, failed: r?.failed ?? 0, promptTokens: Number(r?.prompt ?? 0), completionTokens: Number(r?.completion ?? 0) };
+}
+
+/** 每日花費與請求數，日期為 REPORT_TZ 的 YYYY-MM-DD，只回傳有請求的日子 */
+export async function usageDaily(db: Db, f: UsageFilter): Promise<{ day: string; costMicro: bigint; requests: number }[]> {
+  // 時區是程式內的常數，直接寫進 SQL：若作為參數傳入，select 與 group by 會是不同的參數，PostgreSQL 不認為是同一個運算式
+  const day = sql<string>`to_char(${requests.createdAt} at time zone ${sql.raw(`'${REPORT_TZ}'`)}, 'YYYY-MM-DD')`;
+  const rows = await db
+    .select({ day, cost: sql<string>`coalesce(sum(${requests.costMicro}), 0)::text`, n: sql<number>`count(*)::int` })
+    .from(requests)
+    .where(where(f))
+    .groupBy(day)
+    .orderBy(day);
+  return rows.map((r) => ({ day: r.day, costMicro: BigInt(r.cost), requests: r.n }));
+}
+
+/** 請求紀錄，新的在前。不含請求與回應的內容。 */
+export async function listRequests(db: Db, f: UsageFilter, page: { limit: number; offset: number }) {
+  return db
+    .select({
+      id: requests.id,
+      createdAt: requests.createdAt,
+      modelId: requests.modelId,
+      keyName: apiKeys.name,
+      status: requests.status,
+      stream: requests.stream,
+      promptTokens: requests.promptTokens,
+      completionTokens: requests.completionTokens,
+      costMicro: requests.costMicro,
+      latencyMs: requests.latencyMs,
+      errorCode: requests.errorCode,
+    })
+    .from(requests)
+    .leftJoin(apiKeys, eq(apiKeys.id, requests.apiKeyId))
+    .where(where(f))
+    .orderBy(desc(requests.createdAt))
+    .limit(page.limit)
+    .offset(page.offset);
+}
+
+/**
+ * 有效的金鑰，附每把金鑰的累計花費（進行中的請求以預扣額計，與花費上限的判斷一致）。
+ * 子查詢裡的外層欄位必須寫出資料表名稱：只寫 id 會被解析成子查詢自己的 requests.id。
+ */
+export async function listKeysWithSpend(db: Db, account: string) {
+  const spent = sql<string>`coalesce((select sum(case when r.status = 'pending' then r.reserve_micro else r.cost_micro end) from requests r where r.api_key_id = "api_keys"."id"), 0)::text`;
+  const rows = await db
+    .select({ id: apiKeys.id, name: apiKeys.name, prefix: apiKeys.keyPrefix, limitMicro: apiKeys.limitMicro, createdAt: apiKeys.createdAt, lastUsedAt: apiKeys.lastUsedAt, spent })
+    .from(apiKeys)
+    .where(and(eq(apiKeys.account, account), isNull(apiKeys.disabledAt)))
+    .orderBy(desc(apiKeys.createdAt));
+  return rows.map(({ spent: s, ...k }) => ({ ...k, spentMicro: BigInt(s) }));
+}
