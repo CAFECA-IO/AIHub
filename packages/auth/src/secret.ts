@@ -52,3 +52,24 @@ export function decryptSecret(sealed: string, key: Buffer, context: string): str
 export function deriveSystemKey(master: Buffer, purpose: string): string {
   return "sk-aihub-int-" + createHmac("sha256", master).update(`aihub system key: ${purpose}`).digest("base64url");
 }
+
+/** 由主金鑰導出特定用途的資料金鑰（HKDF-SHA256）；用途不同的金鑰互不相同 */
+export function deriveDataKey(master: Buffer, purpose: string): Buffer {
+  return Buffer.from(hkdfSync("sha256", master, "aihub data", `aihub ${purpose} v1`, 32));
+}
+
+/** 加密位元組：iv(12) | tag(16) | 密文。aad 綁定這筆資料的身分，搬到別列就解不開。 */
+export function sealBytes(plain: Buffer, key: Buffer, aad: string): Buffer {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(aad, "utf8"));
+  const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), ct]);
+}
+
+export function openBytes(sealed: Buffer, key: Buffer, aad: string): Buffer {
+  const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, 12));
+  decipher.setAAD(Buffer.from(aad, "utf8"));
+  decipher.setAuthTag(sealed.subarray(12, 28));
+  return Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]);
+}

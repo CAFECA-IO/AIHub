@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decryptSecret, deriveSystemKey, encryptSecret, parseSecretKey, SecretKeyError } from "./secret";
+import { decryptSecret, deriveDataKey, deriveSystemKey, encryptSecret, openBytes, parseSecretKey, sealBytes, SecretKeyError } from "./secret";
 import { hashApiKey, isInternalKey } from "./tokens";
 
 const key = parseSecretKey("00".repeat(31) + "01");
@@ -43,5 +43,17 @@ describe("secret", () => {
     expect(deriveSystemKey(parseSecretKey("22".repeat(32)), "finance-estimate")).not.toBe(a);
     expect(isInternalKey(a)).toBe(true);
     expect(hashApiKey(a)).not.toBeNull();
+  });
+  it("資料金鑰與位元組加密", () => {
+    const k1 = deriveDataKey(key, "knowledge");
+    expect(k1.length).toBe(32);
+    expect(deriveDataKey(key, "knowledge")).toEqual(k1);
+    expect(deriveDataKey(key, "other")).not.toEqual(k1);
+    expect(k1).not.toEqual(key);
+    const data = Buffer.from("你好，知識經驗");
+    const sealed = sealBytes(data, k1, "item-1");
+    expect(openBytes(sealed, k1, "item-1")).toEqual(data);
+    expect(() => openBytes(sealed, k1, "item-2")).toThrow();
+    expect(() => openBytes(sealed, deriveDataKey(key, "other"), "item-1")).toThrow();
   });
 });

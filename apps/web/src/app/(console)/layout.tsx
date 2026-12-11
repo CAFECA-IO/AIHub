@@ -12,6 +12,8 @@ const NAV: NavItem[] = [
   { label: "儲值", href: "/deposit", icon: "wallet" },
   { label: "API 金鑰", href: "/keys", short: "金鑰", icon: "key" },
   { label: "用量", href: "/usage", icon: "chart" },
+  { label: "方案", href: "/plan" },
+  { label: "知識經驗", href: "/knowledge" },
   { label: "模型與價格", href: "/models" },
   { label: "API 文件", href: "/docs" },
 ];

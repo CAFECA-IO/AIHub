@@ -14,12 +14,15 @@ export interface ActiveApiKey {
   limitMicro: bigint | null;
   /** 內部服務金鑰才有：每月預算（null 表示不限） */
   internal?: { budgetMicro: bigint | null };
+  /** 成功的呼叫是否保存為知識經驗：使用者需方案有效且開啟；內部金鑰一律保存 */
+  captureKnowledge?: boolean;
 }
 
 /** 以金鑰雜湊找出可用的 API Key（使用者金鑰或內部金鑰）；金鑰或帳號被停用時回傳 null */
 export async function findActiveApiKey(db: Db, keyHash: string): Promise<ActiveApiKey | null> {
+  const capture = sql<boolean>`exists (select 1 from subscriptions s where s.account = ${apiKeys.account} and s.knowledge_enabled and s.period_end > now())`;
   const [row] = await db
-    .select({ id: apiKeys.id, account: apiKeys.account, name: apiKeys.name, keyPrefix: apiKeys.keyPrefix, limitMicro: apiKeys.limitMicro })
+    .select({ id: apiKeys.id, account: apiKeys.account, name: apiKeys.name, keyPrefix: apiKeys.keyPrefix, limitMicro: apiKeys.limitMicro, captureKnowledge: capture })
     .from(apiKeys)
     .innerJoin(users, eq(users.account, apiKeys.account))
     .where(and(eq(apiKeys.keyHash, keyHash), isNull(apiKeys.disabledAt), isNull(users.disabledAt)))
@@ -31,7 +34,7 @@ export async function findActiveApiKey(db: Db, keyHash: string): Promise<ActiveA
     .where(and(eq(internalKeys.keyHash, keyHash), isNull(internalKeys.disabledAt)))
     .limit(1);
   if (!ik) return null;
-  return { id: ik.id, account: INTERNAL_ACCOUNT, name: ik.name, keyPrefix: ik.keyPrefix, limitMicro: null, internal: { budgetMicro: ik.budgetMicro } };
+  return { id: ik.id, account: INTERNAL_ACCOUNT, name: ik.name, keyPrefix: ik.keyPrefix, limitMicro: null, internal: { budgetMicro: ik.budgetMicro }, captureKnowledge: true };
 }
 
 /** 更新最後使用時間；一分鐘內用過就不寫入，避免每次請求都更新資料列 */

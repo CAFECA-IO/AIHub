@@ -4,11 +4,12 @@
  */
 import { computeCostMicro, selectTier, type Usage } from "@aihub/billing";
 import type { FinishRequest } from "@aihub/db";
-import { BadRequestError, estimateCompatUsage, newCompatStreamState, parseCompatUsage, prepareCompatRequest, relayCompatEvent, sseData, type ChatCompletionRequest } from "@aihub/providers";
+import { BadRequestError, chatRecord, CompatCollector, estimateCompatUsage, previewOf, newCompatStreamState, parseCompatUsage, prepareCompatRequest, relayCompatEvent, sseData, type ChatCompletionRequest } from "@aihub/providers";
 import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ApiKeyInfo } from "./app";
 import type { ResolvedModel } from "./catalog";
+import { captureKnowledge } from "./knowledge";
 import { err, limitMessage, mapUpstreamError, NO_USAGE, UPSTREAM_TIMEOUT_MS, usageFields, usd, type ChatDeps } from "./chat";
 
 const MIN_AUTO_MAX_TOKENS = 1024;
@@ -99,6 +100,8 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
       if (!usage || !Array.isArray(body.choices)) throw new Error("no usage");
       body.model = model.id;
       await settle({ status: "ok", ...charge(usage), upstreamId: typeof body.id === "string" ? body.id : null });
+      const msg = (body.choices as { message?: Record<string, unknown> }[])[0]?.message;
+      if (msg) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, msg) });
       return c.json(body);
     } catch {
       // 上游回了 200 但內容讀不完整：無法得知用量，不收費
@@ -137,8 +140,16 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     };
     const keepalive = setInterval(() => void send(": keepalive\n\n"), KEEPALIVE_MS);
     let interrupted = false;
+    const collector = key.captureKnowledge ? new CompatCollector() : null;
     try {
       for await (const data of sseData(upstreamBody)) {
+        if (collector && data !== "[DONE]") {
+          try {
+            collector.feed(JSON.parse(data));
+          } catch {
+            // 無法解析的事件不轉發，也不收集
+          }
+        }
         const relayed = relayCompatEvent(data, state, { model: model.id, includeUsage: t.includeUsage });
         if (relayed !== null) await send(`data: ${relayed}\n\n`);
         if (state.error) break;
@@ -155,6 +166,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
       // 正常結束。上游沒回報用量時（不支援 include_usage）以估算值入帳
       const usage = state.usage ?? estimateCompatUsage(state, t.estimatedInputTokens);
       await settle({ status: clientGone ? "aborted" : "ok", ...charge(usage), upstreamId, errorCode: state.usage ? undefined : "usage_estimated" });
+      if (collector && !clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, collector.message()) });
       await send("data: [DONE]\n\n");
       return;
     }

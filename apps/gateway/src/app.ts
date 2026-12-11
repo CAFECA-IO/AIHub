@@ -14,6 +14,8 @@ export interface ApiKeyInfo {
   limitMicro: bigint | null;
   /** 內部服務金鑰才有：每月預算（null 表示不限）。這時 account 不是使用者帳號。 */
   internal?: { budgetMicro: bigint | null };
+  /** 成功的呼叫是否保存為知識經驗 */
+  captureKnowledge?: boolean;
 }
 
 export interface AppDeps {

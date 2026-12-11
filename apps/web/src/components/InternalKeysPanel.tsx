@@ -16,6 +16,8 @@ interface InternalKeyView {
   lastUsedAt: string | null;
   createdAt: string;
   disabled: boolean;
+  /** 已保存的知識經驗筆數 */
+  knowledge: number;
 }
 
 const usd = (micro: string) => `$${(Number(micro) / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -145,6 +147,11 @@ export function InternalKeysPanel({ keys }: { keys: InternalKeyView[] }) {
                         </p>
                         <p className="m-0 font-mono text-[13px] text-mut">{k.prefix}…</p>
                         {k.note && <p className="m-0 text-xs text-mut">{k.note}</p>}
+                        {k.knowledge > 0 && (
+                          <a href={`/api/admin/knowledge/export?key=${k.id}`} className="text-xs">
+                            下載知識經驗（{k.knowledge.toLocaleString("en-US")} 筆）
+                          </a>
+                        )}
                       </div>
                       <dl className="m-0 grid flex-[2_1_360px] grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-4">
                         <Stat label="每月預算" value={k.budgetMicro === null ? "不限" : usd(k.budgetMicro)} />

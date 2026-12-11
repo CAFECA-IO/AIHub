@@ -4,7 +4,8 @@
  */
 import { computeCostMicro, promptTokens, selectTier, type Usage } from "@aihub/billing";
 import type { FinishRequest } from "@aihub/db";
-import { ANTHROPIC_VERSION, BadRequestError, estimateOutputTokens, mergeUsage, newStreamState, prepareNativeRequest, sseData, trackNativeStream, webSearchRequests, type ModelInfo } from "@aihub/providers";
+import { ANTHROPIC_VERSION, BadRequestError, estimateOutputTokens, mergeUsage, messagesRecord, NativeCollector, newStreamState, prepareNativeRequest, previewOf, sseData, trackNativeStream, webSearchRequests, type ModelInfo } from "@aihub/providers";
+import { captureKnowledge } from "./knowledge";
 import { ZERO_USAGE } from "@aihub/billing";
 import type { Context } from "hono";
 import { stream } from "hono/streaming";
@@ -132,10 +133,11 @@ export function createMessagesHandler(deps: ChatDeps) {
     if (!prepared.stream) {
       try {
         const text = await res.text();
-        const msg = JSON.parse(text) as { id?: string; usage?: Parameters<typeof mergeUsage>[1] };
+        const msg = JSON.parse(text) as { id?: string; usage?: Parameters<typeof mergeUsage>[1]; content?: unknown[] };
         if (!msg.usage) throw new Error("no usage");
         const usage = mergeUsage(ZERO_USAGE, msg.usage);
         await settle({ status: "ok", costMicro: costOf(usage, webSearchRequests(msg.usage)), ...usageFields(usage), upstreamId: msg.id ?? null });
+        captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "messages", ...usageFields(usage), preview: previewOf(prepared.body.messages), record: messagesRecord(prepared.body, model.id, Array.isArray(msg.content) ? msg.content : []) });
         return c.body(text, 200, { "content-type": "application/json" });
       } catch {
         await fail("upstream_invalid_response");
@@ -154,7 +156,8 @@ export function createMessagesHandler(deps: ChatDeps) {
     const [toClient, toTracker] = res.body.tee();
     const state: ReturnType<typeof newStreamState> & { webSearches?: number } = newStreamState();
     // 追蹤用的分支會一路讀到上游結束；呼叫端中途斷線也不影響，結算仍以確切用量為準
-    const tracking = trackNativeStream(sseData(toTracker), state).catch(() => {});
+    const collector = key.captureKnowledge ? new NativeCollector() : null;
+    const tracking = trackNativeStream(sseData(toTracker), state, collector ? (ev) => collector.feed(ev) : undefined).catch(() => {});
 
     c.header("Content-Type", "text/event-stream; charset=utf-8");
     c.header("Cache-Control", "no-cache, no-transform");
@@ -185,6 +188,7 @@ export function createMessagesHandler(deps: ChatDeps) {
 
       if (state.complete) {
         await settle({ status: clientGone ? "aborted" : "ok", costMicro: costOf(state.usage, state.webSearches ?? 0), ...usageFields(state.usage), upstreamId: state.upstreamId });
+        if (collector && !clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "messages", ...usageFields(state.usage), preview: previewOf(prepared.body.messages), record: messagesRecord(prepared.body, model.id, collector.content()) });
         return;
       }
       // 上游沒有正常送完（錯誤事件已原樣轉給呼叫端）：輸出 token 以已送出的內容估算

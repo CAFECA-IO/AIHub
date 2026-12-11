@@ -81,7 +81,8 @@
   /* 按鈕與欄位：桌面 38px，手機放大到 44px 以利觸控 */
   .btn { display: inline-flex; align-items: center; justify-content: center; height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--btn); background: var(--btn); color: var(--btnink); font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
   .btn:hover { text-decoration: none; filter: brightness(1.08); }
-  .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+  /* 停用狀態用中性灰，不用半透明：半透明的亮色按鈕看起來像另一種顏色，而不是不能按 */
+  .btn:disabled { background: var(--mutb); border-color: var(--line2); color: var(--mut); cursor: not-allowed; filter: none; }
   .btn-ghost { background: var(--field); border-color: var(--line2); color: var(--ink2); }
   .btn-danger { background: var(--field); border-color: var(--line2); color: var(--bad); }
   .btn-sm { height: 44px; padding: 0 10px; border-radius: 8px; font-weight: 500; }

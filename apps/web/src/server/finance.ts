@@ -30,13 +30,14 @@ export function withEstimates(rows: MonthRow[], p: FinanceParams): FinanceRow[] 
   const rate = usdToMicro(p.fxRatePercent);
   const hw = usdToMicro(p.hwMonthlyUsd);
   // 服務開始前的月份不計硬體成本：從期間內第一個有入金或請求的月份起算
-  const first = rows.findIndex((r) => r.deposits > 0 || r.upstreamMicro > 0n || r.internalMicro > 0n);
+  const first = rows.findIndex((r) => r.deposits > 0 || r.upstreamMicro > 0n || r.internalMicro > 0n || r.planCashMicro > 0n);
   return rows.map((r, i) => {
     const hwThis = first >= 0 && i >= first ? hw : 0n;
     const base = p.fxBase === "deposits" ? r.grossMicro : r.upstreamMicro;
     const fx = (base * rate) / 100_000_000n;
-    const margin = r.feeMicro - fx - hwThis - r.pointsMicro;
-    return { ...r, fxMicro: fx, hwMicro: hwThis, marginMicro: margin, marginPct: r.feeMicro > 0n ? (Number(margin) / Number(r.feeMicro)) * 100 : null, diffMicro: r.chargedMicro - r.upstreamMicro, afterInternalMicro: margin - r.internalMicro };
+    const revenue = r.feeMicro + r.planCashMicro;
+    const margin = revenue - fx - hwThis - r.pointsMicro;
+    return { ...r, fxMicro: fx, hwMicro: hwThis, marginMicro: margin, marginPct: revenue > 0n ? (Number(margin) / Number(revenue)) * 100 : null, diffMicro: r.chargedMicro - r.upstreamMicro, afterInternalMicro: margin - r.internalMicro };
   });
 }
 
@@ -49,6 +50,7 @@ export async function loadFinance(period: Period) {
 export function sumRows(rows: FinanceRow[]) {
   const s = (k: keyof FinanceRow) => rows.reduce((a, r) => a + (r[k] as bigint), 0n);
   const fee = s("feeMicro");
+  const plan = s("planCashMicro");
   const margin = s("marginMicro");
   return {
     deposits: rows.reduce((a, r) => a + r.deposits, 0),
@@ -60,7 +62,8 @@ export function sumRows(rows: FinanceRow[]) {
     hwMicro: s("hwMicro"),
     pointsMicro: s("pointsMicro"),
     marginMicro: margin,
-    marginPct: fee > 0n ? (Number(margin) / Number(fee)) * 100 : null,
+    planCashMicro: plan,
+    marginPct: fee + plan > 0n ? (Number(margin) / Number(fee + plan)) * 100 : null,
     internalMicro: s("internalMicro"),
     afterInternalMicro: s("afterInternalMicro"),
   };

@@ -135,7 +135,7 @@ export async function setUserDisabled(db: Db, account: string, disabled: boolean
   return rows.length > 0;
 }
 
-export type LedgerType = "deposit" | "fee" | "reserve" | "settle" | "adjust" | "coupon" | "coupon_expire";
+export type LedgerType = "deposit" | "fee" | "reserve" | "settle" | "adjust" | "coupon" | "coupon_expire" | "plan_fee";
 export interface LedgerFilter {
   account?: string;
   type?: LedgerType;

@@ -58,6 +58,7 @@ export async function listInternalKeys(db: Db) {
       cost: sql<string>`coalesce(${sub("sum(r.cost_micro)")}, 0)::text`,
       used: sql<string>`coalesce(${sub("sum(case when r.status = 'pending' then r.reserve_micro else r.cost_micro end)")}, 0)::text`,
       n: sql<number>`coalesce(${sub("count(*)")}, 0)::int`,
+      knowledge: sql<number>`(select count(*) from knowledge_items ki where ki.internal_key_id = "internal_keys"."id")::int`,
     })
     .from(internalKeys)
     .orderBy(sql`${internalKeys.disabledAt} is not null`, desc(internalKeys.createdAt));

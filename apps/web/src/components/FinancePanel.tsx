@@ -175,3 +175,38 @@ function Field({ id, label, grow, children }: { id: string; label: string; grow?
     </div>
   );
 }
+
+/** 月費定價與方案統計 */
+export function PlanFeeForm({ feeUsd, active, knowledge, items, bytes }: { feeUsd: string; active: number; knowledge: number; items: number; bytes: number }) {
+  const [fee, setFee] = useState(feeUsd);
+  const { busy, run, note } = useRun();
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => (await post("/api/admin/plan", { feeUsd: fee }), "月費已更新，之後的扣款以新價格計算。"));
+  };
+  const stat = (label: string, value: string) => (
+    <div>
+      <p className="m-0 text-xs text-mut">{label}</p>
+      <p className="m-0 mt-0.5 text-[19px] font-[650]">{value}</p>
+    </div>
+  );
+  return (
+    <form onSubmit={submit} className="card flex flex-col gap-3.5 p-4">
+      <div className="flex flex-wrap items-end gap-3.5">
+        <Field id="plan-fee" label="月費（USD）">
+          <input id="plan-fee" value={fee} onChange={(e) => setFee(e.target.value)} required inputMode="decimal" className="input w-full" />
+        </Field>
+        <button type="submit" className="btn" disabled={busy}>
+          儲存定價
+        </button>
+        <div className="flex min-w-0 flex-[2_1_320px] flex-wrap gap-6">
+          {stat("訂閱中的帳號", active.toLocaleString("en-US"))}
+          {stat("已開啟知識經驗", knowledge.toLocaleString("en-US"))}
+          {stat("知識經驗", `${items.toLocaleString("en-US")} 筆 · ${bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`}`)}
+        </div>
+      </div>
+      <p className="m-0 text-xs text-mut">訂閱月費方案的使用者才能使用加值服務（目前是知識經驗），每一項由使用者自行開啟。月費每 30 天從可用額度扣一次，可用優惠點數支付。月費收入列入上方的收入與毛利；知識經驗的儲存成本請併入硬體成本估算。調整定價只影響之後的扣款。</p>
+      {note}
+    </form>
+  );
+}

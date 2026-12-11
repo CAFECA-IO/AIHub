@@ -19,12 +19,16 @@ export interface MonthRow {
   pointsMicro: bigint;
   /** 內部服務金鑰的上游成本 */
   internalMicro: bigint;
+  /** 月費收入（扣除以優惠點數支付的部分） */
+  planCashMicro: bigint;
+  /** 以優惠點數支付的月費（沒有實際收入，也不產生上游成本） */
+  planPointsMicro: bigint;
 }
 
 /** since 之後每個月的金流與成本，月份由舊到新，沒有資料的月份也會列出 */
 export async function financeMonthly(db: Db, since: Date): Promise<MonthRow[]> {
   const iso = since.toISOString();
-  const [dep, req, charged] = await Promise.all([
+  const [dep, req, charged, plans] = await Promise.all([
     db.execute<{ m: string; n: number; gross: string; fee: string }>(sql`
       select ${month("created_at")} as m, count(*)::int as n, coalesce(sum(gross_micro), 0)::text as gross, coalesce(sum(fee_micro), 0)::text as fee
       from deposits where created_at >= ${iso}::timestamptz group by 1`),
@@ -39,11 +43,14 @@ export async function financeMonthly(db: Db, since: Date): Promise<MonthRow[]> {
       select ${month("r.created_at")} as m, (-coalesce(sum(l.amount_micro), 0))::text as charged
       from ledger_entries l join requests r on r.id = l.request_id
       where l.type in ('reserve', 'settle') and r.created_at >= ${iso}::timestamptz and r.status <> 'pending' group by 1`),
+    db.execute<{ m: string; cash: string; pts: string }>(sql`
+      select ${month("created_at")} as m, coalesce(sum(amount_micro - points_micro), 0)::text as cash, coalesce(sum(points_micro), 0)::text as pts
+      from plan_charges where created_at >= ${iso}::timestamptz group by 1`),
   ]);
   const rows = new Map<string, MonthRow>();
   const get = (m: string) => {
     let r = rows.get(m);
-    if (!r) rows.set(m, (r = { month: m, deposits: 0, grossMicro: 0n, feeMicro: 0n, upstreamMicro: 0n, chargedMicro: 0n, pointsMicro: 0n, internalMicro: 0n }));
+    if (!r) rows.set(m, (r = { month: m, deposits: 0, grossMicro: 0n, feeMicro: 0n, upstreamMicro: 0n, chargedMicro: 0n, pointsMicro: 0n, internalMicro: 0n, planCashMicro: 0n, planPointsMicro: 0n }));
     return r;
   };
   // 先列出期間內的每個月
@@ -53,6 +60,7 @@ export async function financeMonthly(db: Db, since: Date): Promise<MonthRow[]> {
   }
   for (const r of dep as unknown as { m: string; n: number; gross: string; fee: string }[]) Object.assign(get(r.m), { deposits: r.n, grossMicro: BigInt(r.gross), feeMicro: BigInt(r.fee) });
   for (const r of req as unknown as { m: string; up: string; pts: string; internal: string }[]) Object.assign(get(r.m), { upstreamMicro: BigInt(r.up), pointsMicro: BigInt(r.pts), internalMicro: BigInt(r.internal) });
+  for (const r of plans as unknown as { m: string; cash: string; pts: string }[]) Object.assign(get(r.m), { planCashMicro: BigInt(r.cash), planPointsMicro: BigInt(r.pts) });
   for (const r of charged as unknown as { m: string; charged: string }[]) get(r.m).chargedMicro = BigInt(r.charged);
   return [...rows.values()].sort((a, b) => a.month.localeCompare(b.month));
 }

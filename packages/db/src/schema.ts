@@ -3,6 +3,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  customType,
   check,
   index,
   integer,
@@ -143,8 +144,8 @@ export const deposits = pgTable(
   ],
 );
 
-/** coupon：兌換優惠券得到的點數；coupon_expire：到期未用完而失效的點數（負數） */
-export const ledgerEntryType = pgEnum("ledger_entry_type", ["deposit", "fee", "reserve", "settle", "adjust", "coupon", "coupon_expire"]);
+/** coupon：兌換優惠券得到的點數；coupon_expire：到期未用完而失效的點數（負數）；plan_fee：月費方案的月費（負數） */
+export const ledgerEntryType = pgEnum("ledger_entry_type", ["deposit", "fee", "reserve", "settle", "adjust", "coupon", "coupon_expire", "plan_fee"]);
 
 /** 只增不改的帳本；餘額 = 某帳號所有分錄 amount_micro 的總和 */
 export const ledgerEntries = pgTable(
@@ -360,4 +361,74 @@ export const financeEstimates = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("finance_estimates_created_idx").on(t.createdAt)],
+);
+
+/**
+ * 月費方案的訂閱，每個帳號一列。
+ * 有效 = periodEnd 在未來。取消後用到 periodEnd，不再續扣；續扣時額度不足則 pastDue，加值服務暫停，補足後自動恢復。
+ * lapsedAt：方案失效（到期未續）的時間；知識經驗在失效滿一年後刪除。重新訂閱時清除。
+ */
+export const subscriptions = pgTable("subscriptions", {
+  account: text("account").primaryKey().references(() => users.account),
+  periodStart: timestamp("period_start", { withTimezone: true }).notNull(),
+  periodEnd: timestamp("period_end", { withTimezone: true }).notNull(),
+  /** 使用者取消的時間；有值表示到期後不再續扣 */
+  cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+  /** 續扣失敗（額度不足）的時間；補足後續扣成功時清除 */
+  pastDueAt: timestamp("past_due_at", { withTimezone: true }),
+  lapsedAt: timestamp("lapsed_at", { withTimezone: true }),
+  /** 加值服務：知識經驗（預設關閉） */
+  knowledgeEnabled: boolean("knowledge_enabled").notNull().default(false),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 每一次月費扣款；pointsMicro 是其中以優惠點數支付的部分 */
+export const planCharges = pgTable(
+  "plan_charges",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    account: text("account").notNull().references(() => users.account),
+    amountMicro: micro("amount_micro").notNull(),
+    pointsMicro: micro("points_micro").notNull().default(sql`0`),
+    periodStart: timestamp("period_start", { withTimezone: true }).notNull(),
+    periodEnd: timestamp("period_end", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("plan_charges_account_idx").on(t.account, t.createdAt), index("plan_charges_created_idx").on(t.createdAt)],
+);
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+
+/**
+ * 知識經驗：成功呼叫的輸入與輸出，gzip 壓縮後以 AES-256-GCM 加密（金鑰由主金鑰以 HKDF 導出，與上游金鑰的不同）。
+ * 只給帳號本人（內部金鑰則給管理者）下載與刪除；平臺不使用這些資料。
+ */
+export const knowledgeItems = pgTable(
+  "knowledge_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** 使用者的帳號；內部金鑰的紀錄為 null */
+    account: text("account").references(() => users.account),
+    internalKeyId: uuid("internal_key_id").references(() => internalKeys.id),
+    apiKeyId: uuid("api_key_id"),
+    requestId: uuid("request_id").notNull(),
+    modelId: text("model_id").notNull(),
+    /** 介面：chat（OpenAI 相容）或 messages（Anthropic 原生） */
+    format: text("format").notNull(),
+    promptTokens: integer("prompt_tokens").notNull().default(0),
+    completionTokens: integer("completion_tokens").notNull().default(0),
+    /** 列表顯示用的輸入開頭（同樣加密） */
+    preview: bytea("preview").notNull(),
+    payload: bytea("payload").notNull(),
+    /** 壓縮加密後的大小 */
+    bytes: integer("bytes").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("knowledge_items_account_idx").on(t.account, t.createdAt),
+    index("knowledge_items_internal_idx").on(t.internalKeyId, t.createdAt),
+    uniqueIndex("knowledge_items_request_uq").on(t.requestId),
+    check("knowledge_items_owner_ck", sql`(${t.account} is null) <> (${t.internalKeyId} is null)`),
+  ],
 );

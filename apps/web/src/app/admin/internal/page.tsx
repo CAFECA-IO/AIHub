@@ -39,7 +39,7 @@ export default async function AdminInternal() {
           <Kpi label="占全站上游成本" value={`${share.toFixed(1)}%`} sub={`使用者用量另計 ${usd(month.userMicro, 2)}`} />
         </div>
         <p className="note m-0 bg-accb">
-          內部金鑰的呼叫不扣任何使用者的額度，也不計入「用量統計」預設的使用者數字。每把金鑰可以設定每月預算（以台北時間的月份計），用完後當月的呼叫回 403，下個月自動恢復。進行中的請求以預扣額計入預算。
+          內部金鑰的呼叫不扣任何使用者的額度，也不計入「用量統計」預設的使用者數字。成功的呼叫一律保存為知識經驗，管理者可以逐把下載。每把金鑰可以設定每月預算（以台北時間的月份計），用完後當月的呼叫回 403，下個月自動恢復。進行中的請求以預扣額計入預算。
         </p>
 
         <InternalKeysPanel
@@ -55,6 +55,7 @@ export default async function AdminInternal() {
             lastUsedAt: k.lastUsedAt ? fmtTime(k.lastUsedAt) : null,
             createdAt: fmtTime(k.createdAt),
             disabled: k.disabledAt !== null,
+            knowledge: k.knowledge,
           }))}
         />
 

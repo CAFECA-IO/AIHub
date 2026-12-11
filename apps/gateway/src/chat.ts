@@ -8,6 +8,8 @@ import {
   newStreamState,
   sseData,
   toAnthropicRequest,
+  chatRecord,
+  previewOf,
   toChatChunks,
   type ChatCompletionRequest,
   type ModelInfo,
@@ -17,6 +19,7 @@ import { stream } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { ApiKeyInfo } from "./app";
 import type { Catalog } from "./catalog";
+import { captureKnowledge, type SaveKnowledge } from "./knowledge";
 import { handleCompat } from "./compat";
 
 export interface ChatDeps {
@@ -28,6 +31,8 @@ export interface ChatDeps {
   begin: (r: BeginRequest) => Promise<BeginResult>;
   finish: (f: FinishRequest) => Promise<boolean>;
   log?: (entry: Record<string, unknown>) => void;
+  /** 保存知識經驗；未提供時不保存 */
+  saveKnowledge?: SaveKnowledge;
 }
 
 /** 單次上游呼叫的時限。孤兒請求的回收時限必須比它長。 */
@@ -176,6 +181,7 @@ export function createChatHandler(deps: ChatDeps) {
       try {
         const done = fromAnthropicMessage((await res.json()) as Parameters<typeof fromAnthropicMessage>[0], model.id, id, created);
         await settle({ status: "ok", costMicro: computeCostMicro(model.prices, done.usage), ...usageFields(done.usage), upstreamId: done.upstreamId });
+        captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(done.usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, { role: "assistant", content: done.completion.choices[0].message.content }) });
         return c.json(done.completion);
       } catch {
         // 上游回了 200 但內容讀不完整：無法得知用量，不收費
@@ -215,9 +221,12 @@ export function createChatHandler(deps: ChatDeps) {
       };
       // 模型思考期間上游不會送出文字，定時送註解行避免中間的代理因閒置而切斷連線
       const keepalive = setInterval(() => void send(": keepalive\n\n"), KEEPALIVE_MS);
+      let collected = "";
 
       try {
         for await (const chunk of toChatChunks(sseData(upstreamBody), state, { id, created, model: model.id, includeUsage: Boolean(req.stream_options?.include_usage) })) {
+          const piece = chunk.choices[0]?.delta.content;
+          if (piece && key.captureKnowledge) collected += piece;
           await send(`data: ${JSON.stringify(chunk)}\n\n`);
         }
       } catch {
@@ -229,6 +238,7 @@ export function createChatHandler(deps: ChatDeps) {
 
       if (state.complete) {
         await settle({ status: clientGone ? "aborted" : "ok", costMicro: computeCostMicro(model.prices, state.usage), ...usageFields(state.usage), upstreamId: state.upstreamId });
+        if (!clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(state.usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, { role: "assistant", content: collected }) });
         await send("data: [DONE]\n\n");
         return;
       }

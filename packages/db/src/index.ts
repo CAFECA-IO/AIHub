@@ -38,3 +38,5 @@ export * from "./catalog";
 export * from "./internal";
 export * from "./coupons";
 export * from "./finance";
+export * from "./plans";
+export * from "./knowledge";

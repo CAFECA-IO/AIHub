@@ -130,7 +130,7 @@ export function webSearchRequests(usage: unknown): number {
  * 追蹤原生串流的用量。事件本身原樣轉給呼叫端，這裡只讀不改。
  * emittedBytes 累計所有輸出（文字、工具參數、思考），上游中途失敗時用來估算輸出 token。
  */
-export async function trackNativeStream(events: AsyncIterable<string>, state: StreamState & { webSearches?: number }): Promise<void> {
+export async function trackNativeStream(events: AsyncIterable<string>, state: StreamState & { webSearches?: number }, onEvent?: (ev: unknown) => void): Promise<void> {
   for await (const data of events) {
     let ev: { type?: string; [k: string]: any };
     try {
@@ -138,6 +138,7 @@ export async function trackNativeStream(events: AsyncIterable<string>, state: St
     } catch {
       continue;
     }
+    onEvent?.(ev);
     switch (ev.type) {
       case "message_start":
         state.upstreamId = ev.message?.id ?? null;

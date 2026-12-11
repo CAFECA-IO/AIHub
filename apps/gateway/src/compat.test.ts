@@ -4,6 +4,7 @@ import type { BeginRequest, FinishRequest, ModelRow, ProviderRow } from "@aihub/
 import { describe, expect, it } from "vitest";
 import { createApp, type ApiKeyInfo } from "./app";
 import { createCatalog, staticCatalog, type ResolvedModel } from "./catalog";
+import type { KnowledgeEntry } from "./knowledge";
 
 const issued = newApiKey();
 const GPT: ResolvedModel = {
@@ -16,12 +17,13 @@ const GPT: ResolvedModel = {
 };
 const COMPLETION = { id: "chatcmpl-up", object: "chat.completion", model: "gpt-test-2026", choices: [{ index: 0, message: { role: "assistant", content: "hello" }, finish_reason: "stop" }], usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500, prompt_tokens_details: { cached_tokens: 400 } } };
 
-function harness(o: { balanceMicro?: bigint; upstream?: (req: Request) => Response | Promise<Response>; entry?: ResolvedModel } = {}) {
+function harness(o: { balanceMicro?: bigint; upstream?: (req: Request) => Response | Promise<Response>; entry?: ResolvedModel; capture?: boolean } = {}) {
+  const saved: KnowledgeEntry[] = [];
   let balance = o.balanceMicro ?? 10_000_000n;
   const begun: BeginRequest[] = [];
   const finished: FinishRequest[] = [];
   const calls: { url: string; headers: Headers; body: any }[] = [];
-  const record: ApiKeyInfo = { id: "k1", account: "0xabc", name: "t", keyPrefix: issued.prefix, limitMicro: null };
+  const record: ApiKeyInfo = { id: "k1", account: "0xabc", name: "t", keyPrefix: issued.prefix, limitMicro: null, captureKnowledge: o.capture ?? false };
   const app = createApp({
     findApiKey: async (hash) => (hash === issued.hash ? record : null),
     getBalanceMicro: async () => balance,
@@ -43,10 +45,13 @@ function harness(o: { balanceMicro?: bigint; upstream?: (req: Request) => Respon
         balance += begun[finished.length - 1]!.reserveMicro - f.costMicro;
         return true;
       },
+      saveKnowledge: async (e) => {
+        saved.push(e);
+      },
     },
   });
   const post = (body: unknown, path = "/v1/chat/completions") => app.request(path, { method: "POST", headers: { authorization: `Bearer ${issued.key}`, "content-type": "application/json" }, body: JSON.stringify(body) });
-  return { app, post, begun, finished, calls, balance: () => balance };
+  return { app, post, begun, finished, calls, saved, balance: () => balance };
 }
 const ask = (over: Record<string, unknown> = {}) => ({ model: "openai/gpt-test", messages: [{ role: "user", content: "hi" }], max_tokens: 2000, ...over });
 const sse = (events: unknown[], done = true) => new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + (done ? "data: [DONE]\n\n" : ""), { headers: { "content-type": "text/event-stream" } });
@@ -171,6 +176,39 @@ describe("OpenAI 相容上游", () => {
     const res = await h.app.request("/v1/messages", { method: "POST", headers: { "x-api-key": issued.key, "content-type": "application/json" }, body: JSON.stringify({ model: "openai/gpt-test", max_tokens: 10, messages: [{ role: "user", content: "hi" }] }) });
     expect(res.status).toBe(400);
     expect(h.calls.length).toBe(0);
+  });
+});
+
+describe("知識經驗", () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  it("沒有開啟時不保存", async () => {
+    const h = harness();
+    await h.post(ask());
+    await flush();
+    expect(h.saved).toEqual([]);
+  });
+  it("非串流：保存請求與回覆", async () => {
+    const h = harness({ capture: true });
+    await h.post(ask({ messages: [{ role: "user", content: "ping" }], tools: [{ type: "function", function: { name: "f", parameters: {} } }] }));
+    await flush();
+    expect(h.saved).toHaveLength(1);
+    expect(h.saved[0]).toMatchObject({ requestId: "req-1", modelId: "openai/gpt-test", format: "chat", preview: "ping", promptTokens: 1000, completionTokens: 500 });
+    expect(h.saved[0]!.record).toMatchObject({ format: "chat", model: "openai/gpt-test", messages: [{ role: "user", content: "ping" }, { role: "assistant", content: "hello" }], tools: [{ type: "function" }] });
+  });
+  it("串流：組回完整回覆", async () => {
+    const h = harness({ capture: true, upstream: () => sse([{ id: "c", choices: [{ index: 0, delta: { content: "he" } }] }, { id: "c", choices: [{ index: 0, delta: { content: "llo" }, finish_reason: "stop" }] }, { id: "c", choices: [], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } }]) });
+    await (await h.post(ask({ stream: true }))).text();
+    await flush();
+    expect(h.saved[0]!.record.messages).toEqual([{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }]);
+  });
+  it("失敗與中斷的呼叫不保存", async () => {
+    const h = harness({ capture: true, upstream: () => Response.json({ error: { message: "x" } }, { status: 500 }) });
+    await h.post(ask());
+    const h2 = harness({ capture: true, upstream: () => sse([{ id: "c", choices: [{ index: 0, delta: { content: "he" } }] }], false) });
+    await (await h2.post(ask({ stream: true }))).text();
+    await flush();
+    expect(h.saved).toEqual([]);
+    expect(h2.saved).toEqual([]);
   });
 });
 

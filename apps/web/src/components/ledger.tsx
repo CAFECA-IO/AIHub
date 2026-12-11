@@ -6,6 +6,7 @@ export const LEDGER_TYPE: Record<string, { label: string; kind: "ok" | "warn" | 
   adjust: { label: "手動調整", kind: "acc" },
   coupon: { label: "優惠券", kind: "ok" },
   coupon_expire: { label: "點數失效", kind: "warn" },
+  plan_fee: { label: "月費", kind: "acc" },
 };
 
 /** 帶正負號的金額：+$1.00、−$0.042 */

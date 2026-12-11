@@ -64,6 +64,13 @@
       "when": 1796986236447,
       "tag": "0008_finance",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796992904084,
+      "tag": "0009_plans_knowledge",
+      "breakpoints": true
     }
   ]
 }

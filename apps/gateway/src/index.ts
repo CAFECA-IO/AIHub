@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
-import { decryptSecret, parseSecretKey } from "@aihub/auth";
-import { beginRequest, createDb, expireCouponGrants, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey } from "@aihub/db";
+import { randomUUID } from "node:crypto";
+import { decryptSecret, knowledgeKey, parseSecretKey, sealJson } from "@aihub/auth";
+import { beginRequest, createDb, expireCouponGrants, insertKnowledge, runPlanJobs, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey } from "@aihub/db";
 import { createApp } from "./app";
 import { createCatalog } from "./catalog";
 import { UPSTREAM_TIMEOUT_MS } from "./chat";
@@ -40,6 +41,28 @@ const app = createApp({
   },
   chat: {
     catalog,
+    // 知識經驗：內容 gzip 後以 AES-256-GCM 加密（金鑰由主金鑰導出），單筆超過 8 MB 不保存
+    saveKnowledge: async (e) => {
+      const id = randomUUID();
+      const key = knowledgeKey(process.env.AIHUB_SECRET_KEY);
+      const payload = sealJson(e.record, key, id);
+      if (payload.length > 8 * 1024 * 1024) {
+        console.warn("knowledge item too large, skipped", e.requestId, payload.length);
+        return;
+      }
+      await insertKnowledge(db, {
+        id,
+        ...(e.key.internal ? { internalKeyId: e.key.id } : { account: e.key.account, apiKeyId: e.key.id }),
+        requestId: e.requestId,
+        modelId: e.modelId,
+        format: e.format,
+        promptTokens: e.promptTokens,
+        completionTokens: e.completionTokens,
+        preview: sealJson(e.preview, key, `${id}:preview`),
+        payload,
+        bytes: payload.length,
+      });
+    },
     fetch,
     begin: (r) => beginRequest(db, r),
     finish: (f) => finishRequest(db, f),
@@ -68,8 +91,16 @@ const expire = () =>
   expireCouponGrants(db)
     .then((n) => n > 0 && console.log(`expired ${n} coupon grant(s)`))
     .catch((e) => console.error("coupon expiry failed", e));
+// 月費方案：到期續扣、失效標記、失效滿一年的知識經驗刪除
+const plans = () =>
+  runPlanJobs(db)
+    .then((r) => (r.renewed || r.pastDue || r.lapsed || r.purged) && console.log(JSON.stringify({ event: "plan_jobs", ...r })))
+    .catch((e) => console.error("plan jobs failed", e));
 void reconcile();
 void expire();
+void plans();
+const planTimer = setInterval(plans, 5 * 60_000);
+planTimer.unref();
 const expireTimer = setInterval(expire, 5 * 60_000);
 expireTimer.unref();
 const reconcileTimer = setInterval(reconcile, 5 * 60_000);
