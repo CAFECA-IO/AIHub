@@ -2,7 +2,7 @@
 
 以單一 API Key 使用多家 AI 模型的聚合閘道（參考 OpenRouter）。以 CAFECA 數位身分登入，並以 Solana 上的 USDC 儲值使用額度。
 
-目前進度：登入、API 金鑰、Anthropic 模型呼叫與計量扣款已上線；Solana 入金（只接受 USDC）已部署到 devnet。自動選擇模型是規劃中的設計；記憶、知識庫、技能、工具不在本專案的範圍，由外部專案提供。見下方「設計總覽」。完整規劃與待決事項見 [docs/PLAN.md](docs/PLAN.md)。
+目前進度：登入、API 金鑰、Anthropic 模型呼叫與計量扣款已上線；Solana 入金（只接受 USDC）已部署到 devnet。自動選擇模型是規劃中的設計；記憶、知識庫、技能、工具不在本專案的範圍，由外部專案提供。見下方「設計總覽」。完整規劃與待決事項見 [docs/PLAN.md](docs/PLAN.md)。 API 的用法見 [docs/API.md](docs/API.md)。
 
 ## 設計總覽
 
@@ -215,6 +215,8 @@ curl https://<專案網域>/v1/key -H "Authorization: Bearer sk-aihub-…"
 本機開發時 `AIHUB_PUBLIC_ORIGIN` 設為 `http://localhost:3000`（CAFECA 允許 localhost）。
 
 ## 模型呼叫與計費
+
+對呼叫端的完整說明（端點、參數、錯誤碼）在 [docs/API.md](docs/API.md)，它是 API 行為的單一來源，網站的「API 文件」頁由它產生。這一節只記錄實作上的重點。
 
 ```bash
 curl https://<專案網域>/v1/chat/completions \
