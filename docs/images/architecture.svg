@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 610" width="960" height="610" role="img" aria-label="AIHub 系統架構">
+<title>AIHub 系統架構</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9aa5b1"/></marker></defs>
+<rect width="960" height="610" rx="10" fill="#ffffff"/>
+<rect x="20" y="56" width="170" height="66" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="105.0" y="78.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">你的程式</text>
+<text x="105.0" y="97.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">OpenAI SDK</text>
+<text x="105.0" y="114.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">Anthropic SDK、curl</text>
+<rect x="20" y="134" width="170" height="52" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="105.0" y="157.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">瀏覽器</text>
+<text x="105.0" y="176.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">主控台</text>
+<rect x="20" y="330" width="170" height="76" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="105.0" y="357.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">CAFECA</text>
+<text x="105.0" y="376.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">以 Passkey 簽署</text>
+<text x="105.0" y="393.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">Boltchain 上的身分</text>
+<rect x="230" y="30" width="480" height="396" rx="12" fill="#ffffff" stroke="#0f8a8a" stroke-width="1.5"/>
+<text x="244" y="52" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="13" font-weight="600" fill="#0f8a8a" text-anchor="start">AIHub（部署於 Caloud）</text>
+<rect x="250" y="66" width="200" height="104" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="350.0" y="107.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">web</text>
+<text x="350.0" y="126.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">主控台、登入、金鑰管理</text>
+<text x="350.0" y="143.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">把 /v1/* 轉發到 gateway</text>
+<rect x="490" y="66" width="200" height="104" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="590.0" y="107.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">gateway</text>
+<text x="590.0" y="126.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">驗證金鑰、預扣與結算</text>
+<text x="590.0" y="143.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">轉換格式、串流轉發</text>
+<rect x="250" y="188" width="200" height="58" rx="8" fill="#ffffff" stroke="#7b8794" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="350.0" y="214.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">工作區服務</text>
+<text x="350.0" y="233.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">記憶、知識庫、工具、技能</text>
+<rect x="490" y="188" width="200" height="58" rx="8" fill="#ffffff" stroke="#7b8794" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="590.0" y="214.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">模型路由</text>
+<text x="590.0" y="233.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">未指定模型時代為選擇</text>
+<rect x="250" y="264" width="200" height="62" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="350.0" y="292.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">PostgreSQL</text>
+<text x="350.0" y="311.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">帳本、用量、金鑰、入金</text>
+<rect x="490" y="264" width="200" height="62" rx="8" fill="#ffffff" stroke="#7b8794" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="590.0" y="292.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">Redis</text>
+<text x="590.0" y="311.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">速率限制</text>
+<rect x="250" y="348" width="440" height="58" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="470.0" y="374.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">chain-worker</text>
+<text x="470.0" y="393.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">建立入金位址、歸集、依鏈上事件入帳</text>
+<rect x="760" y="66" width="180" height="76" rx="8" fill="#e3f4f4" stroke="#0f8a8a" stroke-width="1.5"/>
+<text x="850.0" y="101.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">Anthropic</text>
+<text x="850.0" y="120.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">Claude 模型</text>
+<rect x="760" y="188" width="180" height="58" rx="8" fill="#ffffff" stroke="#7b8794" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="850.0" y="214.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">OpenAI、Google</text>
+<text x="850.0" y="233.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">其他上游</text>
+<rect x="20" y="490" width="170" height="76" rx="8" fill="#fff6e0" stroke="#c08a1e" stroke-width="1.5"/>
+<text x="105.0" y="525.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">你的錢包</text>
+<text x="105.0" y="544.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">Solana 上的 USDC</text>
+<rect x="340" y="490" width="260" height="76" rx="8" fill="#fff6e0" stroke="#c08a1e" stroke-width="1.5"/>
+<text x="470.0" y="517.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">Solana：aihub-deposit 程式</text>
+<text x="470.0" y="536.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">每人專屬入金位址</text>
+<text x="470.0" y="553.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">歸集目的地固定為金庫</text>
+<rect x="760" y="490" width="180" height="76" rx="8" fill="#fff6e0" stroke="#c08a1e" stroke-width="1.5"/>
+<text x="850.0" y="525.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">金庫錢包</text>
+<text x="850.0" y="544.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">多簽保管</text>
+<path d="M190,90 L250,90" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="191.62" y="70" width="56.760000000000005" height="16" fill="#ffffff"/>
+<text x="220" y="82" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">API 金鑰</text>
+<path d="M190,152 L250,152" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="204.5" y="132" width="31.0" height="16" fill="#ffffff"/>
+<text x="220" y="144" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">登入</text>
+<path d="M105,186 L105,330" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="89.5" y="250" width="31.0" height="16" fill="#ffffff"/>
+<text x="105" y="262" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">簽署</text>
+<path d="M250,166 L190,336" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="195.0" y="238" width="54.0" height="16" fill="#ffffff"/>
+<text x="222" y="250" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">驗證簽章</text>
+<path d="M450,104 L490,104" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M690,104 L760,104" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="698.0" y="84" width="54.0" height="16" fill="#ffffff"/>
+<text x="725" y="96" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">上游金鑰</text>
+<path d="M690,140 L760,206" fill="none" stroke="#9aa5b1" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<path d="M470,406 L470,490" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="431.5" y="440" width="77.0" height="16" fill="#ffffff"/>
+<text x="470" y="452" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">歸集、讀事件</text>
+<path d="M190,528 L340,528" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="233.4" y="508" width="63.2" height="16" fill="#ffffff"/>
+<text x="265" y="520" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">轉入 USDC</text>
+<path d="M600,528 L760,528" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="664.5" y="508" width="31.0" height="16" fill="#ffffff"/>
+<text x="680" y="520" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">歸集</text>
+<rect x="20" y="583" width="22" height="14" rx="3" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="50" y="594" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="start">已實作</text>
+<rect x="120" y="583" width="22" height="14" rx="3" fill="#ffffff" stroke="#7b8794" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="150" y="594" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="start">規劃中，尚未實作</text>
+</svg>
