@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" width="960" height="500" role="img" aria-label="知識庫、記憶、技能與工具由外部專案提供，透過 API 金鑰使用 AIHub 的模型">
+<title>知識庫、記憶、技能與工具由外部專案提供，透過 API 金鑰使用 AIHub 的模型</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9aa5b1"/></marker></defs>
+<rect width="960" height="500" rx="10" fill="#ffffff"/>
+<rect x="20" y="150" width="170" height="80" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="105.0" y="187.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">你的程式</text>
+<text x="105.0" y="206.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">應用程式或 Agent</text>
+<rect x="250" y="30" width="300" height="330" rx="12" fill="#ffffff" stroke="#0f8a8a" stroke-width="1.5"/>
+<text x="264" y="52" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="13" font-weight="600" fill="#0f8a8a" text-anchor="start">外部專案（獨立的 repo 與部署）</text>
+<rect x="270" y="66" width="260" height="76" rx="8" fill="#ffffff" stroke="#7b8794" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="400.0" y="93.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">知識庫</text>
+<text x="400.0" y="112.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">例如 Unimatrix</text>
+<text x="400.0" y="129.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">文件解析、檢索、引用出處</text>
+<rect x="270" y="160" width="260" height="76" rx="8" fill="#ffffff" stroke="#7b8794" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="400.0" y="187.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">記憶</text>
+<text x="400.0" y="206.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">跨對話的事實與偏好</text>
+<text x="400.0" y="223.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">保存、更新、遺忘、匯出</text>
+<rect x="270" y="254" width="260" height="86" rx="8" fill="#ffffff" stroke="#7b8794" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="400.0" y="286.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">技能與工具</text>
+<text x="400.0" y="305.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">封裝的作法、代管的工具執行</text>
+<text x="400.0" y="322.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">以 MCP 或 HTTP 對外提供</text>
+<rect x="640" y="30" width="300" height="330" rx="12" fill="#ffffff" stroke="#0f8a8a" stroke-width="1.5"/>
+<text x="654" y="52" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="13" font-weight="600" fill="#0f8a8a" text-anchor="start">AIHub</text>
+<rect x="660" y="66" width="260" height="76" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="790.0" y="93.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">模型呼叫</text>
+<text x="790.0" y="112.0" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">/v1/messages</text>
+<text x="790.0" y="129.0" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">/v1/chat/completions</text>
+<rect x="660" y="160" width="260" height="76" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="790.0" y="187.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">工具呼叫</text>
+<text x="790.0" y="206.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">模型提出的呼叫原樣交回呼叫端</text>
+<text x="790.0" y="223.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">AIHub 不代為執行</text>
+<rect x="660" y="254" width="260" height="86" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="790.0" y="286.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">計費</text>
+<text x="790.0" y="305.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">用量記在金鑰所屬的帳號</text>
+<text x="790.0" y="322.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">不保存請求與回應的內容</text>
+<path d="M190,190 L250,190" fill="none" stroke="#9aa5b1" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<text x="220" y="180" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="13" font-weight="400" fill="#52606d" text-anchor="middle">①</text>
+<path d="M550,104 L640,104" fill="none" stroke="#9aa5b1" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<rect x="566.62" y="84" width="56.760000000000005" height="16" fill="#ffffff"/>
+<text x="595" y="96" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">API 金鑰</text>
+<text x="595" y="124" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="13" font-weight="400" fill="#52606d" text-anchor="middle">②</text>
+<path d="M105,230 L105,392 L790,392 L790,360" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="421.62" y="374" width="56.760000000000005" height="16" fill="#ffffff"/>
+<text x="450" y="386" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">API 金鑰</text>
+<text x="120" y="386" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="13" font-weight="400" fill="#52606d" text-anchor="start">③</text>
+<text x="24" y="428" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12.5" font-weight="400" fill="#52606d" text-anchor="start">① 你的程式向外部專案檢索知識、讀寫記憶、取得技能與工具</text>
+<text x="24" y="448" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12.5" font-weight="400" fill="#52606d" text-anchor="start">② 外部專案需要模型時（例如摘要、萃取），以自己的 AIHub 金鑰呼叫，費用記在它的帳號</text>
+<text x="24" y="468" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12.5" font-weight="400" fill="#52606d" text-anchor="start">③ 你的程式把取得的內容放進請求，直接呼叫 AIHub；模型要用工具時，由你的程式或外部專案執行</text>
+<rect x="20" y="481" width="22" height="14" rx="3" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
+<text x="50" y="492" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="start">已實作</text>
+<rect x="120" y="481" width="22" height="14" rx="3" fill="#ffffff" stroke="#7b8794" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="150" y="492" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="start">規劃中，尚未實作</text>
+</svg>
