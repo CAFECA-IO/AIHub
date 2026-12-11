@@ -26,7 +26,7 @@
 <path d="M952,212 L115,212 L115,250" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="20" y="250" width="260" height="84" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
 <text x="150.0" y="281.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">預扣額度</text>
-<text x="150.0" y="300.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">以成本上限檢查本期剩餘額度</text>
+<text x="150.0" y="300.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">以成本上限檢查剩餘額度</text>
 <text x="150.0" y="317.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">並暫時保留</text>
 <rect x="350" y="250" width="260" height="84" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
 <text x="480.0" y="289.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">呼叫上游</text>
@@ -38,8 +38,8 @@
 <path d="M280,292 L350,292" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
 <path d="M610,292 L680,292" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="50" y="376" width="200" height="50" rx="8" fill="#fdecec" stroke="#c0392b" stroke-width="1.5"/>
-<text x="150.0" y="398.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">不能呼叫</text>
-<text x="150.0" y="417.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">額度不足或有待繳帳單：回 402</text>
+<text x="150.0" y="398.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">額度不足</text>
+<text x="150.0" y="417.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">回 402，不呼叫上游</text>
 <rect x="380" y="376" width="200" height="50" rx="8" fill="#fdecec" stroke="#c0392b" stroke-width="1.5"/>
 <text x="480.0" y="398.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">上游錯誤</text>
 <text x="480.0" y="417.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">不收費，退回預扣</text>

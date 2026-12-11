@@ -1,3 +1,4 @@
+import { depositFeeMicro } from "@aihub/billing";
 import { creditDeposit, deleteChainState, getChainState, listOpenVaults, listUnopenedVaults, markVaultOpened, resetVaults, setChainState, updateVaultPending, type Db } from "@aihub/db";
 import { deposit, type Address, type DepositConfig } from "@aihub/solana";
 import type { DepositChain } from "./chain";
@@ -125,10 +126,11 @@ export class DepositWorker {
           log("event_unknown_mint", { signature: tx.signature, mint: ev.mint });
           continue;
         }
-        const isNew = await creditDeposit(this.db, { account: ev.account, mint: ev.mint, symbol: SYMBOL, grossMicro: ev.amount, txSignature: tx.signature, eventIndex: ev.eventIndex, slot: tx.slot });
+        const fee = depositFeeMicro(ev.amount);
+        const isNew = await creditDeposit(this.db, { account: ev.account, mint: ev.mint, symbol: SYMBOL, grossMicro: ev.amount, feeMicro: fee, txSignature: tx.signature, eventIndex: ev.eventIndex, slot: tx.slot });
         if (isNew) {
           credited += 1;
-          log("deposit_credited", { account: ev.account, gross: ev.amount, signature: tx.signature });
+          log("deposit_credited", { account: ev.account, gross: ev.amount, fee, signature: tx.signature });
         }
       }
       // 每處理完一筆交易就前進游標；入帳以（簽章, 事件位置）去重，中途中斷後重跑也不會重複

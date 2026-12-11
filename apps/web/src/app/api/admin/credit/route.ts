@@ -1,5 +1,5 @@
 import { usdToMicro } from "@aihub/billing";
-import { adjustBalance, getBilling } from "@aihub/db";
+import { adjustBalance, getBalanceMicro } from "@aihub/db";
 import { isAdmin } from "@/server/admin";
 import { db } from "@/server/db";
 import { jsonError, requireSameOrigin } from "@/server/http";
@@ -7,7 +7,7 @@ import { getSession } from "@/server/session";
 
 const MAX_ADJUST_MICRO = 100_000n * 1_000_000n; // 單次上限 100,000 USD，防止打錯位數
 
-/** 管理者手動調整。正數比照入金（先抵應付金額，其餘計入保證金）；負數記為應付金額。用於測試與人工更正。 */
+/** 管理者手動調整額度（正數加值、負數扣回）。在入金功能上線前用來測試，之後用於人工更正。 */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;
@@ -32,6 +32,5 @@ export async function POST(req: Request) {
   // 分錄的備註記下是誰調整的
   const ok = await adjustBalance(db(), { account, amountMicro, note: `${note}（由 ${s.account} 調整）` });
   if (!ok) return jsonError(404, "account_not_found", "找不到這個帳號；對方需要先登入過一次");
-  const b = await getBilling(db(), account);
-  return Response.json({ account, collateralMicro: b.collateralMicro.toString(), owedMicro: b.owedMicro.toString() });
+  return Response.json({ account, balanceMicro: (await getBalanceMicro(db(), account)).toString() });
 }

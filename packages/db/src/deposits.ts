@@ -1,14 +1,13 @@
 import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
-import { DEFAULT_CYCLE_POLICY, type CyclePolicy } from "@aihub/billing";
-import { applyCredit } from "./cycle";
 import type { Db } from "./index";
-import { chainState, deposits, users, vaults } from "./schema";
+import { chainState, deposits, ledgerEntries, users, vaults } from "./schema";
 
 export interface NewDeposit {
   account: string;
   mint: string;
   symbol: string;
   grossMicro: bigint;
+  feeMicro: bigint;
   txSignature: string;
   /** 事件在交易中的位置，同一筆交易內唯一 */
   eventIndex: number;
@@ -16,21 +15,23 @@ export interface NewDeposit {
 }
 
 /**
- * 把一筆鏈上歸集事件入帳：全額記入帳號，先抵應付金額，剩下的計入保證金；入金時不收手續費。
+ * 把一筆鏈上歸集事件入帳：建立 deposits 紀錄與兩筆帳本分錄（入金全額、手續費）。
  * 以（交易簽章, 事件位置）為唯一鍵，重複處理同一事件不會重複入帳。回傳是否為新入帳。
- * 事件中的帳號若從未登入過，會先建立使用者，對方登入後即可使用。
+ * 事件中的帳號若從未登入過，會先建立使用者，額度等對方登入後即可使用。
  */
-export async function creditDeposit(db: Db, d: NewDeposit, policy: CyclePolicy = DEFAULT_CYCLE_POLICY, now: Date = new Date()): Promise<boolean> {
+export async function creditDeposit(db: Db, d: NewDeposit): Promise<boolean> {
   return db.transaction(async (tx) => {
     await tx.insert(users).values({ account: d.account }).onConflictDoNothing();
     const [row] = await tx
       .insert(deposits)
-      .values({ account: d.account, mint: d.mint, symbol: d.symbol, grossMicro: d.grossMicro, feeMicro: 0n, creditMicro: d.grossMicro, txSignature: d.txSignature, eventIndex: d.eventIndex, slot: d.slot })
+      .values({ account: d.account, mint: d.mint, symbol: d.symbol, grossMicro: d.grossMicro, feeMicro: d.feeMicro, creditMicro: d.grossMicro - d.feeMicro, txSignature: d.txSignature, eventIndex: d.eventIndex, slot: d.slot })
       .onConflictDoNothing({ target: [deposits.txSignature, deposits.eventIndex] })
       .returning({ id: deposits.id });
     if (!row) return false;
-    const { toCollateralMicro } = await applyCredit(tx, { account: d.account, amountMicro: d.grossMicro, type: "deposit", depositId: row.id }, policy, now);
-    await tx.update(deposits).set({ collateralMicro: toCollateralMicro }).where(eq(deposits.id, row.id));
+    await tx.insert(ledgerEntries).values([
+      { account: d.account, type: "deposit", amountMicro: d.grossMicro, depositId: row.id },
+      { account: d.account, type: "fee", amountMicro: -d.feeMicro, depositId: row.id, note: "儲值手續費" },
+    ]);
     return true;
   });
 }
@@ -87,7 +88,7 @@ export async function deleteChainState(db: Db, key: string): Promise<void> {
 
 export async function listRecentDeposits(db: Db, account: string, limit = 10) {
   return db
-    .select({ id: deposits.id, symbol: deposits.symbol, grossMicro: deposits.grossMicro, feeMicro: deposits.feeMicro, collateralMicro: deposits.collateralMicro, txSignature: deposits.txSignature, createdAt: deposits.createdAt })
+    .select({ id: deposits.id, symbol: deposits.symbol, grossMicro: deposits.grossMicro, feeMicro: deposits.feeMicro, creditMicro: deposits.creditMicro, txSignature: deposits.txSignature, createdAt: deposits.createdAt })
     .from(deposits)
     .where(eq(deposits.account, account))
     .orderBy(desc(deposits.createdAt))

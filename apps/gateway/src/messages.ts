@@ -10,7 +10,6 @@ import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { ApiKeyInfo } from "./app";
-import { refusalOf, setCycleHeaders } from "./billing";
 import { UPSTREAM_TIMEOUT_MS, type ChatDeps } from "./chat";
 
 type Ctx = Context<{ Variables: { apiKey: ApiKeyInfo } }>;
@@ -21,6 +20,7 @@ export const anthropicError = (type: string, message: string) => ({ type: "error
 /** 每次網頁搜尋的費用（10 USD／1,000 次）。請求端已擋下伺服器端工具，這是萬一出現時的保險。 */
 const WEB_SEARCH_MICRO = 10_000n;
 
+const usd = (micro: bigint) => `$${(Number(micro) / 1_000_000).toFixed(6).replace(/0{1,4}$/, "")}`;
 const usageFields = (u: Usage) => ({
   promptTokens: promptTokens(u),
   completionTokens: u.outputTokens,
@@ -85,12 +85,13 @@ export function createMessagesHandler(deps: ChatDeps) {
 
     const begun = await deps.begin({ account: key.account, apiKeyId: key.id, keyLimitMicro: key.limitMicro, modelId: model.id, provider: model.provider, stream: prepared.stream, reserveMicro: reserve });
     if (!begun.ok) {
-      const r = refusalOf(begun, reserve);
-      return c.json(anthropicError(r.anthropicType, r.message), r.status);
+      if (begun.reason === "key_limit_exceeded") {
+        return c.json(anthropicError("permission_error", `This API key has reached its spending limit (remaining ${usd(begun.availableMicro)}, this request may cost up to ${usd(reserve)}).`), 403);
+      }
+      return c.json(anthropicError("billing_error", `Insufficient credits: this request may cost up to ${usd(reserve)} but the balance is ${usd(begun.availableMicro)}. Add credits or lower max_tokens.`), 402);
     }
     const requestId = begun.requestId;
     c.header("x-request-id", requestId);
-    setCycleHeaders(c, begun);
 
     const settle = async (f: Omit<FinishRequest, "requestId" | "latencyMs">) => {
       const latencyMs = Date.now() - started;

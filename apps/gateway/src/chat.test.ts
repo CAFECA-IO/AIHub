@@ -7,7 +7,7 @@ const issued = newApiKey();
 const MODEL = "anthropic/claude-sonnet-5-5"; // $2 / $10 每百萬 token
 
 /** 記憶體內的帳本，行為對齊 @aihub/db 的 beginRequest／finishRequest */
-function harness(o: { refuse?: "invoice_unpaid" | "cycle_closing" | "collateral_required"; balanceMicro?: bigint; limitMicro?: bigint | null; apiKey?: string | null; upstream?: (req: Request) => Response | Promise<Response> } = {}) {
+function harness(o: { balanceMicro?: bigint; limitMicro?: bigint | null; apiKey?: string | null; upstream?: (req: Request) => Response | Promise<Response> } = {}) {
   let balance = o.balanceMicro ?? 10_000_000n;
   const begun: BeginRequest[] = [];
   const finished: FinishRequest[] = [];
@@ -16,7 +16,7 @@ function harness(o: { refuse?: "invoice_unpaid" | "cycle_closing" | "collateral_
 
   const app = createApp({
     findApiKey: async (hash) => (hash === issued.hash ? record : null),
-    getSpendableMicro: async () => balance,
+    getBalanceMicro: async () => balance,
     chat: {
       anthropic: { apiKey: o.apiKey === null ? undefined : (o.apiKey ?? "sk-ant-test"), baseUrl: "https://upstream.test" },
       fetch: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -25,12 +25,11 @@ function harness(o: { refuse?: "invoice_unpaid" | "cycle_closing" | "collateral_
         return (o.upstream ?? (() => Response.json(MESSAGE)))(req);
       }) as typeof fetch,
       begin: async (r) => {
-        if (o.refuse) return { ok: false, reason: o.refuse, availableMicro: 0n, dueMicro: 52_500_000n };
         if (balance < r.reserveMicro) return { ok: false, reason: "insufficient_balance", availableMicro: balance };
         if (r.keyLimitMicro !== null && r.keyLimitMicro < r.reserveMicro) return { ok: false, reason: "key_limit_exceeded", availableMicro: r.keyLimitMicro };
         begun.push(r);
         balance -= r.reserveMicro;
-        return { ok: true, requestId: `req-${begun.length}`, remainingMicro: 12_340_000n, cycleEndsAt: new Date("2027-01-31T00:00:00Z") };
+        return { ok: true, requestId: `req-${begun.length}` };
       },
       finish: async (f) => {
         finished.push(f);
@@ -133,28 +132,9 @@ describe("POST /v1/chat/completions：非串流", () => {
   it("額度不足回 402，不呼叫上游", async () => {
     const h = harness({ balanceMicro: 10_000n });
     const res = await h.post(ask());
-    expect([res.status, await errorCode(res)]).toEqual([402, "cycle_limit_reached"]);
+    expect([res.status, await errorCode(res)]).toEqual([402, "insufficient_credits"]);
     expect(h.upstreamCalls).toHaveLength(0);
     expect(h.balance()).toBe(10_000n);
-  });
-
-  it("待繳帳單、出帳中、保證金不足都回 402 並說明原因，不呼叫上游", async () => {
-    for (const refuse of ["invoice_unpaid", "cycle_closing", "collateral_required"] as const) {
-      const h = harness({ refuse });
-      const res = await h.post(ask());
-      const body = (await res.json()) as { error: { code: string; message: string } };
-      expect([res.status, body.error.code]).toEqual([402, refuse]);
-      expect(h.upstreamCalls).toHaveLength(0);
-      if (refuse === "invoice_unpaid") expect(body.error.message).toContain("$52.50");
-      if (refuse === "collateral_required") expect(body.error.message).toContain("$100.00");
-    }
-  });
-
-  it("成功的回應以標頭告知本期剩餘額度與週期結束時間", async () => {
-    const res = await harness().post(ask());
-    expect(res.status).toBe(200);
-    expect(res.headers.get("x-aihub-cycle-remaining")).toBe("12.340000");
-    expect(res.headers.get("x-aihub-cycle-ends")).toBe("2027-01-31T00:00:00.000Z");
   });
 
   it("金鑰達到花費上限回 403", async () => {

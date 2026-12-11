@@ -21,7 +21,7 @@ export function AdminCredit({ self }: { self: string }) {
       });
       const j = await r.json().catch(() => null);
       if (!r.ok) throw new Error(j?.error?.message ?? `請求失敗（${r.status}）`);
-      setMessage({ ok: true, text: `已調整。該帳號目前保證金 $${(Number(j.collateralMicro) / 1_000_000).toFixed(2)}，應付金額 $${(Number(j.owedMicro) / 1_000_000).toFixed(2)}。` });
+      setMessage({ ok: true, text: `已調整。該帳號目前額度 $${(Number(j.balanceMicro) / 1_000_000).toFixed(2)}。` });
       setAmountUsd("");
       setNote("");
       if (account.toLowerCase() === self.toLowerCase()) window.location.reload();
@@ -36,9 +36,9 @@ export function AdminCredit({ self }: { self: string }) {
   return (
     <section aria-labelledby="admin-heading" className="rounded-lg border border-dashed border-zinc-300 p-6 dark:border-zinc-700">
       <h2 id="admin-heading" className="text-lg font-semibold">
-        管理者：手動入帳
+        管理者：調整額度
       </h2>
-      <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">正數比照入金處理：先抵應付金額，其餘計入保證金。負數記為一筆應付金額。每次調整都會寫入帳本並記下操作者，無法刪除。</p>
+      <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">正數加值、負數扣回。每次調整都會寫入帳本並記下操作者，無法刪除。</p>
       <form onSubmit={submit} className="mt-4 grid gap-3 sm:grid-cols-[1fr_8rem]">
         <div>
           <label htmlFor="adm-account" className="text-sm font-medium">
@@ -60,7 +60,7 @@ export function AdminCredit({ self }: { self: string }) {
         </div>
         <div className="sm:col-span-2">
           <button type="submit" disabled={busy} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60">
-            {busy ? "處理中…" : "送出"}
+            {busy ? "處理中…" : "調整額度"}
           </button>
         </div>
       </form>

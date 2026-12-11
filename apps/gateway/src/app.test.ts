@@ -47,17 +47,7 @@ describe("gateway", () => {
     const app = createApp({
       findApiKey: async (hash) => (hash === issued.hash ? record : null),
       onApiKeyUsed: (k) => used.push(k.id),
-      getBilling: async () => ({
-        status: "active",
-        collateralMicro: 500_000_000n,
-        tier: 2,
-        limitMicro: 300_000_000n,
-        owedMicro: 42_000_000n,
-        availableMicro: 258_000_000n,
-        cycleStartedAt: new Date("2027-01-01T00:00:00Z"),
-        cycleEndsAt: new Date("2027-01-31T00:00:00Z"),
-        invoice: null,
-      }),
+      getBalanceMicro: async () => 95_000_000n,
     });
     const get = (auth?: string) => app.request("/v1/key", { headers: auth ? { authorization: auth } : {} });
 
@@ -70,17 +60,11 @@ describe("gateway", () => {
       expect(used).toEqual([]);
     });
 
-    it("有效金鑰回傳金鑰資訊與計費狀態", async () => {
+    it("有效金鑰回傳金鑰資訊與餘額", async () => {
       const res = await get(`Bearer ${issued.key}`);
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({
-        data: {
-          name: "測試",
-          prefix: issued.prefix,
-          account: "0xabc",
-          limit_usd: 25,
-          billing: { status: "active", collateral_usd: 500, tier: 2, cycle_limit_usd: 300, owed_usd: 42, available_usd: 258, cycle_ends_at: "2027-01-31T00:00:00.000Z", invoice: null },
-        },
+        data: { name: "測試", prefix: issued.prefix, account: "0xabc", limit_usd: 25, balance_usd: 95 },
       });
       expect(used).toEqual(["k1"]);
     });

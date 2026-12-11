@@ -1,4 +1,4 @@
-import { DEFAULT_CYCLE_POLICY, MICRO_PER_USD } from "@aihub/billing";
+import { DEFAULT_DEPOSIT_POLICY, MICRO_PER_USD } from "@aihub/billing";
 import { redirect } from "next/navigation";
 import { LoginButton } from "@/components/LoginButton";
 import { walletUrl } from "@/server/env";
@@ -9,14 +9,13 @@ export const dynamic = "force-dynamic";
 export default async function Home() {
   if (await getSession()) redirect("/dashboard");
 
-  const feePercent = Number(DEFAULT_CYCLE_POLICY.usageFeeBps) / 100;
-  const minUsd = Number(DEFAULT_CYCLE_POLICY.minCollateralMicro / MICRO_PER_USD);
+  const feePercent = Number(DEFAULT_DEPOSIT_POLICY.feeBps) / 100;
+  const minUsd = Number(DEFAULT_DEPOSIT_POLICY.minDepositMicro / MICRO_PER_USD);
   const facts = [
     ["一把金鑰", "OpenAI 相容的 API，改掉 base URL 就能用。"],
-    ["原價計費", `模型用量照上游原價，每 ${DEFAULT_CYCLE_POLICY.cycleDays} 日結算一次，出帳時加收 ${feePercent}% 手續費。`],
-    ["USDC 保證金", `以 Solana 上的 USDC 存入保證金，最低 ${minUsd} USD；先使用，期末再繳費。`],
+    ["原價計費", `模型用量照上游原價，只在儲值時收 ${feePercent}% 手續費。`],
+    ["USDC 儲值", `以 Solana 上的 USDC 儲值，最低 ${minUsd} USD。`],
   ];
-
 
   return (
     <main className="mx-auto max-w-2xl px-6 py-24">

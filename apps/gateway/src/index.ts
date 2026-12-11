@@ -1,5 +1,5 @@
 import { serve } from "@hono/node-server";
-import { beginRequest, createDb, findActiveApiKey, finishRequest, getBilling, getSpendableMicro, reconcileOrphanRequests, runBillingCycle, runMigrations, touchApiKey } from "@aihub/db";
+import { beginRequest, createDb, findActiveApiKey, finishRequest, getBalanceMicro, reconcileOrphanRequests, runMigrations, touchApiKey } from "@aihub/db";
 import { createApp } from "./app";
 import { UPSTREAM_TIMEOUT_MS } from "./chat";
 
@@ -21,8 +21,7 @@ const app = createApp({
   enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1",
   findApiKey: (hash) => findActiveApiKey(db, hash),
   onApiKeyUsed: (key) => void touchApiKey(db, key.id).catch((e) => console.error("touchApiKey failed", e)),
-  getSpendableMicro: (account) => getSpendableMicro(db, account),
-  getBilling: (account) => getBilling(db, account),
+  getBalanceMicro: (account) => getBalanceMicro(db, account),
   chat: {
     anthropic: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, baseUrl: process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com" },
     fetch,
@@ -43,15 +42,6 @@ const reconcile = () =>
 void reconcile();
 const reconcileTimer = setInterval(reconcile, 5 * 60_000);
 reconcileTimer.unref();
-
-// 計費週期：替到期的週期出帳、處理逾期帳單。可重複執行，多個程序同時執行也安全。
-const billing = () =>
-  runBillingCycle(db)
-    .then((r) => (r.invoiced || r.rolled || r.seized) && console.log(JSON.stringify({ event: "billing_cycle", ...r })))
-    .catch((e) => console.error("billing cycle failed", e));
-void billing();
-const billingTimer = setInterval(billing, 60_000);
-billingTimer.unref();
 const server = serve({ fetch: app.fetch, port }, (info) => console.log(`gateway listening on :${info.port}`));
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {

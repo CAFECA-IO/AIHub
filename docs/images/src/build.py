@@ -155,13 +155,13 @@ def call_flow():
     s.raw(f'<path d="M940,55 L952,55 L952,212 M940,141 L952,141" fill="none" stroke="{LINE}" stroke-width="1.6"/>')
     s.arrow([(952, 212), (115, 212), (115, 250)])
 
-    s.box(20, 250, 260, 84, "預扣額度", ["以成本上限檢查本期剩餘額度", "並暫時保留"])
+    s.box(20, 250, 260, 84, "預扣額度", ["以成本上限檢查剩餘額度", "並暫時保留"])
     s.box(350, 250, 260, 84, "呼叫上游", ["以串流逐筆轉回"])
     s.box(680, 250, 260, 84, "結算並回應", ["依實際用量記帳", "回應標示實際使用的模型"])
     s.arrow([(280, 292), (350, 292)])
     s.arrow([(610, 292), (680, 292)])
 
-    s.box(50, 376, 200, 50, "不能呼叫", ["額度不足或有待繳帳單：回 402"], "stop")
+    s.box(50, 376, 200, 50, "額度不足", ["回 402，不呼叫上游"], "stop")
     s.box(380, 376, 200, 50, "上游錯誤", ["不收費，退回預扣"], "stop")
     s.arrow([(150, 334), (150, 376)])
     s.arrow([(480, 334), (480, 376)])
@@ -182,7 +182,7 @@ def payment_flow():
     ]
     for x, (t, ls, k) in zip(xs, boxes):
         s.box(x, 50, 124, 90, t, ls, k)
-    s.box(760, 50, 190, 90, "入帳", ["先抵應付金額", "其餘計入保證金"])
+    s.box(760, 50, 190, 90, "入帳", ["扣除 5% 手續費", "其餘成為可用額度"])
     for x in xs:
         s.arrow([(x + 124, 95), (x + 150, 95)])
 
@@ -194,45 +194,28 @@ def payment_flow():
     s.save()
 
 
-# ───────────────────────── 4. 計費週期 ─────────────────────────
-def billing_cycle():
-    s = Svg("billing-cycle", 960, 440, "每 30 日結算的計費週期")
-    ax, x0, x1, x2, x3 = 250, 70, 500, 640, 900  # 軸的 y 與各時間點的 x
-    cap = 120
-    # 本期上限
-    s.line(x0, cap, x1, cap, color="#c08a1e", dashed=True)
-    s.text(x0, cap - 10, "本期上限", 12.5, anchor="start", weight="600", fill="#8a6412")
-    s.text(x1, cap - 10, "用到上限即暫停，可提前繳費釋出額度", 12, anchor="end", fill=MUTED)
-    # 用量累積（階梯狀上升）
-    pts = [(x0, ax), (150, 232), (230, 214), (300, 190), (380, 168), (450, 150), (x1, 142)]
-    area = "M" + " L".join(f"{x},{y}" for x, y in pts) + f" L{x1},{ax} Z"
-    s.raw(f'<path d="{area}" fill="#e3f4f4"/>')
-    s.raw(f'<path d="M{" L".join(f"{x},{y}" for x, y in pts)}" fill="none" stroke="{ACCENT}" stroke-width="2"/>')
-    s.text(300, 228, "本期用量加手續費", 12.5, fill=ACCENT)
-    # 等待繳費
-    s.raw(f'<rect x="{x1}" y="{cap}" width="{x2 - x1}" height="{ax - cap}" fill="#fdecec"/>')
-    s.text((x1 + x2) / 2, 180, "等待繳費", 13, weight="600", fill="#c0392b")
-    s.text((x1 + x2) / 2, 199, "服務暫停", 12, fill="#c0392b")
-    # 下一期
-    pts2 = [(x2, ax), (720, 236), (800, 220), (x3, 200)]
-    s.raw(f'<path d="M{" L".join(f"{x},{y}" for x, y in pts2)} L{x3},{ax} Z" fill="#e3f4f4"/>')
-    s.raw(f'<path d="M{" L".join(f"{x},{y}" for x, y in pts2)}" fill="none" stroke="{ACCENT}" stroke-width="2"/>')
-    s.line(x2, cap - 22, x3, cap - 22, color="#c08a1e", dashed=True)
-    s.text(x3, cap - 32, "準時繳清：上限提高一級", 12.5, anchor="end", fill="#8a6412")
-    # 時間軸
-    s.arrow([(x0 - 20, ax), (x3 + 30, ax)], color=INK)
-    for x, lab in [(x0, "第 0 日"), (x1, "第 30 日"), (x2, "繳清")]:
-        s.line(x, ax - 6, x, ax + 6, color=INK)
-        s.text(x, ax + 24, lab, 12.5, weight="600")
-    s.text((x0 + x1) / 2, ax + 24, "第 N 期", 12.5, fill=MUTED)
-    s.text((x2 + x3) / 2, ax + 24, "第 N+1 期", 12.5, fill=MUTED)
-    # 下方說明
-    s.box(340, 304, 270, 78, "出帳", ["帳單 = 本期用量 + 5% 手續費", "以 USDC 轉到你的入金位址繳清"])
-    s.arrow([(x1, ax + 32), (x1, 304)])
-    s.box(710, 304, 230, 78, "逾期未繳", ["從保證金扣抵並降一級", "補足保證金後恢復"])
-    s.arrow([(610, 343), (710, 343)], "逾期 14 日", label_at=(660, 335))
-    s.box(20, 304, 290, 78, "保證金", ["存入的 USDC，最低 100", "每期上限取等級上限與保證金的較小者", "不會被用量消耗"])
-    s.legend(422, implemented_only=True)
+# ───────────────────────── 4. 計費：預付額度 ─────────────────────────
+def billing():
+    s = Svg("billing", 960, 380, "預付額度的計費方式：儲值成為額度，每次呼叫依實際用量扣除")
+    s.box(20, 50, 190, 90, "儲值", ["轉入 100 USDC", "最低 100"], "money")
+    s.box(270, 50, 190, 90, "手續費 5%", ["只在儲值時收一次", "100 → 扣 5"])
+    s.box(520, 50, 190, 90, "可用額度", ["入帳 95 USD", "不可退款、不可提領"], "accent")
+    s.arrow([(210, 95), (270, 95)])
+    s.arrow([(460, 95), (520, 95)])
+
+    s.box(20, 220, 190, 90, "預扣", ["呼叫前以成本上限", "從額度暫時保留"])
+    s.box(270, 220, 190, 90, "呼叫上游", ["token 照上游原價", "不加成"])
+    s.box(520, 220, 190, 90, "結算", ["依實際用量扣除", "退回多扣的部分"])
+    s.arrow([(210, 265), (270, 265)])
+    s.arrow([(460, 265), (520, 265)])
+    s.arrow([(615, 140), (615, 180), (115, 180), (115, 220)], "每次呼叫", label_at=(365, 174))
+    s.arrow([(615, 220), (615, 196), (660, 196), (660, 140)], "餘額更新", label_at=(712, 190), label_anchor="start")
+
+    s.box(770, 50, 170, 90, "額度不足", ["回 402", "儲值後即可繼續"], "stop")
+    s.arrow([(710, 95), (770, 95)])
+    s.box(770, 220, 170, 90, "上游錯誤", ["不收費", "全額退回預扣"], "stop")
+    s.arrow([(365, 310), (365, 338), (855, 338), (855, 310)])
+    s.legend(362, implemented_only=True)
     s.save()
 
 
@@ -302,5 +285,5 @@ def external_projects():
 
 
 if __name__ == "__main__":
-    for f in (architecture, call_flow, payment_flow, billing_cycle, model_routing, external_projects):
+    for f in (architecture, call_flow, payment_flow, billing, model_routing, external_projects):
         f()
