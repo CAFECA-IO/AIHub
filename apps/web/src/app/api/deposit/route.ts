@@ -1,4 +1,4 @@
-import { DEFAULT_DEPOSIT_POLICY } from "@aihub/billing";
+import { DEFAULT_CYCLE_POLICY } from "@aihub/billing";
 import { getChainState, getVault, listRecentDeposits } from "@aihub/db";
 import { db } from "@/server/db";
 import { jsonError } from "@/server/http";
@@ -15,7 +15,7 @@ export async function GET() {
   let config = null;
   if (rawConfig) {
     const c = JSON.parse(rawConfig) as { cluster: string; minSweepMicro: string; paused: boolean };
-    config = { cluster: c.cluster, minDepositMicro: c.minSweepMicro, paused: c.paused, feeBps: Number(DEFAULT_DEPOSIT_POLICY.feeBps) };
+    config = { cluster: c.cluster, minDepositMicro: c.minSweepMicro, paused: c.paused, minCollateralMicro: DEFAULT_CYCLE_POLICY.minCollateralMicro.toString() };
   }
   return Response.json({
     config,
@@ -26,6 +26,6 @@ export async function GET() {
           pendingUsdcMicro: vault.pendingUsdcMicro.toString(),
         }
       : null,
-    deposits: recent.map((d) => ({ id: d.id, symbol: d.symbol, grossMicro: d.grossMicro.toString(), feeMicro: d.feeMicro.toString(), creditMicro: d.creditMicro.toString(), txSignature: d.txSignature, createdAt: d.createdAt })),
+    deposits: recent.map((d) => ({ id: d.id, symbol: d.symbol, grossMicro: d.grossMicro.toString(), collateralMicro: d.collateralMicro.toString(), txSignature: d.txSignature, createdAt: d.createdAt })),
   });
 }

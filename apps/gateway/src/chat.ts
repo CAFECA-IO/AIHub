@@ -17,12 +17,14 @@ import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { ApiKeyInfo } from "./app";
+import { refusalOf, setCycleHeaders } from "./billing";
 
 export interface ChatDeps {
   /** 上游設定；沒有 apiKey 時聊天端點回 503 */
   anthropic: { apiKey?: string; baseUrl: string };
   fetch: typeof fetch;
-  getBalanceMicro: (account: string) => Promise<bigint>;
+  /** 本期剩餘額度最多能負擔多少上游原價的用量（已扣除手續費） */
+  getSpendableMicro: (account: string) => Promise<bigint>;
   begin: (r: BeginRequest) => Promise<BeginResult>;
   finish: (f: FinishRequest) => Promise<boolean>;
   log?: (entry: Record<string, unknown>) => void;
@@ -30,12 +32,11 @@ export interface ChatDeps {
 
 /** 單次上游呼叫的時限。孤兒請求的回收時限必須比它長。 */
 export const UPSTREAM_TIMEOUT_MS = 20 * 60_000;
-/** 沒指定 max_tokens 而額度不夠預設值時，自動調降的下限；再低就直接回 402 */
+/** 沒指定 max_tokens 而本期剩餘額度不夠預設值時，自動調降的下限；再低就直接回 402 */
 const MIN_AUTO_MAX_TOKENS = 1024;
 const KEEPALIVE_MS = 15_000;
 
 const err = (message: string, type: string, code: string, param?: string) => ({ error: { message, type, code, param: param ?? null } });
-const usd = (micro: bigint) => `$${(Number(micro) / 1_000_000).toFixed(6).replace(/0{1,4}$/, "")}`;
 
 const reserveFor = (model: ModelInfo, inputTokens: number, maxTokens: number): bigint =>
   computeCostMicro(model.prices, { inputTokens, outputTokens: maxTokens, cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 });
@@ -88,7 +89,7 @@ export function createChatHandler(deps: ChatDeps) {
     let reserve = reserveFor(model, t.estimatedInputTokens, t.body.max_tokens);
     if (!t.maxTokensExplicit) {
       // 呼叫端沒指定 max_tokens：額度不夠預設值時，調降到額度負擔得起的上限
-      const balance = await deps.getBalanceMicro(key.account);
+      const balance = await deps.getSpendableMicro(key.account);
       if (reserve > balance) {
         const tier = selectTier(model.prices, t.estimatedInputTokens);
         const affordable = (balance * 1_000_000n - BigInt(t.estimatedInputTokens) * tier.input) / tier.output;
@@ -109,16 +110,12 @@ export function createChatHandler(deps: ChatDeps) {
       reserveMicro: reserve,
     });
     if (!begun.ok) {
-      if (begun.reason === "key_limit_exceeded") {
-        return c.json(err(`This API key has reached its spending limit (remaining ${usd(begun.availableMicro)}, this request may cost up to ${usd(reserve)}).`, "insufficient_quota", "key_limit_exceeded"), 403);
-      }
-      return c.json(
-        err(`Insufficient credits: this request may cost up to ${usd(reserve)} but the balance is ${usd(begun.availableMicro)}. Add credits or lower max_tokens.`, "insufficient_quota", "insufficient_credits"),
-        402,
-      );
+      const r = refusalOf(begun, reserve);
+      return c.json(err(r.message, "insufficient_quota", r.code), r.status);
     }
     const requestId = begun.requestId;
     c.header("x-request-id", requestId);
+    setCycleHeaders(c, begun);
 
     const settle = async (f: Omit<FinishRequest, "requestId" | "latencyMs">) => {
       const latencyMs = Date.now() - started;

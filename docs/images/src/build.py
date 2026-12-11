@@ -75,12 +75,14 @@ class Svg:
     def raw(self, s):
         self.parts.append(s)
 
-    def legend(self, y, planned_only=False):
+    def legend(self, y, planned_only=False, implemented_only=False):
         x = 20
         if not planned_only:
             self.raw(f'<rect x="{x}" y="{y - 11}" width="22" height="14" rx="3" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>')
             self.text(x + 30, y, "已實作", 12, anchor="start", fill=MUTED)
             x += 100
+        if implemented_only:
+            return
         self.raw(f'<rect x="{x}" y="{y - 11}" width="22" height="14" rx="3" fill="#ffffff" stroke="#7b8794" stroke-width="1.5" stroke-dasharray="6 4"/>')
         self.text(x + 30, y, "規劃中，尚未實作", 12, anchor="start", fill=MUTED)
 
@@ -153,13 +155,13 @@ def call_flow():
     s.raw(f'<path d="M940,55 L952,55 L952,212 M940,141 L952,141" fill="none" stroke="{LINE}" stroke-width="1.6"/>')
     s.arrow([(952, 212), (115, 212), (115, 250)])
 
-    s.box(20, 250, 260, 84, "預扣額度", ["以成本上限檢查剩餘額度", "並暫時保留"])
+    s.box(20, 250, 260, 84, "預扣額度", ["以成本上限檢查本期剩餘額度", "並暫時保留"])
     s.box(350, 250, 260, 84, "呼叫上游", ["以串流逐筆轉回"])
     s.box(680, 250, 260, 84, "結算並回應", ["依實際用量記帳", "回應標示實際使用的模型"])
     s.arrow([(280, 292), (350, 292)])
     s.arrow([(610, 292), (680, 292)])
 
-    s.box(50, 376, 200, 50, "額度不足", ["回 402，不呼叫上游"], "stop")
+    s.box(50, 376, 200, 50, "不能呼叫", ["額度不足或有待繳帳單：回 402"], "stop")
     s.box(380, 376, 200, 50, "上游錯誤", ["不收費，退回預扣"], "stop")
     s.arrow([(150, 334), (150, 376)])
     s.arrow([(480, 334), (480, 376)])
@@ -180,16 +182,15 @@ def payment_flow():
     ]
     for x, (t, ls, k) in zip(xs, boxes):
         s.box(x, 50, 124, 90, t, ls, k)
-    s.box(760, 50, 190, 90, "帳本", ["先繳清未付帳單", "餘額計入保證金"], "planned")
+    s.box(760, 50, 190, 90, "入帳", ["先抵應付金額", "其餘計入保證金"])
     for x in xs:
         s.arrow([(x + 124, 95), (x + 150, 95)])
-    s.text(855, 162, "目前的實作：直接計入可用額度", 12, fill=MUTED)
 
     notes = ["只接受 Solana 上的 USDC；其他代幣在鏈上就會被拒絕", "任何人都能觸發歸集，但目的地只能是金庫錢包", "以（交易簽章, 事件位置）去重，重複處理不會重複入帳"]
     for i, n in enumerate(notes):
         s.raw(f'<circle cx="26" cy="{203 + i * 22}" r="2.5" fill="{MUTED}"/>')
         s.text(36, 207 + i * 22, n, 12.5, anchor="start", fill=MUTED)
-    s.legend(284)
+    s.legend(284, implemented_only=True)
     s.save()
 
 
@@ -207,7 +208,7 @@ def billing_cycle():
     area = "M" + " L".join(f"{x},{y}" for x, y in pts) + f" L{x1},{ax} Z"
     s.raw(f'<path d="{area}" fill="#e3f4f4"/>')
     s.raw(f'<path d="M{" L".join(f"{x},{y}" for x, y in pts)}" fill="none" stroke="{ACCENT}" stroke-width="2"/>')
-    s.text(300, 228, "本期用量（上游原價）", 12.5, fill=ACCENT)
+    s.text(300, 228, "本期用量加手續費", 12.5, fill=ACCENT)
     # 等待繳費
     s.raw(f'<rect x="{x1}" y="{cap}" width="{x2 - x1}" height="{ax - cap}" fill="#fdecec"/>')
     s.text((x1 + x2) / 2, 180, "等待繳費", 13, weight="600", fill="#c0392b")
@@ -226,12 +227,12 @@ def billing_cycle():
     s.text((x0 + x1) / 2, ax + 24, "第 N 期", 12.5, fill=MUTED)
     s.text((x2 + x3) / 2, ax + 24, "第 N+1 期", 12.5, fill=MUTED)
     # 下方說明
-    s.box(340, 304, 270, 78, "出帳", ["帳單 = 本期用量 + 5% 手續費", "以 USDC 轉到你的入金位址繳清"], "planned")
+    s.box(340, 304, 270, 78, "出帳", ["帳單 = 本期用量 + 5% 手續費", "以 USDC 轉到你的入金位址繳清"])
     s.arrow([(x1, ax + 32), (x1, 304)])
-    s.box(710, 304, 230, 78, "逾期未繳", ["從保證金扣抵並降一級", "補足保證金後恢復"], "planned")
+    s.box(710, 304, 230, 78, "逾期未繳", ["從保證金扣抵並降一級", "補足保證金後恢復"])
     s.arrow([(610, 343), (710, 343)], "逾期 14 日", label_at=(660, 335))
-    s.box(20, 304, 290, 78, "保證金", ["儲值的 USDC，最低 100", "每期上限取等級上限與保證金的較小者", "不會被用量消耗"], "planned")
-    s.legend(422, planned_only=True)
+    s.box(20, 304, 290, 78, "保證金", ["存入的 USDC，最低 100", "每期上限取等級上限與保證金的較小者", "不會被用量消耗"])
+    s.legend(422, implemented_only=True)
     s.save()
 
 

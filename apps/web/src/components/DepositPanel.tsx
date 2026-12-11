@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 
 interface DepositInfo {
-  config: { cluster: string; minDepositMicro: string; paused: boolean; feeBps: number } | null;
+  config: { cluster: string; minDepositMicro: string; paused: boolean; minCollateralMicro: string } | null;
   vault: { ready: boolean; usdcAddress: string | null; pendingUsdcMicro: string } | null;
-  deposits: { id: string; symbol: string; grossMicro: string; feeMicro: string; creditMicro: string; txSignature: string; createdAt: string }[];
+  deposits: { id: string; symbol: string; grossMicro: string; collateralMicro: string; txSignature: string; createdAt: string }[];
 }
 
 const usd = (micro: string) => (Number(micro) / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
@@ -83,11 +83,11 @@ export function DepositPanel() {
   return (
     <section aria-labelledby="deposit-heading">
       <h2 id="deposit-heading" className="text-lg font-semibold">
-        儲值
+        存入保證金與繳費
       </h2>
 
       {info === null && !error && <p className="mt-3 text-sm text-zinc-500">載入中…</p>}
-      {info && !cfg && <p className="mt-3 text-sm text-zinc-500">儲值功能尚未開放。</p>}
+      {info && !cfg && <p className="mt-3 text-sm text-zinc-500">入金功能尚未開放。</p>}
 
       {cfg && (
         <>
@@ -100,12 +100,14 @@ export function DepositPanel() {
             <li>
               只接受 <strong>Solana</strong> 上的 <strong>USDC</strong>。不接受 USDT 或其他代幣；從其他鏈轉入，或轉入其他代幣，資產將無法找回。
             </li>
+            <li>存入保證金和繳費用同一個位址。轉入的金額先抵應付金額，其餘計入保證金；入金不收手續費。</li>
             <li>
-              最低儲值 {usd(cfg.minDepositMicro)} USDC。未達門檻的金額會保留，累積到門檻後一併入帳。
+              保證金最低 {usd(cfg.minCollateralMicro)} USDC，達到後才能呼叫模型。保證金不會被用量消耗，只在帳單逾期未繳時扣抵。
             </li>
             <li>
-              儲值收取 {cfg.feeBps / 100}% 手續費：轉入 100 USDC 入帳 95 USD 額度。額度<strong>不可退款、不可提領</strong>。
+              每次轉入至少 {usd(cfg.minDepositMicro)} USDC。未達這個金額會保留在位址上，累積足額後一併入帳。
             </li>
+            <li>保證金的退還由人工處理，申請流程尚未開放。</li>
             <li>轉帳在鏈上最終確認後入帳，通常需要一到兩分鐘。</li>
           </ul>
           {cfg.paused && <p className="mt-3 text-sm text-red-600 dark:text-red-400">入帳目前暫停中。已轉入的資金不會遺失，恢復後會自動入帳。</p>}
@@ -147,8 +149,8 @@ export function DepositPanel() {
                 <tr>
                   <th scope="col" className="px-4 py-2 font-medium">時間</th>
                   <th scope="col" className="px-4 py-2 text-right font-medium">轉入（USDC）</th>
-                  <th scope="col" className="px-4 py-2 text-right font-medium">手續費</th>
-                  <th scope="col" className="px-4 py-2 text-right font-medium">入帳額度</th>
+                  <th scope="col" className="px-4 py-2 text-right font-medium">繳費</th>
+                  <th scope="col" className="px-4 py-2 text-right font-medium">計入保證金</th>
                   <th scope="col" className="px-4 py-2 font-medium">交易</th>
                 </tr>
               </thead>
@@ -157,8 +159,8 @@ export function DepositPanel() {
                   <tr key={d.id}>
                     <td className="whitespace-nowrap px-4 py-2 text-zinc-500">{new Date(d.createdAt).toLocaleString("zh-TW", { dateStyle: "short", timeStyle: "short" })}</td>
                     <td className="px-4 py-2 text-right tabular-nums">{usd(d.grossMicro)}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{usd(d.feeMicro)}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">${usd(d.creditMicro)}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{usd((BigInt(d.grossMicro) - BigInt(d.collateralMicro)).toString())}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{usd(d.collateralMicro)}</td>
                     <td className="px-4 py-2">
                       <a href={explorer(d.txSignature, cfg.cluster)} target="_blank" rel="noreferrer" className="font-mono text-accent underline underline-offset-4">
                         {d.txSignature.slice(0, 8)}…

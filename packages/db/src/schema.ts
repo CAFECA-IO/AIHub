@@ -23,6 +23,12 @@ export const users = pgTable("users", {
   /** CAFECA 代稱，只用於顯示 */
   handle: text("handle"),
   disabledAt: timestamp("disabled_at", { withTimezone: true }),
+  /** 保證金：不會被用量消耗，只在逾期未繳時扣抵 */
+  collateralMicro: micro("collateral_micro").notNull().default(sql`0`),
+  /** 信用等級（1 起算），決定每期上限；準時繳清升一級，逾期降一級 */
+  tier: integer("tier").notNull().default(1),
+  /** 目前計費週期的起點；null 表示沒有進行中的週期（保證金不足，或帳單尚未繳清） */
+  cycleStartedAt: timestamp("cycle_started_at", { withTimezone: true }),
   createdAt: createdAt(),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
 });
@@ -107,6 +113,8 @@ export const deposits = pgTable(
     grossMicro: micro("gross_micro").notNull(),
     feeMicro: micro("fee_micro").notNull(),
     creditMicro: micro("credit_micro").notNull(),
+    /** 這筆入金有多少計入保證金；其餘用來繳清當時的應付金額 */
+    collateralMicro: micro("collateral_micro").notNull().default(sql`0`),
     txSignature: text("tx_signature").notNull(),
     eventIndex: integer("event_index").notNull(),
     slot: bigint("slot", { mode: "bigint" }).notNull(),
@@ -120,7 +128,10 @@ export const deposits = pgTable(
 
 export const ledgerEntryType = pgEnum("ledger_entry_type", ["deposit", "fee", "reserve", "settle", "adjust"]);
 
-/** 只增不改的帳本；餘額 = 某帳號所有分錄 amount_micro 的總和 */
+/**
+ * 只增不改的帳本。某帳號所有分錄的總和是它的淨部位：存入與繳費為正，用量與手續費為負。
+ * 應付金額 = 保證金 − 淨部位。
+ */
 export const ledgerEntries = pgTable(
   "ledger_entries",
   {
@@ -157,10 +168,12 @@ export const requests = pgTable(
     completionTokens: integer("completion_tokens").notNull().default(0),
     cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
     cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
-    /** 呼叫前預扣的額度上限 */
+    /** 呼叫前預扣的額度上限（含手續費） */
     reserveMicro: micro("reserve_micro").notNull().default(sql`0`),
     /** 結算後的實際成本（上游原價） */
     costMicro: micro("cost_micro").notNull().default(sql`0`),
+    /** 這筆用量的手續費 */
+    feeMicro: micro("fee_micro").notNull().default(sql`0`),
     latencyMs: integer("latency_ms"),
     /** 上游回傳的訊息代號，供對帳與除錯 */
     upstreamId: text("upstream_id"),
@@ -172,5 +185,34 @@ export const requests = pgTable(
     index("requests_account_created_idx").on(t.account, t.createdAt),
     index("requests_api_key_idx").on(t.apiKeyId),
     index("requests_pending_idx").on(t.createdAt).where(sql`${t.status} = 'pending'`),
+  ],
+);
+
+/**
+ * 每期的帳單。週期結束時產生，記下該期的用量與手續費，以及出帳當下尚未繳的金額。
+ * status：open（待繳）→ paid（已繳清）或 seized（逾期，已從保證金扣抵）。
+ */
+export const invoices = pgTable(
+  "invoices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    account: text("account").notNull().references(() => users.account),
+    cycleStart: timestamp("cycle_start", { withTimezone: true }).notNull(),
+    cycleEnd: timestamp("cycle_end", { withTimezone: true }).notNull(),
+    /** 該期用量（上游原價） */
+    usageMicro: micro("usage_micro").notNull(),
+    feeMicro: micro("fee_micro").notNull(),
+    /** 出帳當下尚未繳的金額（用量加手續費，減去期中已提前繳的部分） */
+    dueMicro: micro("due_micro").notNull(),
+    status: text("status").notNull(),
+    issuedAt: timestamp("issued_at", { withTimezone: true }).notNull(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    /** 逾期時從保證金扣抵的金額 */
+    seizedMicro: micro("seized_micro").notNull().default(sql`0`),
+  },
+  (t) => [
+    index("invoices_account_idx").on(t.account, t.issuedAt),
+    // 每個帳號同時最多一張待繳帳單
+    uniqueIndex("invoices_open_uq").on(t.account).where(sql`${t.status} = 'open'`),
   ],
 );

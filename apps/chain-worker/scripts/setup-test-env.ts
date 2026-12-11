@@ -7,7 +7,7 @@
  *   AIHUB_DEPOSIT_PROGRAM   程式 ID
  *   AUTHORITY_KEY           程式升級權限持有者的金鑰（JSON 陣列或 base58）；會成為管理者與測試代幣的鑄造者
  *   TREASURY                金庫錢包位址
- *   MIN_SWEEP_USD           最低歸集金額（預設 100）
+ *   MIN_SWEEP_USD           最低歸集金額（預設 1）
  *   USDC_MINT               選填：使用既有的 6 位小數代幣（例如 Circle 的 devnet USDC），不另外建立測試代幣
  *   MINT_TO、MINT_USD       選填：鑄造 MINT_USD（預設 10000）顆測試代幣給這個錢包；只有自建的測試代幣可以鑄造
  *   NEW_ADMIN               選填：完成後提名這個位址為新的管理者（對方需自行 accept_admin）
@@ -24,7 +24,7 @@ const need = (k: string) => {
 const authority = parseKeypair(need("AUTHORITY_KEY"));
 const chain = new DepositChain(need("SOLANA_RPC_URL"), assertAddress(need("AIHUB_DEPOSIT_PROGRAM")), authority);
 const treasury = assertAddress(need("TREASURY"));
-const minSweep = BigInt(process.env.MIN_SWEEP_USD ?? "100") * 1_000_000n;
+const minSweep = BigInt(process.env.MIN_SWEEP_USD ?? "1") * 1_000_000n;
 
 async function createMint(): Promise<Address> {
   const mint = generateKeypair();

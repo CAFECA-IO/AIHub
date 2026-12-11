@@ -1,6 +1,6 @@
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { Db } from "./index";
-import { apiKeys, ledgerEntries, users } from "./schema";
+import { apiKeys, users } from "./schema";
 
 export interface ActiveApiKey {
   id: string;
@@ -27,13 +27,4 @@ export async function touchApiKey(db: Db, id: string): Promise<void> {
     .update(apiKeys)
     .set({ lastUsedAt: sql`now()` })
     .where(and(eq(apiKeys.id, id), or(isNull(apiKeys.lastUsedAt), lt(apiKeys.lastUsedAt, sql`now() - interval '1 minute'`))));
-}
-
-/** 餘額 = 帳本分錄總和（micro-USD） */
-export async function getBalanceMicro(db: Db, account: string): Promise<bigint> {
-  const [row] = await db
-    .select({ total: sql<string>`coalesce(sum(${ledgerEntries.amountMicro}), 0)::text` })
-    .from(ledgerEntries)
-    .where(eq(ledgerEntries.account, account));
-  return BigInt(row?.total ?? "0");
 }

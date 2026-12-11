@@ -13,7 +13,7 @@ function harness(o: { balanceMicro?: bigint; upstream?: (req: Request) => Respon
   const record: ApiKeyInfo = { id: "k1", account: "0xabc", name: "t", keyPrefix: issued.prefix, limitMicro: null };
   const app = createApp({
     findApiKey: async (hash) => (hash === issued.hash ? record : null),
-    getBalanceMicro: async () => balance,
+    getSpendableMicro: async () => balance,
     chat: {
       anthropic: { apiKey: "sk-ant-test", baseUrl: "https://upstream.test" },
       fetch: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {

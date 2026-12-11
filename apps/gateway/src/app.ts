@@ -1,4 +1,5 @@
 import { hashApiKey } from "@aihub/auth";
+import type { AccountBilling } from "@aihub/db";
 import { MODELS } from "@aihub/providers";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -24,9 +25,12 @@ export interface AppDeps {
   findApiKey?: (keyHash: string) => Promise<ApiKeyInfo | null>;
   /** 驗證通過後呼叫（更新最後使用時間）；失敗不影響請求 */
   onApiKeyUsed?: (key: ApiKeyInfo) => void;
-  getBalanceMicro?: (account: string) => Promise<bigint>;
+  /** 本期剩餘額度最多能負擔多少上游原價的用量 */
+  getSpendableMicro?: (account: string) => Promise<bigint>;
+  /** 帳號的計費狀態（保證金、等級、本期上限與應付金額） */
+  getBilling?: (account: string) => Promise<AccountBilling>;
   /** 聊天端點所需的上游與計費相依；未提供時不註冊 /v1/chat/completions */
-  chat?: Omit<ChatDeps, "getBalanceMicro">;
+  chat?: Omit<ChatDeps, "getSpendableMicro">;
 }
 
 type Env = { Variables: { apiKey: ApiKeyInfo } };
@@ -77,7 +81,7 @@ export function createApp(deps: AppDeps = {}) {
   app.get("/v1/models", (c) => c.json(listModels(MODELS)));
 
   if (deps.chat) {
-    const chat = createChatHandler({ ...deps.chat, getBalanceMicro: deps.getBalanceMicro ?? (async () => 0n) });
+    const chat = createChatHandler({ ...deps.chat, getSpendableMicro: deps.getSpendableMicro ?? (async () => 0n) });
     app.post(
       "/v1/chat/completions",
       requireApiKey,
@@ -87,21 +91,32 @@ export function createApp(deps: AppDeps = {}) {
 
     // Anthropic 原生端點：請求與回應原樣直通，可直接搭配 Anthropic SDK 使用
     const messagesLimit = bodyLimit({ maxSize: 32 * 1024 * 1024, onError: (c) => c.json(anthropicError("request_too_large", "Request body is too large (limit 32 MB)."), 413) });
-    app.post("/v1/messages", requireKey("anthropic"), messagesLimit, createMessagesHandler({ ...deps.chat, getBalanceMicro: deps.getBalanceMicro ?? (async () => 0n) }));
+    app.post("/v1/messages", requireKey("anthropic"), messagesLimit, createMessagesHandler({ ...deps.chat, getSpendableMicro: deps.getSpendableMicro ?? (async () => 0n) }));
     app.post("/v1/messages/count_tokens", requireKey("anthropic"), messagesLimit, createCountTokensHandler(deps.chat));
   }
 
-  // 目前這把金鑰的資訊與帳號餘額；也用來確認金鑰是否有效
+  // 目前這把金鑰的資訊與帳號的計費狀態；也用來確認金鑰是否有效
   app.get("/v1/key", requireApiKey, async (c) => {
     const key = c.get("apiKey");
-    const balance = (await deps.getBalanceMicro?.(key.account)) ?? 0n;
+    const b = await deps.getBilling?.(key.account);
     return c.json({
       data: {
         name: key.name,
         prefix: key.keyPrefix,
         account: key.account,
         limit_usd: key.limitMicro === null ? null : microToUsd(key.limitMicro),
-        balance_usd: microToUsd(balance),
+        billing: b
+          ? {
+              status: b.status,
+              collateral_usd: microToUsd(b.collateralMicro),
+              tier: b.tier,
+              cycle_limit_usd: microToUsd(b.limitMicro),
+              owed_usd: microToUsd(b.owedMicro),
+              available_usd: microToUsd(b.availableMicro),
+              cycle_ends_at: b.cycleEndsAt?.toISOString() ?? null,
+              invoice: b.invoice ? { issued_at: b.invoice.issuedAt.toISOString(), on_time_until: b.invoice.onTimeUntil.toISOString(), overdue_at: b.invoice.overdueAt.toISOString() } : null,
+            }
+          : null,
       },
     });
   });
