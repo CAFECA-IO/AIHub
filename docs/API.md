@@ -2,9 +2,9 @@
 
 這份文件說明如何以 AIHub 金鑰呼叫模型，是 API 行為的單一來源：網站的「API 文件」頁由它產生，行為有變動時先改這裡。
 
-- 服務網址：`https://aihub.claude.tw`
-- OpenAI 相容介面的 base URL：`https://aihub.claude.tw/v1`
-- Anthropic SDK 的 base URL：`https://aihub.claude.tw`
+- 服務網址：`https://aihub.caloud.tw`
+- OpenAI 相容介面的 base URL：`https://aihub.caloud.tw/v1`
+- Anthropic SDK 的 base URL：`https://aihub.caloud.tw`
 
 ## 開始使用
 
@@ -14,7 +14,7 @@
 4. 把現有程式的 base URL 與 API key 換掉：
 
 ```bash
-curl https://aihub.claude.tw/v1/chat/completions \
+curl https://aihub.caloud.tw/v1/chat/completions \
   -H "Authorization: Bearer sk-aihub-…" \
   -H "Content-Type: application/json" \
   -d '{
@@ -120,7 +120,7 @@ Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。�
 ```python
 from anthropic import Anthropic
 
-client = Anthropic(base_url="https://aihub.claude.tw", api_key="sk-aihub-…")
+client = Anthropic(base_url="https://aihub.caloud.tw", api_key="sk-aihub-…")
 message = client.messages.create(
     model="claude-sonnet-5-5",
     max_tokens=1024,

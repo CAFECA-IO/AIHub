@@ -1,9 +1,8 @@
 import { usdToMicro } from "@aihub/billing";
 import { adjustBalance, getBalanceMicro } from "@aihub/db";
-import { isAdmin } from "@/server/admin";
+import { logAdminAction, requireAdminApi } from "@/server/admin";
 import { db } from "@/server/db";
 import { jsonError, requireSameOrigin } from "@/server/http";
-import { getSession } from "@/server/session";
 
 const MAX_ADJUST_MICRO = 100_000n * 1_000_000n; // 單次上限 100,000 USD，防止打錯位數
 
@@ -11,9 +10,8 @@ const MAX_ADJUST_MICRO = 100_000n * 1_000_000n; // 單次上限 100,000 USD，�
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;
-  const s = await getSession();
-  if (!s) return jsonError(401, "unauthenticated", "請先登入");
-  if (!isAdmin(s.account)) return jsonError(403, "forbidden", "需要管理者權限");
+  const s = await requireAdminApi();
+  if (s instanceof Response) return s;
 
   const body = (await req.json().catch(() => null)) as { account?: unknown; amountUsd?: unknown; note?: unknown } | null;
   const account = typeof body?.account === "string" ? body.account.trim().toLowerCase() : "";
@@ -32,5 +30,6 @@ export async function POST(req: Request) {
   // 分錄的備註記下是誰調整的
   const ok = await adjustBalance(db(), { account, amountMicro, note: `${note}（由 ${s.account} 調整）` });
   if (!ok) return jsonError(404, "account_not_found", "找不到這個帳號；對方需要先登入過一次");
+  logAdminAction(s.account, "adjust_balance", { account, amountMicro: amountMicro.toString() });
   return Response.json({ account, balanceMicro: (await getBalanceMicro(db(), account)).toString() });
 }

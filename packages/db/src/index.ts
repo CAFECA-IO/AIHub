@@ -33,3 +33,4 @@ export * from "./queries";
 export * from "./ledger";
 export * from "./deposits";
 export * from "./usage";
+export * from "./admin";

@@ -6,16 +6,18 @@ import { apiKeys, requests } from "./schema";
 export const REPORT_TZ = "Asia/Taipei";
 
 export interface UsageFilter {
-  account: string;
+  /** 省略表示全站（只給後臺使用） */
+  account?: string;
   /** 只看這個時間之後的請求 */
   since: Date;
   apiKeyId?: string;
   modelId?: string;
-  status?: "ok" | "error" | "aborted";
+  status?: "ok" | "error" | "aborted" | "pending";
 }
 
 function where(f: UsageFilter): SQL {
-  const c: SQL[] = [eq(requests.account, f.account), gte(requests.createdAt, f.since)];
+  const c: SQL[] = [gte(requests.createdAt, f.since)];
+  if (f.account) c.push(eq(requests.account, f.account));
   if (f.apiKeyId) c.push(eq(requests.apiKeyId, f.apiKeyId));
   if (f.modelId) c.push(eq(requests.modelId, f.modelId));
   if (f.status) c.push(eq(requests.status, f.status));
@@ -28,6 +30,8 @@ export interface UsageSummary {
   failed: number;
   promptTokens: number;
   completionTokens: number;
+  /** 成功請求的平均延遲（毫秒）；沒有成功的請求時為 null */
+  avgLatencyMs: number | null;
 }
 
 /** 期間內的花費、請求數與 token 數。進行中的請求不計入花費。 */
@@ -39,10 +43,18 @@ export async function usageSummary(db: Db, f: UsageFilter): Promise<UsageSummary
       failed: sql<number>`count(*) filter (where ${requests.status} = 'error')::int`,
       prompt: sql<string>`coalesce(sum(${requests.promptTokens}), 0)::text`,
       completion: sql<string>`coalesce(sum(${requests.completionTokens}), 0)::text`,
+      latency: sql<number | null>`(avg(${requests.latencyMs}) filter (where ${requests.status} = 'ok'))::float8`,
     })
     .from(requests)
     .where(where(f));
-  return { costMicro: BigInt(r?.cost ?? "0"), requests: r?.n ?? 0, failed: r?.failed ?? 0, promptTokens: Number(r?.prompt ?? 0), completionTokens: Number(r?.completion ?? 0) };
+  return {
+    costMicro: BigInt(r?.cost ?? "0"),
+    requests: r?.n ?? 0,
+    failed: r?.failed ?? 0,
+    promptTokens: Number(r?.prompt ?? 0),
+    completionTokens: Number(r?.completion ?? 0),
+    avgLatencyMs: r?.latency === null || r?.latency === undefined ? null : Math.round(r.latency),
+  };
 }
 
 /** 每日花費與請求數，日期為 REPORT_TZ 的 YYYY-MM-DD，只回傳有請求的日子 */
@@ -63,6 +75,7 @@ export async function listRequests(db: Db, f: UsageFilter, page: { limit: number
   return db
     .select({
       id: requests.id,
+      account: requests.account,
       createdAt: requests.createdAt,
       modelId: requests.modelId,
       keyName: apiKeys.name,
@@ -94,4 +107,36 @@ export async function listKeysWithSpend(db: Db, account: string) {
     .where(and(eq(apiKeys.account, account), isNull(apiKeys.disabledAt)))
     .orderBy(desc(apiKeys.createdAt));
   return rows.map(({ spent: s, ...k }) => ({ ...k, spentMicro: BigInt(s) }));
+}
+
+/** 依模型彙總，花費高的在前 */
+export async function usageByModel(db: Db, f: UsageFilter) {
+  const cost = sql<string>`coalesce(sum(${requests.costMicro}), 0)`;
+  const rows = await db
+    .select({
+      modelId: requests.modelId,
+      cost: sql<string>`${cost}::text`,
+      n: sql<number>`count(*)::int`,
+      failed: sql<number>`count(*) filter (where ${requests.status} = 'error')::int`,
+      prompt: sql<string>`coalesce(sum(${requests.promptTokens}), 0)::text`,
+      completion: sql<string>`coalesce(sum(${requests.completionTokens}), 0)::text`,
+    })
+    .from(requests)
+    .where(where(f))
+    .groupBy(requests.modelId)
+    .orderBy(desc(cost));
+  return rows.map((r) => ({ modelId: r.modelId, costMicro: BigInt(r.cost), requests: r.n, failed: r.failed, promptTokens: Number(r.prompt), completionTokens: Number(r.completion) }));
+}
+
+/** 用量最高的帳號（依花費） */
+export async function usageTopAccounts(db: Db, f: UsageFilter, limit = 10) {
+  const cost = sql<string>`coalesce(sum(${requests.costMicro}), 0)`;
+  const rows = await db
+    .select({ account: requests.account, cost: sql<string>`${cost}::text`, n: sql<number>`count(*)::int` })
+    .from(requests)
+    .where(where(f))
+    .groupBy(requests.account)
+    .orderBy(desc(cost))
+    .limit(limit);
+  return rows.map((r) => ({ account: r.account, costMicro: BigInt(r.cost), requests: r.n }));
 }

@@ -225,14 +225,19 @@ CALOUD_DB_PASSWORD=dev docker compose --project-directory . -f .caloud/compose.y
 | `/usage` | 用量：依期間、金鑰、模型、狀態篩選；每日花費；請求紀錄；匯出 CSV | 是 |
 | `/models` | 模型與價格（來自程式碼裡的模型目錄） | 否 |
 | `/docs` | API 文件，由 [docs/API.md](docs/API.md) 在建置時產生 | 否 |
-| `/admin` | 管理者：手動調整額度。其餘後臺功能尚未實作 | 管理者 |
+| `/admin` | 後臺的營運總覽：使用者數、全站額度、今日成本、本月手續費收入、系統狀態、需要留意的事項 | 管理者 |
+| `/admin/usage` | 全站用量統計：依模型、用量最高的使用者、請求紀錄 | 管理者 |
+| `/admin/users` | 使用者列表與搜尋；個別使用者頁可手動調整額度、停用或恢復帳號 | 管理者 |
+| `/admin/ledger` | 鏈上設定、待入帳的入金位址、入金紀錄與帳本的對帳、帳本分錄 | 管理者 |
 
 - 外觀有深色與淺色，預設跟隨系統設定，頁首的按鈕可以切換，選擇記在瀏覽器。配色定義在 `apps/web/src/app/globals.css` 的 CSS 變數。
 - 手機上導覽改為底部分頁列，四欄以上的表格改成逐筆的清單。
 - `docs/API.md` 在 `pnpm dev`、`build`、`typecheck` 之前由 `apps/web/scripts/gen-docs.mjs` 轉成 `apps/web/src/generated/api-doc.ts`（不提交）。修改 API 文件只要改 `docs/API.md`。
 - 統計以台北時間切日。
 
-設計稿包含更多尚未實作的頁面（後臺的供應商與模型、用量統計、成本與收入、優惠券、內部服務金鑰，以及月費方案與知識經驗），實作順序見 [docs/PLAN.md](docs/PLAN.md) 第 15 節。
+後臺只開放給 `AIHUB_ADMIN_ACCOUNTS` 裡的帳號，其他人看到的是 404。每一頁與每一支後臺 API 都各自檢查權限；管理者的操作（調整額度、停用帳號）會在 web 的記錄中留下一行 `admin_action`。停用帳號後，該帳號的 API 金鑰與登入立即失效，餘額與紀錄保留。
+
+設計稿包含更多尚未實作的頁面（後臺的供應商與模型、成本與收入、優惠券、內部服務金鑰，以及月費方案與知識經驗），實作順序見 [docs/PLAN.md](docs/PLAN.md) 第 15 節。
 
 ## 登入與金鑰
 
