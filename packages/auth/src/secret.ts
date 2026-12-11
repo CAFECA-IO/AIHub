@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto";
 
 /**
  * 上游金鑰的加解密：AES-256-GCM。
@@ -43,4 +43,12 @@ export function decryptSecret(sealed: string, key: Buffer, context: string): str
   decipher.setAAD(Buffer.from(context, "utf8"));
   decipher.setAuthTag(Buffer.from(tag, "base64url"));
   return Buffer.concat([decipher.update(Buffer.from(ct, "base64url")), decipher.final()]).toString("utf8");
+}
+
+/**
+ * 系統自己使用的內部金鑰（例如後臺的 AI 成本估算）：由主金鑰與用途導出，不必另外保存明文。
+ * 資料庫只存它的雜湊；主金鑰換了就會導出另一把，舊的那把自然失效。
+ */
+export function deriveSystemKey(master: Buffer, purpose: string): string {
+  return "sk-aihub-int-" + createHmac("sha256", master).update(`aihub system key: ${purpose}`).digest("base64url");
 }

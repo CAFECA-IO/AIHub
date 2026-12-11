@@ -327,3 +327,37 @@ export const couponGrants = pgTable(
     check("coupon_grants_used_ck", sql`${t.usedMicro} >= 0 and ${t.usedMicro} + coalesce(${t.expiredMicro}, 0) <= ${t.amountMicro}`),
   ],
 );
+
+/**
+ * 系統設定（鍵值）。目前用於成本估算參數：
+ * fx_rate_percent（換匯成本率，%）、fx_base（upstream｜deposits）、hw_monthly_usd（每月硬體成本）。
+ */
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedBy: text("updated_by"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 以 AI 重新估算成本參數的紀錄。status：pending（尚未決定）→ applied／discarded。 */
+export const financeEstimates = pgTable(
+  "finance_estimates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** 管理者提供的補充資訊 */
+    context: text("context"),
+    modelId: text("model_id").notNull(),
+    fxRatePercent: text("fx_rate_percent").notNull(),
+    fxReason: text("fx_reason").notNull(),
+    hwMonthlyUsd: text("hw_monthly_usd").notNull(),
+    hwReason: text("hw_reason").notNull(),
+    /** 估算當下的參數，供對照 */
+    previous: jsonb("previous").$type<Record<string, string>>().notNull(),
+    status: text("status").notNull().default("pending"),
+    createdBy: text("created_by").notNull(),
+    decidedBy: text("decided_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("finance_estimates_created_idx").on(t.createdAt)],
+);

@@ -1,0 +1,164 @@
+/** 成本與收入：月度彙總、估算參數、AI 估算紀錄。呼叫端必須先確認操作者是管理者。 */
+import { desc, eq, sql } from "drizzle-orm";
+import type { Db } from "./index";
+import { financeEstimates, settings } from "./schema";
+
+/** 月份鍵：台北時間的 YYYY-MM。時區寫成常數，避免 select 與 group by 被當成不同的參數。 */
+const month = (col: string) => sql.raw(`to_char(${col} at time zone 'Asia/Taipei', 'YYYY-MM')`);
+
+export interface MonthRow {
+  month: string;
+  deposits: number;
+  grossMicro: bigint;
+  feeMicro: bigint;
+  /** 使用者請求的上游成本 */
+  upstreamMicro: bigint;
+  /** 使用者被扣的用量款（帳本的預扣加結算），正常等於上游成本 */
+  chargedMicro: bigint;
+  /** 上游成本中由優惠點數支付的部分 */
+  pointsMicro: bigint;
+  /** 內部服務金鑰的上游成本 */
+  internalMicro: bigint;
+}
+
+/** since 之後每個月的金流與成本，月份由舊到新，沒有資料的月份也會列出 */
+export async function financeMonthly(db: Db, since: Date): Promise<MonthRow[]> {
+  const iso = since.toISOString();
+  const [dep, req, charged] = await Promise.all([
+    db.execute<{ m: string; n: number; gross: string; fee: string }>(sql`
+      select ${month("created_at")} as m, count(*)::int as n, coalesce(sum(gross_micro), 0)::text as gross, coalesce(sum(fee_micro), 0)::text as fee
+      from deposits where created_at >= ${iso}::timestamptz group by 1`),
+    db.execute<{ m: string; up: string; pts: string; internal: string }>(sql`
+      select ${month("created_at")} as m,
+        coalesce(sum(cost_micro) filter (where account is not null), 0)::text as up,
+        coalesce(sum(points_micro) filter (where account is not null), 0)::text as pts,
+        coalesce(sum(cost_micro) filter (where internal_key_id is not null), 0)::text as internal
+      from requests where created_at >= ${iso}::timestamptz and status <> 'pending' group by 1`),
+    // 扣款依請求的月份歸屬，避免跨月結算造成差異
+    db.execute<{ m: string; charged: string }>(sql`
+      select ${month("r.created_at")} as m, (-coalesce(sum(l.amount_micro), 0))::text as charged
+      from ledger_entries l join requests r on r.id = l.request_id
+      where l.type in ('reserve', 'settle') and r.created_at >= ${iso}::timestamptz and r.status <> 'pending' group by 1`),
+  ]);
+  const rows = new Map<string, MonthRow>();
+  const get = (m: string) => {
+    let r = rows.get(m);
+    if (!r) rows.set(m, (r = { month: m, deposits: 0, grossMicro: 0n, feeMicro: 0n, upstreamMicro: 0n, chargedMicro: 0n, pointsMicro: 0n, internalMicro: 0n }));
+    return r;
+  };
+  // 先列出期間內的每個月
+  const tz = (d: Date) => new Date(d.getTime() + 8 * 3600_000);
+  for (let d = tz(since), end = tz(new Date()); d.getUTCFullYear() * 12 + d.getUTCMonth() <= end.getUTCFullYear() * 12 + end.getUTCMonth(); d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) {
+    get(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+  for (const r of dep as unknown as { m: string; n: number; gross: string; fee: string }[]) Object.assign(get(r.m), { deposits: r.n, grossMicro: BigInt(r.gross), feeMicro: BigInt(r.fee) });
+  for (const r of req as unknown as { m: string; up: string; pts: string; internal: string }[]) Object.assign(get(r.m), { upstreamMicro: BigInt(r.up), pointsMicro: BigInt(r.pts), internalMicro: BigInt(r.internal) });
+  for (const r of charged as unknown as { m: string; charged: string }[]) get(r.m).chargedMicro = BigInt(r.charged);
+  return [...rows.values()].sort((a, b) => a.month.localeCompare(b.month));
+}
+
+/** since 之後每個月、每把內部金鑰的上游成本 */
+export async function internalCostMonthly(db: Db, since: Date) {
+  const rows = await db.execute<{ m: string; id: string; name: string; cost: string }>(sql`
+    select ${month("r.created_at")} as m, k.id, k.name, coalesce(sum(r.cost_micro), 0)::text as cost
+    from requests r join internal_keys k on k.id = r.internal_key_id
+    where r.created_at >= ${since.toISOString()}::timestamptz and r.status <> 'pending' group by 1, 2, 3`);
+  return (rows as unknown as { m: string; id: string; name: string; cost: string }[]).map((r) => ({ month: r.m, keyId: r.id, name: r.name, costMicro: BigInt(r.cost) }));
+}
+
+/** 使用者用量依供應商與模型（since 之後） */
+export async function costByModel(db: Db, since: Date) {
+  const rows = await db.execute<{ provider: string; model: string; cost: string; n: number }>(sql`
+    select provider, model_id as model, coalesce(sum(cost_micro), 0)::text as cost, count(*)::int as n
+    from requests where account is not null and created_at >= ${since.toISOString()}::timestamptz and status <> 'pending'
+    group by 1, 2 order by sum(cost_micro) desc nulls last`);
+  return (rows as unknown as { provider: string; model: string; cost: string; n: number }[]).map((r) => ({ provider: r.provider, modelId: r.model, costMicro: BigInt(r.cost), requests: r.n }));
+}
+
+/**
+ * 使用者尚未用掉的額度，分成儲值（預收款，屬於負債）與仍有效的優惠點數（不是負債，但用掉時平臺要付上游成本）。
+ * 帳本總和包含尚未做到期處理的點數，這裡一併扣除。
+ */
+export async function unusedCredits(db: Db): Promise<{ cashMicro: bigint; pointsMicro: bigint }> {
+  const rows = await db.execute<{ total: string; pts: string; unprocessed: string }>(sql`
+    select
+      (select coalesce(sum(amount_micro), 0) from ledger_entries)::text as total,
+      (select coalesce(sum(amount_micro - used_micro), 0) from coupon_grants where expired_at is null and (expires_at is null or expires_at > now()))::text as pts,
+      (select coalesce(sum(amount_micro - used_micro), 0) from coupon_grants where expired_at is null and expires_at <= now())::text as unprocessed`);
+  const r = (rows as unknown as { total: string; pts: string; unprocessed: string }[])[0]!;
+  const points = BigInt(r.pts);
+  return { cashMicro: BigInt(r.total) - points - BigInt(r.unprocessed), pointsMicro: points };
+}
+
+/** 資料庫目前的大小（位元組），提供給 AI 估算硬體成本 */
+export async function databaseSizeBytes(db: Db): Promise<number> {
+  const rows = await db.execute<{ size: string }>(sql`select pg_database_size(current_database())::text as size`);
+  return Number((rows as unknown as { size: string }[])[0]?.size ?? 0);
+}
+
+// ── 估算參數 ──
+
+export interface FinanceParams {
+  /** 換匯成本率（%） */
+  fxRatePercent: string;
+  /** 換匯基礎：上游成本，或全部入金 */
+  fxBase: "upstream" | "deposits";
+  hwMonthlyUsd: string;
+  updatedAt: Date | null;
+  updatedBy: string | null;
+}
+
+const DEFAULTS = { fx_rate_percent: "0.50", fx_base: "upstream", hw_monthly_usd: "120.00" };
+
+export async function getFinanceParams(db: Db): Promise<FinanceParams> {
+  const rows = await db.select().from(settings).where(sql`${settings.key} in ('fx_rate_percent', 'fx_base', 'hw_monthly_usd')`);
+  const v = (k: keyof typeof DEFAULTS) => rows.find((r) => r.key === k)?.value ?? DEFAULTS[k];
+  const latest = rows.reduce<(typeof rows)[number] | null>((m, r) => (!m || r.updatedAt > m.updatedAt ? r : m), null);
+  return { fxRatePercent: v("fx_rate_percent"), fxBase: v("fx_base") === "deposits" ? "deposits" : "upstream", hwMonthlyUsd: v("hw_monthly_usd"), updatedAt: latest?.updatedBy ? latest.updatedAt : null, updatedBy: latest?.updatedBy ?? null };
+}
+
+export async function setFinanceParams(db: Db, actor: string, p: { fxRatePercent: string; fxBase: "upstream" | "deposits"; hwMonthlyUsd: string }): Promise<void> {
+  await db.transaction(async (tx) => {
+    for (const [key, value] of [["fx_rate_percent", p.fxRatePercent], ["fx_base", p.fxBase], ["hw_monthly_usd", p.hwMonthlyUsd]] as const) {
+      await tx
+        .insert(settings)
+        .values({ key, value, updatedBy: actor })
+        .onConflictDoUpdate({ target: settings.key, set: { value, updatedBy: actor, updatedAt: sql`now()` } });
+    }
+  });
+}
+
+// ── AI 估算紀錄 ──
+
+export type NewEstimate = Omit<typeof financeEstimates.$inferInsert, "id" | "status" | "decidedBy" | "decidedAt" | "createdAt">;
+
+export async function createEstimate(db: Db, e: NewEstimate): Promise<string> {
+  // 同一時間只保留一筆待決定的估算，舊的視為放棄
+  return db.transaction(async (tx) => {
+    await tx.update(financeEstimates).set({ status: "discarded", decidedBy: e.createdBy, decidedAt: sql`now()` }).where(eq(financeEstimates.status, "pending"));
+    const [row] = await tx.insert(financeEstimates).values(e).returning({ id: financeEstimates.id });
+    return row!.id;
+  });
+}
+
+export async function listEstimates(db: Db, limit = 5) {
+  return db.select().from(financeEstimates).orderBy(desc(financeEstimates.createdAt)).limit(limit);
+}
+
+/** 套用或放棄待決定的估算；套用時一併寫入參數（換匯基礎不變）。回傳是否成功。 */
+export async function decideEstimate(db: Db, actor: string, id: string, apply: boolean): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [e] = await tx
+      .update(financeEstimates)
+      .set({ status: apply ? "applied" : "discarded", decidedBy: actor, decidedAt: sql`now()` })
+      .where(sql`${financeEstimates.id} = ${id} and ${financeEstimates.status} = 'pending'`)
+      .returning();
+    if (!e) return false;
+    if (apply) {
+      for (const [key, value] of [["fx_rate_percent", e.fxRatePercent], ["hw_monthly_usd", e.hwMonthlyUsd]] as const) {
+        await tx.insert(settings).values({ key, value, updatedBy: actor }).onConflictDoUpdate({ target: settings.key, set: { value, updatedBy: actor, updatedAt: sql`now()` } });
+      }
+    }
+    return true;
+  });
+}

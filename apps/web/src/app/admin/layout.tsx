@@ -11,6 +11,7 @@ const NAV: NavItem[] = [
   { label: "供應商與模型", href: "/admin/providers", short: "模型", icon: "cube" },
   { label: "使用者", href: "/admin/users", icon: "users" },
   // 手機版收進「更多」
+  { label: "成本與收入", href: "/admin/finance" },
   { label: "內部服務金鑰", href: "/admin/internal" },
   { label: "優惠券", href: "/admin/coupons" },
   { label: "入金與帳本", href: "/admin/ledger" },

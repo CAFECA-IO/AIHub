@@ -1,35 +1,35 @@
 @import "tailwindcss";
 
 /*
- * 配色取自 Borg explorer 的設計：深色為預設，淺色是同一套色相推導的。
- * 使用者沒有選擇時跟隨系統設定；選擇後寫在 <html data-theme>。
+ * 配色取自 AIHub 標誌：深藍 #08203d 與亮藍 #01a3fb。深色為預設，淺色由同一組色相推導。
+ * 文字與背景的對比度都在 4.5:1 以上。使用者沒有選擇時跟隨系統設定；選擇後寫在 <html data-theme>。
  */
 :root {
-  --bg: #0b0f17; --card: #111823; --line: #1e2938; --line2: #22303f; --field: #0f1622;
-  --ink: #e7edf5; --ink2: #cfd8e3; --mut: #8b9ab0; --acc: #63b3ff; --btn: #2f6fcf;
-  --on: rgba(99, 179, 255, 0.16); --onink: #fff;
+  --bg: #06101d; --card: #0b192a; --line: #182b41; --line2: #213752; --field: #081523;
+  --ink: #e8f0f8; --ink2: #c6d4e3; --mut: #8ea3ba; --acc: #45c0fd; --btn: #01a3fb; --btnink: #08203d;
+  --on: rgba(1, 163, 251, 0.16); --onink: #fff;
   --ok: #4fc38a; --okb: rgba(79, 195, 138, 0.13); --warn: #f0b64d; --warnb: rgba(240, 182, 77, 0.13);
-  --bad: #ff6b6b; --badb: rgba(255, 107, 107, 0.13); --accb: rgba(59, 130, 224, 0.14);
-  --teal: #6cc3bb; --mutb: #172131; --bar: #3b82e0;
+  --bad: #ff6b6b; --badb: rgba(255, 107, 107, 0.13); --accb: rgba(1, 163, 251, 0.14);
+  --teal: #5fd0c4; --mutb: #0f2034; --bar: #01a3fb;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
-  --bg: #f4f6f9; --card: #fff; --line: #dbe2ea; --line2: #c3cdd9; --field: #fff;
-  --ink: #16202c; --ink2: #2b3746; --mut: #566376; --acc: #1c5fc4; --btn: #2f6fcf;
-  --on: rgba(47, 111, 207, 0.12); --onink: #174a9c;
+  --bg: #f4f8fb; --card: #fff; --line: #dce5ee; --line2: #c5d2df; --field: #fff;
+  --ink: #08203d; --ink2: #1d3653; --mut: #536a84; --acc: #0270b8; --btn: #01a3fb; --btnink: #08203d;
+  --on: rgba(1, 163, 251, 0.13); --onink: #075a91;
   --ok: #18794e; --okb: rgba(24, 121, 78, 0.1); --warn: #8a5a00; --warnb: rgba(240, 182, 77, 0.22);
-  --bad: #c62f2f; --badb: rgba(198, 47, 47, 0.09); --accb: rgba(47, 111, 207, 0.1);
-  --teal: #1d7f77; --mutb: #e9edf2; --bar: #2f6fcf;
+  --bad: #c62f2f; --badb: rgba(198, 47, 47, 0.09); --accb: rgba(1, 163, 251, 0.1);
+  --teal: #14766d; --mutb: #e8eef4; --bar: #01a3fb;
   color-scheme: light;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
-    --bg: #f4f6f9; --card: #fff; --line: #dbe2ea; --line2: #c3cdd9; --field: #fff;
-    --ink: #16202c; --ink2: #2b3746; --mut: #566376; --acc: #1c5fc4; --btn: #2f6fcf;
-    --on: rgba(47, 111, 207, 0.12); --onink: #174a9c;
+    --bg: #f4f8fb; --card: #fff; --line: #dce5ee; --line2: #c5d2df; --field: #fff;
+    --ink: #08203d; --ink2: #1d3653; --mut: #536a84; --acc: #0270b8; --btn: #01a3fb; --btnink: #08203d;
+    --on: rgba(1, 163, 251, 0.13); --onink: #075a91;
     --ok: #18794e; --okb: rgba(24, 121, 78, 0.1); --warn: #8a5a00; --warnb: rgba(240, 182, 77, 0.22);
-    --bad: #c62f2f; --badb: rgba(198, 47, 47, 0.09); --accb: rgba(47, 111, 207, 0.1);
-    --teal: #1d7f77; --mutb: #e9edf2; --bar: #2f6fcf;
+    --bad: #c62f2f; --badb: rgba(198, 47, 47, 0.09); --accb: rgba(1, 163, 251, 0.1);
+    --teal: #14766d; --mutb: #e8eef4; --bar: #01a3fb;
     color-scheme: light;
   }
 }
@@ -47,6 +47,7 @@
   --color-mut: var(--mut);
   --color-acc: var(--acc);
   --color-btn: var(--btn);
+  --color-btnink: var(--btnink);
   --color-on: var(--on);
   --color-onink: var(--onink);
   --color-ok: var(--ok);
@@ -78,7 +79,7 @@
 @layer components {
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
   /* 按鈕與欄位：桌面 38px，手機放大到 44px 以利觸控 */
-  .btn { display: inline-flex; align-items: center; justify-content: center; height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--btn); background: var(--btn); color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--btn); background: var(--btn); color: var(--btnink); font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
   .btn:hover { text-decoration: none; filter: brightness(1.08); }
   .btn:disabled { opacity: 0.6; cursor: not-allowed; }
   .btn-ghost { background: var(--field); border-color: var(--line2); color: var(--ink2); }

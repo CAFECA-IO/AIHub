@@ -77,3 +77,10 @@ export async function monthCostBySource(db: Db): Promise<{ userMicro: bigint; in
   return { userMicro: BigInt(r?.user ?? "0"), internalMicro: BigInt(r?.internal ?? "0"), internalRequests: r?.n ?? 0 };
 }
 
+
+/** 系統自己使用的內部金鑰（例如成本估算）：以金鑰雜湊找出，不存在時建立。回傳金鑰 id 與是否已停用。 */
+export async function ensureSystemInternalKey(db: Db, k: { name: string; note: string; keyHash: string; keyPrefix: string }): Promise<{ id: string; disabled: boolean }> {
+  await db.insert(internalKeys).values({ ...k, budgetMicro: null, createdBy: "system" }).onConflictDoNothing({ target: internalKeys.keyHash });
+  const [row] = await db.select({ id: internalKeys.id, disabledAt: internalKeys.disabledAt }).from(internalKeys).where(eq(internalKeys.keyHash, k.keyHash)).limit(1);
+  return { id: row!.id, disabled: row!.disabledAt !== null };
+}

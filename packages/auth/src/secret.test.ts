@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { decryptSecret, encryptSecret, parseSecretKey, SecretKeyError } from "./secret";
+import { decryptSecret, deriveSystemKey, encryptSecret, parseSecretKey, SecretKeyError } from "./secret";
+import { hashApiKey, isInternalKey } from "./tokens";
 
 const key = parseSecretKey("00".repeat(31) + "01");
 
@@ -34,5 +35,13 @@ describe("secret", () => {
     expect(parseSecretKey(` ${gen}\n`)).toEqual(a);
     expect(parseSecretKey(gen + "x")).not.toEqual(a);
     expect(decryptSecret(encryptSecret("k", a, "xai"), parseSecretKey(gen), "xai")).toBe("k");
+  });
+  it("系統金鑰：同一主金鑰與用途得到同一把，格式是有效的內部金鑰", () => {
+    const a = deriveSystemKey(key, "finance-estimate");
+    expect(deriveSystemKey(key, "finance-estimate")).toBe(a);
+    expect(deriveSystemKey(key, "other")).not.toBe(a);
+    expect(deriveSystemKey(parseSecretKey("22".repeat(32)), "finance-estimate")).not.toBe(a);
+    expect(isInternalKey(a)).toBe(true);
+    expect(hashApiKey(a)).not.toBeNull();
   });
 });
