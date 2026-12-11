@@ -1,8 +1,10 @@
+<p align="center"><img src="docs/brand/aihub-logo.svg" alt="AIHub" width="220"></p>
+
 # AIHub
 
 以單一 API Key 使用多家 AI 模型的聚合閘道（參考 OpenRouter）。以 CAFECA 數位身分登入，並以 Solana 上的 USDC 儲值使用額度。
 
-目前進度：登入、API 金鑰、Anthropic 模型呼叫與計量扣款已上線；Solana 入金（只接受 USDC）已部署到 devnet。自動選擇模型是規劃中的設計；記憶、知識庫、技能、工具不在本專案的範圍，由外部專案提供。見下方「設計總覽」。完整規劃與待決事項見 [docs/PLAN.md](docs/PLAN.md)。 API 的用法見 [docs/API.md](docs/API.md)。
+目前進度：登入、API 金鑰、七家上游（Anthropic、OpenAI、Gemini、Grok、DeepSeek、DashScope、Kimi）的模型呼叫與計量扣款、優惠券、內部服務金鑰、管理後臺已實作；Solana 入金（只接受 USDC）已部署到 devnet。自動選擇模型是規劃中的設計；記憶、知識庫、技能、工具不在本專案的範圍，由外部專案提供。見下方「設計總覽」。完整規劃與待決事項見 [docs/PLAN.md](docs/PLAN.md)。 API 的用法見 [docs/API.md](docs/API.md)。
 
 ## 設計總覽
 
@@ -166,6 +168,7 @@ AIHub 這一側為此需要補上的只有兩項，都屬於模型集成的範�
 | `packages/billing` | 儲值手續費與門檻、依價格級距計算成本 | 已實作 |
 | `packages/providers` | 上游轉接：OpenAI ↔ Anthropic 轉換、Anthropic 原生直通、OpenAI 相容上游的直通與用量解析 | 已實作 |
 | `deploy/` | 本機開發用的 compose 檔 | |
+| `docs/brand/` | 標誌：完整標誌（`aihub-logo.svg`）、圖形（`aihub-mark.svg`）、簡化的網站圖示（`aihub-icon.svg`） | |
 | `docs/images/` | README 的示意圖；以 `python3 docs/images/src/build.py` 重新產生 | |
 | `.caloud/` | Caloud 部署與驗證設定 | |
 

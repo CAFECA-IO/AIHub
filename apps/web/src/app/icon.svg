@@ -1,14 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0b0f17"/>
-  <rect x="1.5" y="1.5" width="61" height="61" rx="12.5" fill="none" stroke="#22303f" stroke-width="3"/>
-  <g stroke="#3b82e0" stroke-width="4.5" stroke-linecap="round">
-    <path d="M32 32 18 18M32 32 46 18M32 32 18 46M32 32 46 46"/>
-  </g>
-  <g fill="#63b3ff">
-    <circle cx="17" cy="17" r="6"/>
-    <circle cx="47" cy="17" r="6"/>
-    <circle cx="17" cy="47" r="6"/>
-    <circle cx="47" cy="47" r="6"/>
-  </g>
-  <circle cx="32" cy="32" r="9" fill="#e7edf5"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#ffffff"/><path fill="#08203d" d="M8.62 30.11L8.62 18.50L32.00 5.00L38.08 8.51L35.83 17.21L32.00 15.00L17.28 23.50L17.28 30.81Z"/><path fill="#01a3fb" d="M41.35 10.40L55.38 18.50L55.38 30.11L46.72 30.81L46.72 23.50L37.89 18.40Z"/><path fill="#08203d" d="M55.38 33.89L55.38 45.50L32.00 59.00L25.92 55.49L28.17 46.79L32.00 49.00L46.72 40.50L46.72 33.19Z"/><path fill="#01a3fb" d="M22.65 53.60L8.62 45.50L8.62 33.89L17.28 33.19L17.28 40.50L26.11 45.60Z"/></svg>
