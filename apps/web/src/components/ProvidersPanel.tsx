@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { useConfirm, type ConfirmOptions } from "./ConfirmDialog";
 
 interface Tier {
   minPromptTokens: number;
@@ -59,6 +60,7 @@ const PRICE_FIELDS: [keyof Omit<Tier, "minPromptTokens">, string][] = [
 /** 一家供應商：金鑰、啟用狀態與它的模型 */
 export function ProviderCard({ provider: p, models, canSaveKey }: { provider: ProviderView; models: ModelView[]; canSaveKey: boolean }) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [keyOpen, setKeyOpen] = useState(false);
@@ -79,8 +81,8 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
       setBusy(false);
     }
   };
-  const act = (action: string, done: string, confirm?: string) => {
-    if (confirm && !window.confirm(confirm)) return;
+  const act = async (action: string, done: string, ask?: ConfirmOptions) => {
+    if (ask && !(await confirm(ask))) return;
     void run(async () => {
       const j = await post(`/api/admin/providers/${p.id}`, { action });
       return action === "test" ? { ok: Boolean(j.ok), text: String(j.message) } : done;
@@ -95,8 +97,8 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
       return "金鑰已儲存。建議按「測試連線」確認。";
     });
   };
-  const toggleModel = (m: ModelView) => {
-    if (!m.enabled && !window.confirm(`開放 ${m.id}？\n請先確認價格與上游目前的牌價一致：使用者會照這裡的價格被扣款。`)) return;
+  const toggleModel = async (m: ModelView) => {
+    if (!m.enabled && !(await confirm({ title: `開放 ${m.id}？`, body: "請先確認價格與上游目前的牌價一致：使用者會照這裡的價格被扣款。", confirmLabel: "開放" }))) return;
     void run(async () => {
       await post("/api/admin/models", { action: m.enabled ? "disable" : "enable", id: m.id });
       return m.enabled ? `${m.id} 已停用。` : `${m.id} 已開放。`;
@@ -133,7 +135,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
             測試連線
           </button>
           {p.enabled ? (
-            <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => act("disable", `${p.name} 已停用。`, `停用 ${p.name}？它的所有模型會立刻無法呼叫。`)}>
+            <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => act("disable", `${p.name} 已停用。`, { title: `停用 ${p.name}？`, body: "它的所有模型會立刻無法呼叫。", confirmLabel: "停用", danger: true })}>
               停用
             </button>
           ) : (
@@ -156,7 +158,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
             儲存金鑰
           </button>
           {p.keyLast4 && (
-            <button type="button" className="btn btn-danger" disabled={busy} onClick={() => act("clear_key", "金鑰已清除。", `清除 ${p.name} 的金鑰？${p.id === "anthropic" ? "" : "供應商會一併停用。"}`)}>
+            <button type="button" className="btn btn-danger" disabled={busy} onClick={() => act("clear_key", "金鑰已清除。", { title: `清除 ${p.name} 的金鑰？`, body: p.id === "anthropic" ? "之後改用環境變數 ANTHROPIC_API_KEY（若有設定）。" : "供應商會一併停用，它的模型會立刻無法呼叫。", confirmLabel: "清除金鑰", danger: true })}>
               清除金鑰
             </button>
           )}

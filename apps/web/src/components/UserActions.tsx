@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { useConfirm } from "./ConfirmDialog";
 
 async function post(path: string, body: unknown) {
   const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -13,6 +14,7 @@ async function post(path: string, body: unknown) {
 /** 後臺使用者頁的操作：手動調整額度、停用或恢復帳號 */
 export function UserActions({ account, disabled, isSelf }: { account: string; disabled: boolean; isSelf: boolean }) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [amountUsd, setAmountUsd] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,9 +43,13 @@ export function UserActions({ account, disabled, isSelf }: { account: string; di
     });
   };
 
-  const toggle = () => {
-    const question = disabled ? "恢復這個帳號？它的 API 金鑰會重新生效。" : "停用這個帳號？它的 API 金鑰與登入會立刻失效，餘額與紀錄保留。";
-    if (!window.confirm(question)) return;
+  const toggle = async () => {
+    const ok = await confirm(
+      disabled
+        ? { title: "恢復這個帳號？", body: "它的 API 金鑰會重新生效。", confirmLabel: "恢復帳號" }
+        : { title: "停用這個帳號？", body: "它的 API 金鑰與登入會立刻失效，餘額與紀錄保留。", confirmLabel: "停用帳號", danger: true },
+    );
+    if (!ok) return;
     void run(async () => {
       await post(`/api/admin/users/${account}`, { disabled: !disabled });
       return disabled ? "帳號已恢復。" : "帳號已停用。";

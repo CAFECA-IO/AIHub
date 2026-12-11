@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useConfirm } from "./ConfirmDialog";
 
 interface KeyRecord {
   id: string;
@@ -23,6 +24,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export function KeysPanel({ canCreate }: { canCreate: boolean }) {
+  const confirm = useConfirm();
   const [keys, setKeys] = useState<KeyRecord[] | null>(null);
   const [name, setName] = useState("");
   const [limit, setLimit] = useState("");
@@ -61,7 +63,7 @@ export function KeysPanel({ canCreate }: { canCreate: boolean }) {
   };
 
   const revoke = async (k: KeyRecord) => {
-    if (!window.confirm(`撤銷金鑰「${k.name}」？使用這把金鑰的程式會立刻無法呼叫 API，而且無法復原。`)) return;
+    if (!(await confirm({ title: `撤銷金鑰「${k.name}」？`, body: "使用這把金鑰的程式會立刻無法呼叫 API，而且無法復原。", confirmLabel: "撤銷", danger: true }))) return;
     setError(null);
     try {
       await api(`/api/keys/${k.id}`, { method: "DELETE" });

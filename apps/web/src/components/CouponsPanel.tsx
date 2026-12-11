@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { useConfirm } from "./ConfirmDialog";
 
 async function post(path: string, body: unknown) {
   const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -87,23 +88,33 @@ export function CouponCreate() {
 
 export function DisableCoupon({ id, code }: { id: string; code: string }) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const click = async () => {
-    if (!window.confirm(`停用優惠券 ${code}？停用後無法再兌換，也不能恢復；已兌換的點數不受影響。`)) return;
+    if (!(await confirm({ title: `停用優惠券 ${code}？`, body: "停用後無法再兌換，也不能恢復；已兌換的點數不受影響。", confirmLabel: "停用", danger: true }))) return;
     setBusy(true);
+    setError(null);
     try {
       await post(`/api/admin/coupons/${id}`, { action: "disable" });
       router.refresh();
     } catch (e) {
-      window.alert((e as Error).message);
+      setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
   return (
-    <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={click}>
-      停用
-    </button>
+    <span className="inline-flex flex-col items-start gap-1">
+      <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={click}>
+        停用
+      </button>
+      {error && (
+        <span role="alert" className="text-xs text-bad">
+          {error}
+        </span>
+      )}
+    </span>
   );
 }
 

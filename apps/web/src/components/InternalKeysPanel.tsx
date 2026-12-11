@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { useConfirm } from "./ConfirmDialog";
 
 interface InternalKeyView {
   id: string;
@@ -32,6 +33,7 @@ async function post(path: string, body: unknown) {
 
 export function InternalKeysPanel({ keys }: { keys: InternalKeyView[] }) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [name, setName] = useState("");
   const [budget, setBudget] = useState("");
   const [note, setNote] = useState("");
@@ -66,8 +68,8 @@ export function InternalKeysPanel({ keys }: { keys: InternalKeyView[] }) {
       setNote("");
     });
   };
-  const disable = (k: InternalKeyView) => {
-    if (!window.confirm(`停用內部金鑰「${k.name}」？使用它的服務會立刻無法呼叫 API，而且無法恢復。`)) return;
+  const disable = async (k: InternalKeyView) => {
+    if (!(await confirm({ title: `停用內部金鑰「${k.name}」？`, body: "使用它的服務會立刻無法呼叫 API，而且無法恢復。", confirmLabel: "停用", danger: true }))) return;
     void run(() => post(`/api/admin/internal-keys/${k.id}`, { action: "disable" }));
   };
   const saveBudget = (e: FormEvent, k: InternalKeyView) => {

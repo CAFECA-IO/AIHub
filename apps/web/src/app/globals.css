@@ -86,6 +86,8 @@
   .btn:disabled { background: var(--mutb); border-color: var(--line2); color: var(--mut); cursor: not-allowed; filter: none; }
   .btn-ghost { background: var(--field); border-color: var(--line2); color: var(--ink2); }
   .btn-danger { background: var(--field); border-color: var(--line2); color: var(--bad); }
+  /* 確認對話框裡的危險操作：實心紅底白字 */
+  .btn-danger-solid { background: #c62f2f; border-color: #c62f2f; color: #fff; }
   .btn-sm { height: 44px; padding: 0 10px; border-radius: 8px; font-weight: 500; }
   .input { box-sizing: border-box; height: 44px; max-width: 100%; padding: 0 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--field); color: var(--ink); font-size: 14px; }
   .label { font-size: 12px; font-weight: 600; color: var(--mut); }
