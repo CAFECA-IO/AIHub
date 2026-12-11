@@ -103,7 +103,7 @@ export function toAnthropicRequest(req: ChatCompletionRequest, model: ModelInfo)
   const requested = req.max_completion_tokens ?? req.max_tokens;
   const maxTokensExplicit = requested !== undefined && requested !== null;
   if (maxTokensExplicit && (!Number.isInteger(requested) || requested! < 1)) throw new BadRequestError("`max_tokens` must be a positive integer.", "max_tokens");
-  const maxTokens = Math.min(maxTokensExplicit ? requested! : DEFAULT_MAX_TOKENS, model.maxOutputTokens);
+  const maxTokens = Math.min(maxTokensExplicit ? requested! : DEFAULT_MAX_TOKENS, model.maxOutputTokens ?? Infinity);
 
   const stop = req.stop === undefined || req.stop === null ? [] : Array.isArray(req.stop) ? req.stop : [req.stop];
   if (stop.some((s) => typeof s !== "string")) throw new BadRequestError("`stop` must be a string or an array of strings.", "stop");

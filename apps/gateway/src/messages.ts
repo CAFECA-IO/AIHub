@@ -4,7 +4,7 @@
  */
 import { computeCostMicro, promptTokens, selectTier, type Usage } from "@aihub/billing";
 import type { FinishRequest } from "@aihub/db";
-import { ANTHROPIC_VERSION, BadRequestError, estimateOutputTokens, mergeUsage, newStreamState, prepareNativeRequest, resolveModel, sseData, trackNativeStream, webSearchRequests, type ModelInfo } from "@aihub/providers";
+import { ANTHROPIC_VERSION, BadRequestError, estimateOutputTokens, mergeUsage, newStreamState, prepareNativeRequest, sseData, trackNativeStream, webSearchRequests, type ModelInfo } from "@aihub/providers";
 import { ZERO_USAGE } from "@aihub/billing";
 import type { Context } from "hono";
 import { stream } from "hono/streaming";
@@ -48,11 +48,18 @@ function mapUpstreamError(status: number, body: unknown): { status: ContentfulSt
   return { status: 502, type: "api_error", message: "The upstream provider returned an error." };
 }
 
-function parse(c: Ctx, raw: unknown, o?: { requireMaxTokens?: boolean }): { model: ModelInfo; prepared: ReturnType<typeof prepareNativeRequest> } | Response {
-  const model = resolveModel((raw as { model?: unknown } | null)?.model);
-  if (!model) return c.json(anthropicError("not_found_error", `model: ${String((raw as { model?: unknown } | null)?.model)} is not available. See GET /v1/models.`), 404);
+type Parsed = { model: ModelInfo; apiKey: string; baseUrl: string; prepared: ReturnType<typeof prepareNativeRequest> };
+
+/** 這個端點只服務 Anthropic 的模型；其他供應商的模型請用 /v1/chat/completions */
+async function parse(c: Ctx, deps: Pick<ChatDeps, "catalog">, raw: unknown, o?: { requireMaxTokens?: boolean }): Promise<Parsed | Response> {
+  const id = (raw as { model?: unknown } | null)?.model;
+  const r = await deps.catalog.resolve(id, { anthropicAlias: true });
+  if (!r) return c.json(anthropicError("not_found_error", `model: ${String(id)} is not available. See GET /v1/models.`), 404);
+  if (r.kind !== "anthropic") return c.json(anthropicError("invalid_request_error", `model: ${String(id)} is not an Anthropic model. Use POST /v1/chat/completions for it.`), 400);
+  if (!r.apiKey) return c.json(anthropicError("api_error", "This provider is not configured."), 503);
+  const { model } = r;
   try {
-    return { model, prepared: prepareNativeRequest(raw, model, o) };
+    return { model, apiKey: r.apiKey, baseUrl: r.baseUrl, prepared: prepareNativeRequest(raw, model, o) };
   } catch (e) {
     if (e instanceof BadRequestError) return c.json(anthropicError("invalid_request_error", e.message), 400);
     throw e;
@@ -72,11 +79,9 @@ export function createMessagesHandler(deps: ChatDeps) {
     } catch {
       return c.json(anthropicError("invalid_request_error", "Request body must be valid JSON."), 400);
     }
-    const apiKey = deps.anthropic.apiKey;
-    if (!apiKey) return c.json(anthropicError("api_error", "This provider is not configured."), 503);
-    const parsed = parse(c, raw);
+    const parsed = await parse(c, deps, raw);
     if (parsed instanceof Response) return parsed;
-    const { model, prepared } = parsed;
+    const { model, prepared, apiKey, baseUrl } = parsed;
 
     // ── 預扣：估計輸入 + max_tokens 全部用完。使用提示快取時，輸入以最貴的快取寫入單價估算 ──
     const tier = selectTier(model.prices, prepared.estimatedInputTokens);
@@ -109,7 +114,7 @@ export function createMessagesHandler(deps: ChatDeps) {
     const timeout = setTimeout(() => upstreamAbort.abort(), UPSTREAM_TIMEOUT_MS);
     let res: Response;
     try {
-      res = await deps.fetch(new URL("/v1/messages", deps.anthropic.baseUrl), { method: "POST", headers: upstreamHeaders(c, apiKey), body: JSON.stringify(prepared.body), signal: upstreamAbort.signal });
+      res = await deps.fetch(new URL("/v1/messages", baseUrl), { method: "POST", headers: upstreamHeaders(c, apiKey), body: JSON.stringify(prepared.body), signal: upstreamAbort.signal });
     } catch {
       clearTimeout(timeout);
       await fail("upstream_unreachable");
@@ -192,7 +197,7 @@ export function createMessagesHandler(deps: ChatDeps) {
 }
 
 /** POST /v1/messages/count_tokens：上游不收費，這裡也不計費，只做相同的欄位檢查 */
-export function createCountTokensHandler(deps: Pick<ChatDeps, "anthropic" | "fetch">) {
+export function createCountTokensHandler(deps: Pick<ChatDeps, "catalog" | "fetch">) {
   return async (c: Ctx) => {
     let raw: unknown;
     try {
@@ -200,17 +205,16 @@ export function createCountTokensHandler(deps: Pick<ChatDeps, "anthropic" | "fet
     } catch {
       return c.json(anthropicError("invalid_request_error", "Request body must be valid JSON."), 400);
     }
-    const apiKey = deps.anthropic.apiKey;
-    if (!apiKey) return c.json(anthropicError("api_error", "This provider is not configured."), 503);
-    const parsed = parse(c, raw, { requireMaxTokens: false });
+    const parsed = await parse(c, deps, raw, { requireMaxTokens: false });
     if (parsed instanceof Response) return parsed;
+    const { apiKey, baseUrl } = parsed;
 
     // count_tokens 只接受與提示內容有關的欄位
     const { model, messages, system, tools, tool_choice, thinking } = parsed.prepared.body;
     const body = Object.fromEntries(Object.entries({ model, messages, system, tools, tool_choice, thinking }).filter(([, v]) => v !== undefined));
     let res: Response;
     try {
-      res = await deps.fetch(new URL("/v1/messages/count_tokens", deps.anthropic.baseUrl), { method: "POST", headers: upstreamHeaders(c, apiKey), body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+      res = await deps.fetch(new URL("/v1/messages/count_tokens", baseUrl), { method: "POST", headers: upstreamHeaders(c, apiKey), body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
     } catch {
       return c.json(anthropicError("api_error", "Could not reach the upstream provider."), 502);
     }

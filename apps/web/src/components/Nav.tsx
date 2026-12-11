@@ -11,7 +11,7 @@ export interface NavItem {
   short?: string;
   /** 只在路徑完全相同時標示為目前頁面 */
   exact?: boolean;
-  icon?: "home" | "wallet" | "key" | "chart" | "users" | "book";
+  icon?: "home" | "wallet" | "key" | "chart" | "users" | "book" | "cube";
 }
 
 const ICON: Record<string, ReactNode> = {
@@ -44,6 +44,12 @@ const ICON: Record<string, ReactNode> = {
     <>
       <path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" />
       <path d="M5 17a3 3 0 0 1 3-3h11M9 8h6" />
+    </>
+  ),
+  cube: (
+    <>
+      <path d="M12 3 4 7.5v9L12 21l8-4.500v-9z" />
+      <path d="M4 7.5 12 12l8-4.500M12 12v9" />
     </>
   ),
   more: (

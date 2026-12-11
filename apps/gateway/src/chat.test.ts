@@ -1,6 +1,7 @@
 import { newApiKey } from "@aihub/auth";
 import type { BeginRequest, FinishRequest } from "@aihub/db";
 import { describe, expect, it } from "vitest";
+import { staticCatalog } from "./catalog";
 import { createApp, type ApiKeyInfo } from "./app";
 
 const issued = newApiKey();
@@ -18,7 +19,7 @@ function harness(o: { balanceMicro?: bigint; limitMicro?: bigint | null; apiKey?
     findApiKey: async (hash) => (hash === issued.hash ? record : null),
     getBalanceMicro: async () => balance,
     chat: {
-      anthropic: { apiKey: o.apiKey === null ? undefined : (o.apiKey ?? "sk-ant-test"), baseUrl: "https://upstream.test" },
+      catalog: staticCatalog({ apiKey: o.apiKey === null ? undefined : (o.apiKey ?? "sk-ant-test"), baseUrl: "https://upstream.test" }),
       fetch: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         const req = new Request(input, init);
         upstreamCalls.push({ url: req.url, headers: req.headers, body: await req.clone().json() });

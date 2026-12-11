@@ -1,6 +1,8 @@
 import { serve } from "@hono/node-server";
-import { beginRequest, createDb, findActiveApiKey, finishRequest, getBalanceMicro, reconcileOrphanRequests, runMigrations, touchApiKey } from "@aihub/db";
+import { decryptSecret, parseSecretKey } from "@aihub/auth";
+import { beginRequest, createDb, findActiveApiKey, finishRequest, getBalanceMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey } from "@aihub/db";
 import { createApp } from "./app";
+import { createCatalog } from "./catalog";
 import { UPSTREAM_TIMEOUT_MS } from "./chat";
 
 const port = Number(process.env.PORT ?? 8080);
@@ -16,6 +18,14 @@ if (process.env.RUN_MIGRATIONS === "1") {
 }
 
 const { db, ping, close } = createDb(databaseUrl);
+
+// 上游金鑰：後臺設定的存在資料庫（以 AIHUB_SECRET_KEY 加密）；Anthropic 另可沿用環境變數 ANTHROPIC_API_KEY
+const catalog = createCatalog({
+  load: () => loadCatalog(db),
+  decrypt: (cipher, providerId) => decryptSecret(cipher, parseSecretKey(process.env.AIHUB_SECRET_KEY), providerId),
+  env: { anthropic: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, baseUrl: process.env.ANTHROPIC_BASE_URL || undefined } },
+});
+
 const app = createApp({
   pingDb: ping,
   enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1",
@@ -23,7 +33,7 @@ const app = createApp({
   onApiKeyUsed: (key) => void touchApiKey(db, key.id).catch((e) => console.error("touchApiKey failed", e)),
   getBalanceMicro: (account) => getBalanceMicro(db, account),
   chat: {
-    anthropic: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, baseUrl: process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com" },
+    catalog,
     fetch,
     begin: (r) => beginRequest(db, r),
     finish: (f) => finishRequest(db, f),
@@ -31,7 +41,11 @@ const app = createApp({
     log: (entry) => console.log(JSON.stringify({ event: "chat_completion", ...entry })),
   },
 });
-if (!process.env.ANTHROPIC_API_KEY) console.warn("ANTHROPIC_API_KEY is not set: /v1/chat/completions will return 503");
+void catalog
+  .list()
+  .then((m) => console.log(m.length > 0 ? `catalog: ${m.length} model(s) available` : "catalog: no model is available; set upstream keys in the admin console (or ANTHROPIC_API_KEY)"))
+  .catch(() => {});
+if (!process.env.AIHUB_SECRET_KEY) console.warn("AIHUB_SECRET_KEY is not set: upstream keys saved in the admin console cannot be used");
 
 // 回收孤兒請求：時限比單次上游呼叫的時限多 10 分鐘，確保不會回收到仍在進行的請求
 const ORPHAN_MINUTES = UPSTREAM_TIMEOUT_MS / 60_000 + 10;

@@ -1,0 +1,179 @@
+/**
+ * OpenAI 相容上游（OpenAI、Gemini、Grok、DeepSeek、DashScope、Kimi）：
+ * /v1/chat/completions 的請求原樣轉給上游，只換模型代號、補上輸出上限與用量回報。
+ * 工具呼叫、結構化輸出、圖片輸入等由上游決定是否支援。
+ */
+import { ZERO_USAGE, type Usage } from "@aihub/billing";
+import { DEFAULT_MAX_TOKENS } from "./anthropic";
+import type { ModelInfo } from "./catalog";
+import { BadRequestError, type ChatCompletionRequest } from "./openai";
+
+/** 一張圖片的保守估計；實際依解析度而定 */
+const IMAGE_TOKEN_ESTIMATE = 5_000;
+
+const present = (v: unknown) => v !== undefined && v !== null && v !== false;
+
+/**
+ * 會讓上游另外收費、或改用另一張價目表的選項，目前的計費無法涵蓋，一律拒絕：
+ * 加速／優先層級、上游代為執行的搜尋、語音輸出。
+ */
+const BLOCKED: Record<string, string> = {
+  service_tier: "Service tiers are not supported: they are billed at different rates.",
+  web_search_options: "Provider-side web search is not supported.",
+  search_parameters: "Provider-side search is not supported.",
+  enable_search: "Provider-side search is not supported.",
+  audio: "Audio output is not supported.",
+  prediction: "Predicted outputs are not supported.",
+  prompt_cache_retention: "Extended prompt cache retention is not supported.",
+};
+
+export interface CompatRequest {
+  body: Record<string, unknown>;
+  stream: boolean;
+  /** 呼叫端是否要求在串流結尾附上用量 */
+  includeUsage: boolean;
+  /** 送給上游的輸出上限欄位名稱 */
+  maxTokensParam: string;
+  maxTokens: number;
+  maxTokensExplicit: boolean;
+  estimatedInputTokens: number;
+}
+
+export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInfo, maxTokensParam: string): CompatRequest {
+  if (!req || typeof req !== "object" || !Array.isArray(req.messages)) throw new BadRequestError("`messages` must be an array.", "messages");
+  if (req.messages.length === 0) throw new BadRequestError("At least one message is required.", "messages");
+  for (const [param, message] of Object.entries(BLOCKED)) {
+    if (present(req[param]) && !(param === "service_tier" && req[param] === "default")) throw new BadRequestError(message, param);
+  }
+  if (typeof req.n === "number" && req.n !== 1) throw new BadRequestError("Only n = 1 is supported.", "n");
+  if (Array.isArray(req.modalities) && req.modalities.some((m) => m !== "text")) throw new BadRequestError("Only text output is supported.", "modalities");
+  // 上游代為執行的內建工具（搜尋、程式執行等）按次另計；只接受由呼叫端自己執行的 function 工具
+  if (present(req.tools)) {
+    if (!Array.isArray(req.tools)) throw new BadRequestError("`tools` must be an array.", "tools");
+    req.tools.forEach((t, i) => {
+      if ((t as { type?: unknown } | null)?.type !== "function") throw new BadRequestError("Only tools of type `function` are supported.", `tools[${i}].type`);
+    });
+  }
+
+  const explicitParam = present(req.max_completion_tokens) ? "max_completion_tokens" : present(req.max_tokens) ? "max_tokens" : null;
+  const requested = explicitParam ? req[explicitParam] : null;
+  if (explicitParam && (!Number.isInteger(requested) || (requested as number) < 1)) throw new BadRequestError("`max_tokens` must be a positive integer.", explicitParam);
+  const maxTokens = Math.min(explicitParam ? (requested as number) : DEFAULT_MAX_TOKENS, model.maxOutputTokens ?? Infinity);
+
+  const body: Record<string, unknown> = { ...req, model: model.upstreamId };
+  delete body.max_tokens;
+  delete body.max_completion_tokens;
+  delete body.service_tier;
+  // 呼叫端指定了哪個欄位就沿用；沒指定時用這家供應商的慣用欄位。一定要送，計費的預扣額以它為上限。
+  const param = explicitParam ?? maxTokensParam;
+  body[param] = maxTokens;
+  const stream = req.stream === true;
+  const includeUsage = Boolean(req.stream_options?.include_usage);
+  if (stream) body.stream_options = { ...(req.stream_options ?? {}), include_usage: true };
+  else delete body.stream_options;
+
+  return { body, stream, includeUsage, maxTokensParam: param, maxTokens, maxTokensExplicit: explicitParam !== null, estimatedInputTokens: estimateInput(req) };
+}
+
+/** 保守估計輸入 token：文字每 2 個 UTF-8 位元組算 1 個；圖片以固定值計，不看 base64 長度 */
+function estimateInput(req: ChatCompletionRequest): number {
+  let bytes = 0;
+  let images = 0;
+  let other = 0;
+  for (const m of req.messages) {
+    const content = (m as { content?: unknown } | null)?.content;
+    if (typeof content === "string") bytes += Buffer.byteLength(content);
+    else if (Array.isArray(content)) {
+      for (const part of content as { type?: string; text?: unknown }[]) {
+        if (part?.type === "text" && typeof part.text === "string") bytes += Buffer.byteLength(part.text);
+        else if (part?.type === "image_url") images += 1;
+        else other += Buffer.byteLength(JSON.stringify(part ?? null));
+      }
+    }
+    const { content: _c, ...rest } = (m ?? {}) as Record<string, unknown>;
+    bytes += Buffer.byteLength(JSON.stringify(rest)); // 角色、工具呼叫等
+  }
+  if (present(req.tools)) bytes += Buffer.byteLength(JSON.stringify(req.tools));
+  if (present(req.response_format)) bytes += Buffer.byteLength(JSON.stringify(req.response_format));
+  return Math.ceil(bytes / 2) + images * IMAGE_TOKEN_ESTIMATE + Math.ceil(other / 3) + req.messages.length * 8 + 32;
+}
+
+const int = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+
+/**
+ * 上游回報的用量 → 計費用量；沒有可用的用量時回傳 null。
+ * - 快取命中：prompt_tokens_details.cached_tokens（OpenAI、Gemini、Grok、DashScope、Kimi）或 prompt_cache_hit_tokens（DeepSeek）
+ * - 快取寫入：prompt_tokens_details.cache_write_tokens／cache_creation_tokens（有回報才計）
+ * - 輸出：有些上游的 completion_tokens 不含思考 token，但 total_tokens 有算進去；取兩種算法中較大的
+ */
+export function parseCompatUsage(raw: unknown): Usage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const u = raw as Record<string, unknown>;
+  if (typeof u.prompt_tokens !== "number" || typeof u.completion_tokens !== "number") return null;
+  const prompt = int(u.prompt_tokens);
+  const details = (u.prompt_tokens_details ?? {}) as Record<string, unknown>;
+  const cacheRead = Math.min(prompt, Math.max(int(details.cached_tokens), int(u.prompt_cache_hit_tokens), int(u.cached_tokens)));
+  const cacheWrite = Math.min(prompt - cacheRead, Math.max(int(details.cache_write_tokens), int(details.cache_creation_tokens)));
+  const output = Math.max(int(u.completion_tokens), int(u.total_tokens) - prompt);
+  return { ...ZERO_USAGE, inputTokens: prompt - cacheRead - cacheWrite, outputTokens: output, cacheReadTokens: cacheRead, cacheWrite5mTokens: cacheWrite };
+}
+
+export interface CompatStreamState {
+  usage: Usage | null;
+  upstreamId: string | null;
+  /** 已送出的文字、思考與工具參數位元組數；拿不到用量時用來估算輸出 token */
+  emittedBytes: number;
+  /** 是否收到結束原因或 [DONE] */
+  finished: boolean;
+  error: { type: string; message: string } | null;
+}
+
+export const newCompatStreamState = (): CompatStreamState => ({ usage: null, upstreamId: null, emittedBytes: 0, finished: false, error: null });
+
+/**
+ * 處理上游串流的一筆 data：更新 state，回傳要轉給呼叫端的 data（null 表示不轉發）。
+ * 模型代號換回對外名稱；呼叫端沒要求用量時，拿掉為了計費而多要的用量。
+ */
+export function relayCompatEvent(data: string, state: CompatStreamState, o: { model: string; includeUsage: boolean }): string | null {
+  if (data === "[DONE]") {
+    state.finished = true;
+    return null; // 結算後由閘道送出 [DONE]
+  }
+  let ev: Record<string, unknown>;
+  try {
+    ev = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  if (!ev || typeof ev !== "object") return null;
+  if (ev.error) {
+    const e = ev.error as { type?: unknown; code?: unknown; message?: unknown };
+    state.error = { type: String(e.type ?? e.code ?? "upstream_error"), message: typeof e.message === "string" ? e.message : "Upstream provider error." };
+    return null;
+  }
+  if (typeof ev.id === "string" && !state.upstreamId) state.upstreamId = ev.id;
+  const usage = parseCompatUsage(ev.usage);
+  if (usage) state.usage = usage;
+
+  const choices = Array.isArray(ev.choices) ? (ev.choices as { delta?: Record<string, unknown>; finish_reason?: unknown }[]) : [];
+  for (const ch of choices) {
+    const d = ch?.delta ?? {};
+    for (const k of ["content", "reasoning_content", "reasoning", "refusal"]) {
+      if (typeof d[k] === "string") state.emittedBytes += Buffer.byteLength(d[k] as string);
+    }
+    if (Array.isArray(d.tool_calls)) state.emittedBytes += Buffer.byteLength(JSON.stringify(d.tool_calls));
+    if (ch?.finish_reason) state.finished = true;
+  }
+
+  if ("model" in ev) ev.model = o.model;
+  if (!o.includeUsage) {
+    if (choices.length === 0) return null; // 只帶用量的結尾事件
+    delete ev.usage;
+  }
+  return JSON.stringify(ev);
+}
+
+/** 拿不到上游用量時的估算：輸入用請求的估計值，輸出每 2 個位元組算 1 個 token */
+export function estimateCompatUsage(state: CompatStreamState, estimatedInputTokens: number): Usage {
+  return { ...ZERO_USAGE, inputTokens: estimatedInputTokens, outputTokens: Math.ceil(state.emittedBytes / 2) };
+}

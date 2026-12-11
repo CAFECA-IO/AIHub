@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { newApiKey } from "@aihub/auth";
 import { createApp, type ApiKeyInfo } from "./app";
+import { staticCatalog } from "./catalog";
 
 describe("gateway", () => {
   it("GET /healthz", async () => {
@@ -21,7 +22,10 @@ describe("gateway", () => {
   });
 
   it("GET /v1/models 回傳 OpenAI 相容的清單格式", async () => {
-    const res = await createApp().request("/v1/models");
+    const never = async () => {
+      throw new Error("unused");
+    };
+    const res = await createApp({ chat: { catalog: staticCatalog({ apiKey: "k", baseUrl: "https://upstream.test" }), fetch, begin: never, finish: never } }).request("/v1/models");
     const body = (await res.json()) as { object: string; data: { id: string; pricing: { tiers: { input: number; output: number }[] } }[] };
     expect(body.object).toBe("list");
     const sonnet = body.data.find((m) => m.id === "anthropic/claude-sonnet-5-5")!;

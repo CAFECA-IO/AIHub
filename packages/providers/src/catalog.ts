@@ -3,20 +3,21 @@ import { tier, type PriceTier } from "@aihub/billing";
 export interface ModelInfo {
   /** 對外名稱：provider/model */
   id: string;
-  provider: "anthropic";
+  /** 供應商 id：anthropic、openai、google、xai、deepseek、dashscope、moonshot */
+  provider: string;
   /** 上游實際的模型代號 */
   upstreamId: string;
   name: string;
-  contextWindow: number;
-  maxOutputTokens: number;
+  /** 上游沒公布或尚未填寫時為 null */
+  contextWindow: number | null;
+  maxOutputTokens: number | null;
   /** 上游原價（不加成）。多個級距時依提示長度選用。 */
   prices: readonly PriceTier[];
 }
 
 /**
- * 模型目錄與上游原價（美元／百萬 token）。
- * 來源：https://platform.claude.com/docs/en/about-claude/pricing（2026-11-22 核對）。
- * 上游調價時修改這裡並重新部署；已完成的請求以當時的價格入帳，不受影響。
+ * 測試用的固定目錄。執行時的模型目錄在資料庫（models 資料表，後臺「供應商與模型」管理），
+ * 這份清單只供單元測試使用，不代表線上的模型與價格。
  */
 export const MODELS: readonly ModelInfo[] = [
   {
@@ -64,3 +65,15 @@ export const MODELS: readonly ModelInfo[] = [
 const BY_ID = new Map(MODELS.map((m) => [m.id, m]));
 
 export const findModel = (id: string): ModelInfo | undefined => BY_ID.get(id);
+
+/** 資料庫的價格列（美元字串）→ 計費用的級距；格式不對時丟出 RangeError */
+export function toPriceTiers(rows: readonly { minPromptTokens: number; input: string; output: string; cacheRead: string; cacheWrite5m: string; cacheWrite1h: string }[]): PriceTier[] {
+  const tiers = rows.map((r) => {
+    if (!Number.isInteger(r.minPromptTokens) || r.minPromptTokens < 0) throw new RangeError("minPromptTokens must be a non-negative integer");
+    return tier(r);
+  });
+  if (!tiers.some((t) => t.minPromptTokens === 0)) throw new RangeError("price tiers must include a base tier with minPromptTokens = 0");
+  if (new Set(tiers.map((t) => t.minPromptTokens)).size !== tiers.length) throw new RangeError("duplicate minPromptTokens");
+  if (tiers.some((t) => [t.input, t.output, t.cacheRead, t.cacheWrite5m, t.cacheWrite1h].some((v) => v < 0n))) throw new RangeError("prices must not be negative");
+  return tiers.sort((a, b) => a.minPromptTokens - b.minPromptTokens);
+}

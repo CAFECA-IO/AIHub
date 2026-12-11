@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+import { decryptSecret, encryptSecret, parseSecretKey, SecretKeyError } from "./secret";
+
+const key = parseSecretKey("00".repeat(31) + "01");
+
+describe("secret", () => {
+  it("加密後可解回，且每次密文不同", () => {
+    const a = encryptSecret("sk-upstream-abc", key, "openai");
+    const b = encryptSecret("sk-upstream-abc", key, "openai");
+    expect(a).not.toBe(b);
+    expect(a).not.toContain("sk-upstream");
+    expect(decryptSecret(a, key, "openai")).toBe("sk-upstream-abc");
+  });
+  it("context 不符、主金鑰不同或密文被改都解不開", () => {
+    const sealed = encryptSecret("secret", key, "openai");
+    expect(() => decryptSecret(sealed, key, "xai")).toThrow();
+    expect(() => decryptSecret(sealed, parseSecretKey("11".repeat(32)), "openai")).toThrow();
+    const parts = sealed.split(".");
+    parts[2] = Buffer.from("tampered").toString("base64url");
+    expect(() => decryptSecret(parts.join("."), key, "openai")).toThrow();
+  });
+  it("主金鑰格式", () => {
+    expect(parseSecretKey(Buffer.alloc(32, 7).toString("base64")).length).toBe(32);
+    expect(() => parseSecretKey(undefined)).toThrow(SecretKeyError);
+    expect(() => parseSecretKey("abc")).toThrow(SecretKeyError);
+  });
+});

@@ -1,0 +1,169 @@
+/**
+ * OpenAI 相容上游的 /v1/chat/completions：請求原樣轉給上游，回應原樣轉回（只把模型代號換回對外名稱）。
+ * 計費流程與 Anthropic 相同：預扣 → 依上游回報的用量結算。
+ */
+import { computeCostMicro, selectTier, type Usage } from "@aihub/billing";
+import type { FinishRequest } from "@aihub/db";
+import { BadRequestError, estimateCompatUsage, newCompatStreamState, parseCompatUsage, prepareCompatRequest, relayCompatEvent, sseData, type ChatCompletionRequest } from "@aihub/providers";
+import type { Context } from "hono";
+import { stream } from "hono/streaming";
+import type { ApiKeyInfo } from "./app";
+import type { ResolvedModel } from "./catalog";
+import { err, mapUpstreamError, NO_USAGE, UPSTREAM_TIMEOUT_MS, usageFields, usd, type ChatDeps } from "./chat";
+
+const MIN_AUTO_MAX_TOKENS = 1024;
+const KEEPALIVE_MS = 15_000;
+
+export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo } }>, deps: ChatDeps, req: ChatCompletionRequest, upstream: ResolvedModel & { apiKey: string }, started: number) {
+  const key = c.get("apiKey");
+  const { model } = upstream;
+  const log = deps.log ?? (() => {});
+
+  let t;
+  try {
+    t = prepareCompatRequest(req, model, upstream.maxTokensParam);
+  } catch (e) {
+    if (e instanceof BadRequestError) return c.json(err(e.message, "invalid_request_error", "invalid_request", e.param), 400);
+    throw e;
+  }
+
+  // ── 預扣：估計輸入 + 輸出上限全部用完 ──
+  const reserveFor = (maxTokens: number) => computeCostMicro(model.prices, { inputTokens: t.estimatedInputTokens, outputTokens: maxTokens, cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 });
+  let reserve = reserveFor(t.maxTokens);
+  if (!t.maxTokensExplicit) {
+    // 呼叫端沒指定上限：額度不夠預設值時，調降到額度負擔得起的上限
+    const balance = await deps.getBalanceMicro(key.account);
+    if (reserve > balance) {
+      const tier = selectTier(model.prices, t.estimatedInputTokens);
+      const affordable = tier.output > 0n ? (balance * 1_000_000n - BigInt(t.estimatedInputTokens) * tier.input) / tier.output : 0n;
+      if (affordable >= BigInt(MIN_AUTO_MAX_TOKENS) && affordable < BigInt(t.maxTokens)) {
+        t.maxTokens = Number(affordable);
+        t.body[t.maxTokensParam] = t.maxTokens;
+        reserve = reserveFor(t.maxTokens);
+      }
+    }
+  }
+
+  const begun = await deps.begin({ account: key.account, apiKeyId: key.id, keyLimitMicro: key.limitMicro, modelId: model.id, provider: model.provider, stream: t.stream, reserveMicro: reserve });
+  if (!begun.ok) {
+    if (begun.reason === "key_limit_exceeded") {
+      return c.json(err(`This API key has reached its spending limit (remaining ${usd(begun.availableMicro)}, this request may cost up to ${usd(reserve)}).`, "insufficient_quota", "key_limit_exceeded"), 403);
+    }
+    return c.json(err(`Insufficient credits: this request may cost up to ${usd(reserve)} but the balance is ${usd(begun.availableMicro)}. Add credits or lower max_tokens.`, "insufficient_quota", "insufficient_credits"), 402);
+  }
+  const requestId = begun.requestId;
+  c.header("x-request-id", requestId);
+
+  const settle = async (f: Omit<FinishRequest, "requestId" | "latencyMs">) => {
+    const latencyMs = Date.now() - started;
+    try {
+      await deps.finish({ ...f, requestId, latencyMs });
+    } catch (e) {
+      console.error("settle failed", requestId, e);
+    }
+    log({ requestId, account: key.account, model: model.id, stream: t.stream, status: f.status, costMicro: f.costMicro.toString(), promptTokens: f.promptTokens, completionTokens: f.completionTokens, latencyMs, errorCode: f.errorCode ?? null });
+  };
+  const fail = (errorCode: string) => settle({ status: "error", costMicro: 0n, ...NO_USAGE, errorCode });
+  const charge = (u: Usage) => ({ costMicro: computeCostMicro(model.prices, u), ...usageFields(u) });
+
+  // ── 呼叫上游 ──
+  const upstreamAbort = new AbortController();
+  const timeout = setTimeout(() => upstreamAbort.abort(), UPSTREAM_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await deps.fetch(`${upstream.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${upstream.apiKey}` },
+      body: JSON.stringify(t.body),
+      signal: upstreamAbort.signal,
+    });
+  } catch {
+    clearTimeout(timeout);
+    await fail("upstream_unreachable");
+    return c.json(err("Could not reach the upstream provider.", "upstream_error", "upstream_unreachable"), 502);
+  }
+
+  if (!res.ok) {
+    clearTimeout(timeout);
+    const body = await res.json().catch(() => null);
+    // 有些上游把錯誤包在陣列裡
+    const m = mapUpstreamError(res.status, Array.isArray(body) ? body[0] : body);
+    if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", model.provider, res.status);
+    await fail(m.code);
+    return c.json(err(m.message, m.type, m.code), m.status);
+  }
+
+  // ── 非串流 ──
+  if (!t.stream) {
+    try {
+      const body = (await res.json()) as Record<string, unknown>;
+      const usage = parseCompatUsage(body.usage);
+      if (!usage || !Array.isArray(body.choices)) throw new Error("no usage");
+      body.model = model.id;
+      await settle({ status: "ok", ...charge(usage), upstreamId: typeof body.id === "string" ? body.id : null });
+      return c.json(body);
+    } catch {
+      // 上游回了 200 但內容讀不完整：無法得知用量，不收費
+      await fail("upstream_invalid_response");
+      return c.json(err("The upstream provider returned an invalid response.", "upstream_error", "upstream_invalid_response"), 502);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  // ── 串流 ──
+  if (!res.body) {
+    clearTimeout(timeout);
+    await fail("upstream_invalid_response");
+    return c.json(err("The upstream provider returned an invalid response.", "upstream_error", "upstream_invalid_response"), 502);
+  }
+  const upstreamBody = res.body;
+  c.header("Content-Type", "text/event-stream; charset=utf-8");
+  c.header("Cache-Control", "no-cache, no-transform");
+  c.header("X-Accel-Buffering", "no");
+
+  return stream(c, async (out) => {
+    const state = newCompatStreamState();
+    // 呼叫端中途斷線時不中止上游：用量在串流結尾才回報，讀完才能確實結算
+    let clientGone = false;
+    out.onAbort(() => {
+      clientGone = true;
+    });
+    const send = async (text: string) => {
+      if (clientGone) return;
+      try {
+        await out.write(text);
+      } catch {
+        clientGone = true;
+      }
+    };
+    const keepalive = setInterval(() => void send(": keepalive\n\n"), KEEPALIVE_MS);
+    let interrupted = false;
+    try {
+      for await (const data of sseData(upstreamBody)) {
+        const relayed = relayCompatEvent(data, state, { model: model.id, includeUsage: t.includeUsage });
+        if (relayed !== null) await send(`data: ${relayed}\n\n`);
+        if (state.error) break;
+      }
+    } catch {
+      interrupted = true;
+    } finally {
+      clearInterval(keepalive);
+      clearTimeout(timeout);
+    }
+
+    const upstreamId = state.upstreamId;
+    if (!state.error && !interrupted && state.finished) {
+      // 正常結束。上游沒回報用量時（不支援 include_usage）以估算值入帳
+      const usage = state.usage ?? estimateCompatUsage(state, t.estimatedInputTokens);
+      await settle({ status: clientGone ? "aborted" : "ok", ...charge(usage), upstreamId, errorCode: state.usage ? undefined : "usage_estimated" });
+      await send("data: [DONE]\n\n");
+      return;
+    }
+    // 上游沒有正常送完：已產生的內容照樣計費，用量以回報值或估算值為準
+    const usage = state.usage ?? estimateCompatUsage(state, t.estimatedInputTokens);
+    const code = state.error?.type ?? "upstream_stream_interrupted";
+    await settle({ status: "error", ...charge(usage), upstreamId, errorCode: code });
+    await send(`data: ${JSON.stringify(err("The upstream provider ended the stream unexpectedly.", "upstream_error", code))}\n\n`);
+  });
+}

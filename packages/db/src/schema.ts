@@ -5,6 +5,7 @@ import {
   boolean,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -147,7 +148,7 @@ export const requests = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     account: text("account").notNull().references(() => users.account),
     apiKeyId: uuid("api_key_id").references(() => apiKeys.id),
-    /** 對外模型名稱，例如 anthropic/claude-sonnet-5-5（模型目錄在程式碼中，見 @aihub/providers） */
+    /** 對外模型名稱，例如 anthropic/claude-sonnet-5-5（模型目錄見 models 資料表） */
     modelId: text("model_id").notNull(),
     provider: text("provider").notNull(),
     status: text("status").notNull(),
@@ -173,4 +174,74 @@ export const requests = pgTable(
     index("requests_api_key_idx").on(t.apiKeyId),
     index("requests_pending_idx").on(t.createdAt).where(sql`${t.status} = 'pending'`),
   ],
+);
+
+/** 上游價格級距；金額是「每百萬 token 的美元價」字串（最多 6 位小數），避免浮點誤差 */
+export interface PriceTierRow {
+  minPromptTokens: number;
+  input: string;
+  output: string;
+  cacheRead: string;
+  cacheWrite5m: string;
+  cacheWrite1h: string;
+}
+
+/**
+ * 上游供應商。固定七家，由 migration 建立；後臺只能設定金鑰與啟用狀態，不能新增供應商或改網址。
+ * 金鑰以 AES-256-GCM 加密後存放（主金鑰在環境變數 AIHUB_SECRET_KEY），畫面只顯示末四碼。
+ */
+export const providers = pgTable("providers", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  /** 上游協定：anthropic（Messages API）或 openai（Chat Completions 相容） */
+  kind: text("kind").notNull(),
+  baseUrl: text("base_url").notNull(),
+  /** 沒指定輸出上限時，用哪個欄位把上限送給上游 */
+  maxTokensParam: text("max_tokens_param").notNull().default("max_tokens"),
+  keyCipher: text("key_cipher"),
+  keyLast4: text("key_last4"),
+  enabled: boolean("enabled").notNull().default(false),
+  sort: integer("sort").notNull().default(0),
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
+  checkOk: boolean("check_ok"),
+  checkMessage: text("check_message"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 模型目錄。id 是對外名稱 provider/model；價格是上游原價（不加成）。 */
+export const models = pgTable(
+  "models",
+  {
+    id: text("id").primaryKey(),
+    providerId: text("provider_id").notNull().references(() => providers.id),
+    /** 上游實際的模型代號 */
+    upstreamId: text("upstream_id").notNull(),
+    name: text("name").notNull(),
+    contextWindow: integer("context_window"),
+    maxOutputTokens: integer("max_output_tokens"),
+    prices: jsonb("prices").$type<PriceTierRow[]>().notNull(),
+    enabled: boolean("enabled").notNull().default(false),
+    sort: integer("sort").notNull().default(0),
+    /** 給管理者看的備註（價格來源、促銷期限等） */
+    note: text("note"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("models_provider_idx").on(t.providerId)],
+);
+
+/** 供應商與模型的異動紀錄（誰、何時、改了什麼）；不含金鑰 */
+export const catalogEvents = pgTable(
+  "catalog_events",
+  {
+    id: bigserial("id", { mode: "bigint" }).primaryKey(),
+    actor: text("actor").notNull(),
+    /** 供應商 id 或模型 id */
+    target: text("target").notNull(),
+    action: text("action").notNull(),
+    detail: text("detail"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("catalog_events_created_idx").on(t.createdAt)],
 );

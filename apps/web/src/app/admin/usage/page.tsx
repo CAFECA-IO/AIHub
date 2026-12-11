@@ -1,11 +1,11 @@
 import { listRequests, usageByModel, usageDaily, usageSummary, usageTopAccounts, type UsageFilter } from "@aihub/db";
-import { MODELS } from "@aihub/providers";
 import type { Metadata } from "next";
 import { AccountLink, Pager, Select, one, pageOf } from "@/components/admin";
 import { STATUS } from "@/components/requests";
 import { Bars, Chip, DataTable, Kpi, Mono, PageHeader, Section, compact, num, usd } from "@/components/ui";
 import { requireAdminPage } from "@/server/admin";
 import { daysAgoStart, fmtTime, monthStart } from "@/server/cluster";
+import { allModelIds } from "@/server/catalog";
 import { db } from "@/server/db";
 
 export const metadata: Metadata = { title: "用量統計" };
@@ -19,7 +19,8 @@ export default async function AdminUsage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const range = one(sp, "range") in RANGES ? (one(sp, "range") as keyof typeof RANGES) : "30d";
   const filter: UsageFilter = { since: range === "month" ? monthStart() : daysAgoStart(range === "7d" ? 6 : 29) };
-  if (MODELS.some((m) => m.id === one(sp, "model"))) filter.modelId = one(sp, "model");
+  const modelIds = await allModelIds();
+  if (modelIds.includes(one(sp, "model"))) filter.modelId = one(sp, "model");
   // 「進行中」只用來篩選下方的請求紀錄，統計數字不分狀態
   const status = one(sp, "status") in STATUSES ? (one(sp, "status") as keyof typeof STATUSES) : "";
   const listFilter: UsageFilter = { ...filter, status: status || undefined };
@@ -50,7 +51,7 @@ export default async function AdminUsage({ searchParams }: { searchParams: Promi
       <div className="flex flex-col gap-[18px]">
         <form method="get" className="card flex flex-wrap items-end gap-3.5 p-4">
           <Select name="range" label="期間" value={range} options={Object.entries(RANGES)} />
-          <Select name="model" label="模型" value={filter.modelId ?? ""} options={[["", "全部模型"], ...MODELS.map((m): [string, string] => [m.id, m.id.replace(/^anthropic\//, "")])]} />
+          <Select name="model" label="模型" value={filter.modelId ?? ""} options={[["", "全部模型"], ...modelIds.map((id): [string, string] => [id, id])]} />
           <Select name="status" label="請求紀錄的狀態" value={status} options={[["", "全部"], ...Object.entries(STATUSES)]} />
           <button type="submit" className="btn btn-ghost">
             套用

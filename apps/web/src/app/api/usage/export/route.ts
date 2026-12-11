@@ -1,5 +1,4 @@
 import { listRequests, type UsageFilter } from "@aihub/db";
-import { MODELS } from "@aihub/providers";
 import { daysAgoStart, monthStart } from "@/server/cluster";
 import { db } from "@/server/db";
 import { jsonError } from "@/server/http";
@@ -27,7 +26,7 @@ export async function GET(req: Request) {
   const key = q.get("key");
   if (key && UUID.test(key)) filter.apiKeyId = key;
   const model = q.get("model");
-  if (model && MODELS.some((m) => m.id === model)) filter.modelId = model;
+  if (model && /^[a-z0-9-]{1,40}\/[\w.:-]{1,120}$/.test(model)) filter.modelId = model;
   const status = q.get("status");
   if (status === "ok" || status === "error" || status === "aborted") filter.status = status;
 

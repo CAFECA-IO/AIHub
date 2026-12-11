@@ -10,9 +10,9 @@ import { MODELS, type ModelInfo } from "./catalog";
 import { BadRequestError } from "./openai";
 
 /** 可接受 `anthropic/claude-…` 或上游代號 `claude-…` */
-export function resolveModel(id: unknown): ModelInfo | undefined {
+export function resolveModel(id: unknown, models: readonly ModelInfo[] = MODELS): ModelInfo | undefined {
   if (typeof id !== "string") return undefined;
-  return MODELS.find((m) => m.id === id || m.upstreamId === id);
+  return models.find((m) => m.id === id || m.upstreamId === id);
 }
 
 /**
@@ -70,7 +70,7 @@ export function prepareNativeRequest(raw: unknown, model: ModelInfo, o: { requir
   const requireMax = o.requireMaxTokens ?? true;
   const max = req.max_tokens;
   if (requireMax && (!Number.isInteger(max) || (max as number) < 1)) throw new BadRequestError("`max_tokens` must be a positive integer.", "max_tokens");
-  const maxTokens = Number.isInteger(max) ? Math.min(max as number, model.maxOutputTokens) : 0;
+  const maxTokens = Number.isInteger(max) ? Math.min(max as number, model.maxOutputTokens ?? Infinity) : 0;
 
   if (req.tools !== undefined) {
     if (!Array.isArray(req.tools)) throw new BadRequestError("`tools` must be an array.", "tools");

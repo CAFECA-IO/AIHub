@@ -1,21 +1,21 @@
 import { DEFAULT_DEPOSIT_POLICY, MICRO_PER_USD } from "@aihub/billing";
-import { MODELS } from "@aihub/providers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Brand } from "@/components/Brand";
 import { LoginButton } from "@/components/LoginButton";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Code, DataTable, Mono, Section } from "@/components/ui";
+import { availableModels, priceLabel } from "@/server/catalog";
 import { depositCluster } from "@/server/cluster";
 import { publicOrigin, walletUrl } from "@/server/env";
 import { getSession } from "@/server/session";
 
 export const dynamic = "force-dynamic";
 
-const price = (microPerMillion: bigint) => `$${(Number(microPerMillion) / 1_000_000).toFixed(2)}`;
 
 export default async function Home() {
   if (await getSession()) redirect("/dashboard");
+  const models = await availableModels();
   const cluster = await depositCluster();
   const origin = publicOrigin();
   const feePercent = Number(DEFAULT_DEPOSIT_POLICY.feeBps) / 100;
@@ -74,7 +74,11 @@ export default async function Home() {
         <Section title="目前可用的模型" right={<Link href="/models">完整價格</Link>}>
           <DataTable
             columns={[{ label: "模型" }, { label: "供應商" }, { label: "輸入（每百萬 token）", align: "right" }, { label: "輸出（每百萬 token）", align: "right" }]}
-            rows={MODELS.map((m) => [<Mono key="id">{m.id}</Mono>, m.provider === "anthropic" ? "Anthropic" : m.provider, price(m.prices[0]!.input), price(m.prices[0]!.output)])}
+            rows={models.map((m) => {
+              const base = m.prices.find((t) => t.minPromptTokens === 0) ?? m.prices[0]!;
+              return [<Mono key="id">{m.id}</Mono>, m.providerName, priceLabel(base.input), priceLabel(base.output)];
+            })}
+            empty="目前沒有開放的模型。"
           />
         </Section>
       </main>

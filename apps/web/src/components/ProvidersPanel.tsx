@@ -1,0 +1,300 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+
+interface Tier {
+  minPromptTokens: number;
+  input: string;
+  output: string;
+  cacheRead: string;
+  cacheWrite5m: string;
+  cacheWrite1h: string;
+}
+interface ProviderView {
+  id: string;
+  name: string;
+  kind: string;
+  baseUrl: string;
+  enabled: boolean;
+  keyLast4: string | null;
+  hasKey: boolean;
+  /** 金鑰來自環境變數而非後臺 */
+  envKey: boolean;
+  checkedAt: string | null;
+  checkOk: boolean | null;
+  checkMessage: string | null;
+}
+interface ModelView {
+  id: string;
+  upstreamId: string;
+  name: string;
+  contextWindow: number | null;
+  maxOutputTokens: number | null;
+  prices: Tier[];
+  enabled: boolean;
+  note: string | null;
+}
+
+async function post(path: string, body: unknown) {
+  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(j?.error?.message ?? `請求失敗（${r.status}）`);
+  return j;
+}
+
+const price = (v: string) => `$${Number(v).toLocaleString("en-US", { maximumFractionDigits: 6 })}`;
+const tokens = (n: number | null) => (n === null ? "未填" : n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1000)}K`);
+const EMPTY_TIER: Tier = { minPromptTokens: 0, input: "", output: "", cacheRead: "", cacheWrite5m: "", cacheWrite1h: "" };
+const PRICE_FIELDS: [keyof Omit<Tier, "minPromptTokens">, string][] = [
+  ["input", "輸入"],
+  ["output", "輸出"],
+  ["cacheRead", "快取讀取"],
+  ["cacheWrite5m", "快取寫入（短）"],
+  ["cacheWrite1h", "快取寫入（長）"],
+];
+
+/** 一家供應商：金鑰、啟用狀態與它的模型 */
+export function ProviderCard({ provider: p, models, canSaveKey }: { provider: ProviderView; models: ModelView[]; canSaveKey: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [keyOpen, setKeyOpen] = useState(false);
+  const [key, setKey] = useState("");
+  /** 正在編輯的模型 id；"new" 表示新增 */
+  const [editing, setEditing] = useState<string | null>(null);
+
+  const run = async (fn: () => Promise<string | { ok: boolean; text: string }>) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const r = await fn();
+      setMessage(typeof r === "string" ? { ok: true, text: r } : r);
+      router.refresh();
+    } catch (e) {
+      setMessage({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const act = (action: string, done: string, confirm?: string) => {
+    if (confirm && !window.confirm(confirm)) return;
+    void run(async () => {
+      const j = await post(`/api/admin/providers/${p.id}`, { action });
+      return action === "test" ? { ok: Boolean(j.ok), text: String(j.message) } : done;
+    });
+  };
+  const saveKey = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => {
+      await post(`/api/admin/providers/${p.id}`, { action: "set_key", key });
+      setKey("");
+      setKeyOpen(false);
+      return "金鑰已儲存。建議按「測試連線」確認。";
+    });
+  };
+  const toggleModel = (m: ModelView) => {
+    if (!m.enabled && !window.confirm(`開放 ${m.id}？\n請先確認價格與上游目前的牌價一致：使用者會照這裡的價格被扣款。`)) return;
+    void run(async () => {
+      await post("/api/admin/models", { action: m.enabled ? "disable" : "enable", id: m.id });
+      return m.enabled ? `${m.id} 已停用。` : `${m.id} 已開放。`;
+    });
+  };
+
+  const status = !p.hasKey ? <span className="chip chip-mute">未設定金鑰</span> : p.enabled ? <span className="chip chip-ok">啟用中</span> : <span className="chip chip-warn">已停用</span>;
+  const open = models.filter((m) => m.enabled).length;
+
+  return (
+    <section className="card flex flex-col gap-4 p-5" aria-label={p.name}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="m-0 flex flex-wrap items-center gap-2 text-[16px] font-[650]">
+            {p.name} {status}
+          </h2>
+          <p className="m-0 mt-1 break-all font-mono text-xs text-mut">{p.baseUrl}</p>
+          <p className="m-0 mt-1 text-[13px] text-mut">
+            金鑰：{p.keyLast4 ? <span className="font-mono text-ink2">••••{p.keyLast4}</span> : p.envKey ? "沿用環境變數 ANTHROPIC_API_KEY" : "未設定"}
+            {p.checkedAt && (
+              <>
+                {" · "}
+                <span className={p.checkOk ? "text-ok" : "text-bad"}>{p.checkMessage}</span>（{p.checkedAt}）
+              </>
+            )}
+            {" · "}開放 {open}／{models.length} 個模型
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !canSaveKey} onClick={() => setKeyOpen((v) => !v)}>
+            {p.keyLast4 ? "更換金鑰" : "設定金鑰"}
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !p.hasKey} onClick={() => act("test", "")}>
+            測試連線
+          </button>
+          {p.enabled ? (
+            <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => act("disable", `${p.name} 已停用。`, `停用 ${p.name}？它的所有模型會立刻無法呼叫。`)}>
+              停用
+            </button>
+          ) : (
+            <button type="button" className="btn btn-sm" disabled={busy || !p.hasKey} onClick={() => act("enable", `${p.name} 已啟用。`)}>
+              啟用
+            </button>
+          )}
+        </div>
+      </div>
+
+      {keyOpen && (
+        <form onSubmit={saveKey} className="flex flex-wrap items-end gap-3 border-t border-line pt-4">
+          <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1.5">
+            <label htmlFor={`key-${p.id}`} className="label">
+              {p.name} 的 API 金鑰
+            </label>
+            <input id={`key-${p.id}`} type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} required minLength={8} maxLength={500} className="input w-full font-mono" />
+          </div>
+          <button type="submit" className="btn" disabled={busy}>
+            儲存金鑰
+          </button>
+          {p.keyLast4 && (
+            <button type="button" className="btn btn-danger" disabled={busy} onClick={() => act("clear_key", "金鑰已清除。", `清除 ${p.name} 的金鑰？${p.id === "anthropic" ? "" : "供應商會一併停用。"}`)}>
+              清除金鑰
+            </button>
+          )}
+          <p className="m-0 basis-full text-xs text-mut">金鑰加密後存放，儲存後只顯示末四碼，無法再讀出。</p>
+        </form>
+      )}
+
+      {message && (
+        <p role={message.ok ? "status" : "alert"} className={`m-0 ${message.ok ? "text-ok" : "text-bad"}`}>
+          {message.text}
+        </p>
+      )}
+
+      <ul className="m-0 flex list-none flex-col p-0">
+        {models.map((m) => (
+          <li key={m.id} className="border-t border-line py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <div className="min-w-0 flex-[1_1_300px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="break-all font-mono text-[13px]">{m.id}</span>
+                  {m.enabled ? <span className="chip chip-ok">開放</span> : <span className="chip chip-mute">未開放</span>}
+                </div>
+                <div className="mt-1 text-[13px] text-mut">
+                  {m.prices.map((t) => (
+                    <div key={t.minPromptTokens}>
+                      {t.minPromptTokens > 0 && `提示達 ${t.minPromptTokens.toLocaleString("en-US")} token：`}輸入 {price(t.input)} · 輸出 {price(t.output)} · 快取讀取 {price(t.cacheRead)}
+                    </div>
+                  ))}
+                  <div>
+                    上下文 {tokens(m.contextWindow)} · 輸出上限 {tokens(m.maxOutputTokens)}
+                  </div>
+                  {m.note && <div className="text-xs">{m.note}</div>}
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditing(editing === m.id ? null : m.id)}>
+                  {editing === m.id ? "取消" : "編輯"}
+                </button>
+                <button type="button" className={`btn btn-sm ${m.enabled ? "btn-danger" : ""}`} disabled={busy} onClick={() => toggleModel(m)}>
+                  {m.enabled ? "停用" : "開放"}
+                </button>
+              </div>
+            </div>
+            {editing === m.id && <ModelForm providerId={p.id} model={m} busy={busy} onSubmit={(body) => run(async () => (await post("/api/admin/models", { action: "update", id: m.id, ...body }), setEditing(null), `${m.id} 已更新。`))} />}
+          </li>
+        ))}
+        <li className="border-t border-line pt-3">
+          {editing === "new" ? (
+            <ModelForm providerId={p.id} model={null} busy={busy} onSubmit={(body) => run(async () => (await post("/api/admin/models", { action: "create", providerId: p.id, ...body }), setEditing(null), "模型已新增（預設未開放）。"))} />
+          ) : (
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditing("new")}>
+              新增模型
+            </button>
+          )}
+        </li>
+      </ul>
+    </section>
+  );
+}
+
+function ModelForm({ providerId, model, busy, onSubmit }: { providerId: string; model: ModelView | null; busy: boolean; onSubmit: (body: Record<string, unknown>) => void }) {
+  const [upstreamId, setUpstreamId] = useState("");
+  const [name, setName] = useState(model?.name ?? "");
+  const [contextWindow, setContextWindow] = useState(model?.contextWindow?.toString() ?? "");
+  const [maxOutputTokens, setMaxOutputTokens] = useState(model?.maxOutputTokens?.toString() ?? "");
+  const [note, setNote] = useState(model?.note ?? "");
+  const [tiers, setTiers] = useState<Tier[]>(model?.prices.map((t) => ({ ...t })) ?? [{ ...EMPTY_TIER }]);
+  const uid = `${providerId}-${model?.upstreamId ?? "new"}`;
+  const setTier = (i: number, patch: Partial<Tier>) => setTiers((ts) => ts.map((t, j) => (j === i ? { ...t, ...patch } : t)));
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    onSubmit({ upstreamId, name, contextWindow, maxOutputTokens, note, prices: tiers });
+  };
+
+  return (
+    <form onSubmit={submit} className="mt-3 flex flex-col gap-3 rounded-[10px] border border-line p-4">
+      <div className="flex flex-wrap gap-3">
+        {!model && (
+          <Field id={`up-${uid}`} label="上游模型代號" grow>
+            <input id={`up-${uid}`} value={upstreamId} onChange={(e) => setUpstreamId(e.target.value)} required maxLength={120} placeholder="上游文件裡的 model 名稱" className="input w-full font-mono" />
+          </Field>
+        )}
+        <Field id={`name-${uid}`} label="顯示名稱" grow>
+          <input id={`name-${uid}`} value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} className="input w-full" />
+        </Field>
+        <Field id={`ctx-${uid}`} label="上下文長度（token，可留空）">
+          <input id={`ctx-${uid}`} value={contextWindow} onChange={(e) => setContextWindow(e.target.value)} inputMode="numeric" className="input w-full" />
+        </Field>
+        <Field id={`out-${uid}`} label="輸出上限（token，可留空）">
+          <input id={`out-${uid}`} value={maxOutputTokens} onChange={(e) => setMaxOutputTokens(e.target.value)} inputMode="numeric" className="input w-full" />
+        </Field>
+      </div>
+
+      <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">
+        <legend className="label mb-2 p-0">上游原價（美元／百萬 token）</legend>
+        {tiers.map((t, i) => (
+          <div key={i} className="flex flex-wrap items-end gap-2">
+            <Field id={`min-${uid}-${i}`} label={i === 0 ? "提示達幾個 token 起適用" : "門檻"} small>
+              <input id={`min-${uid}-${i}`} value={t.minPromptTokens} onChange={(e) => setTier(i, { minPromptTokens: Number(e.target.value.replace(/\D/g, "")) || 0 })} inputMode="numeric" className="input w-full" />
+            </Field>
+            {PRICE_FIELDS.map(([f, label]) => (
+              <Field key={f} id={`${f}-${uid}-${i}`} label={label} small>
+                <input id={`${f}-${uid}-${i}`} value={t[f]} onChange={(e) => setTier(i, { [f]: e.target.value })} required inputMode="decimal" className="input w-full" />
+              </Field>
+            ))}
+            {tiers.length > 1 && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTiers((ts) => ts.filter((_, j) => j !== i))} aria-label={`移除第 ${i + 1} 列價格`}>
+                移除
+              </button>
+            )}
+          </div>
+        ))}
+        <div>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={tiers.length >= 6} onClick={() => setTiers((ts) => [...ts, { ...EMPTY_TIER, minPromptTokens: 200_000 }])}>
+            加一列長提示價格
+          </button>
+        </div>
+      </fieldset>
+
+      <Field id={`note-${uid}`} label="備註（價格來源、核對日期）" grow>
+        <input id={`note-${uid}`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} className="input w-full" />
+      </Field>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="submit" className="btn" disabled={busy}>
+          {model ? "儲存" : "新增模型"}
+        </button>
+        <span className="text-xs text-mut">需要一列門檻為 0 的基本價格。供應商不另收快取寫入費時，快取寫入填與輸入相同的價格。改價只影響之後的請求。</span>
+      </div>
+    </form>
+  );
+}
+
+function Field({ id, label, grow, small, children }: { id: string; label: string; grow?: boolean; small?: boolean; children: React.ReactNode }) {
+  return (
+    <div className={`flex min-w-0 flex-col gap-1.5 ${grow ? "flex-[2_1_220px]" : small ? "flex-[1_1_110px]" : "flex-[1_1_170px]"}`}>
+      <label htmlFor={id} className="label">
+        {label}
+      </label>
+      {children}
+    </div>
+  );
+}

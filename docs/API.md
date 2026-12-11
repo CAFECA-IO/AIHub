@@ -39,15 +39,19 @@ curl https://aihub.caloud.tw/v1/chat/completions \
 
 | 方法與路徑 | 用途 | 需要金鑰 | 計費 |
 | --- | --- | --- | --- |
-| `POST /v1/chat/completions` | OpenAI 相容的對話介面：文字與圖片輸入、串流 | 是 | 是 |
-| `POST /v1/messages` | Anthropic 原生介面：另支援工具呼叫、思考、提示快取 | 是 | 是 |
+| `POST /v1/chat/completions` | OpenAI 相容的對話介面，所有模型都能用 | 是 | 是 |
+| `POST /v1/messages` | Anthropic 原生介面，只適用 Anthropic 的模型：工具呼叫、思考、提示快取 | 是 | 是 |
 | `POST /v1/messages/count_tokens` | 計算一個請求的輸入 token 數 | 是 | 否 |
 | `GET /v1/models` | 可用的模型與價格 | 否 | 否 |
 | `GET /v1/key` | 金鑰資訊與帳號餘額 | 是 | 否 |
 
 ## 模型與價格
 
-`GET /v1/models` 回傳目前開放的模型。價格照上游原價，單位為每百萬 token 的美元。
+模型名稱的格式是 `供應商/模型`。上游有七家：`anthropic`、`openai`、`google`（Gemini）、`xai`（Grok）、`deepseek`、`dashscope`（通義千問）、`moonshot`（Kimi）。
+
+開放哪些模型由管理者決定，會隨時間調整。`GET /v1/models` 回傳目前開放的模型與價格，網站的「模型與價格」頁顯示同一份資料。價格照上游原價，單位為每百萬 token 的美元。
+
+下表是 Anthropic 模型的價格：
 
 | `model` | 輸入 | 輸出 | 快取讀取 | 快取寫入（5 分鐘） | 快取寫入（1 小時） |
 | --- | --- | --- | --- | --- | --- |
@@ -57,9 +61,9 @@ curl https://aihub.caloud.tw/v1/chat/completions \
 | `anthropic/claude-haiku-5-5` | 0.10 | 0.50 | 0.01 | 0.125 | 0.20 |
 | `anthropic/claude-haiku-5-5`，提示超過 100,000 token | 0.50 | 2.50 | 0.05 | 0.625 | 1.00 |
 
-Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。上表僅供閱讀，實際價格以 `/v1/models` 的回應為準。
+Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。上表僅供閱讀，實際價格以 `/v1/models` 的回應為準。這四個模型的上下文長度為 1,000,000 token，單次輸出上限為 128,000 token。
 
-各模型的上下文長度為 1,000,000 token，單次輸出上限為 128,000 token。
+其他供應商的模型也可能依提示長度分級：`pricing.tiers` 有多列時，提示長度達到 `min_prompt_tokens` 的那一列適用於整個請求。快取寫入只有部分供應商另外收費；`cache_write_5m` 與 `cache_write_1h` 在 Anthropic 是 5 分鐘與 1 小時，在 OpenAI 是 30 分鐘與 12 小時，其餘供應商與輸入同價。`context_length` 與 `max_output_tokens` 尚未登錄時為 `null`。
 
 回應範例（節錄）：
 
@@ -91,16 +95,40 @@ Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。�
 
 | 參數 | 說明 |
 | --- | --- |
-| `model` | 必填。`/v1/models` 列出的名稱，例如 `anthropic/claude-sonnet-5-5`。不存在的模型回 404 |
-| `messages` | 必填。角色為 `system`、`user`、`assistant`；第一則非 system 訊息必須來自 user。內容可以是字串，或文字與圖片的陣列 |
+| `model` | 必填。`/v1/models` 列出的名稱，例如 `anthropic/claude-sonnet-5-5`。不存在或未開放的模型回 404 |
+| `messages` | 必填。內容可以是字串，或文字與圖片的陣列 |
 | `max_tokens` | 輸出上限，也可以寫成 `max_completion_tokens`。未指定時預設 16,000；額度不夠預設值時，會自動調降到額度負擔得起的上限（低於 1,024 則回 402） |
 | `stream` | 設為 `true` 以 SSE 串流回應 |
 | `stream_options` | `include_usage` 設為 `true` 時，串流結尾會多一筆用量 |
 | `stop` | 停止字串，可以是一個字串或字串陣列 |
 
-圖片以 `image_url` 傳入，接受 https 網址，或 base64 的 data URL（jpeg、png、gif、webp）。system 與 assistant 訊息只能是文字。
+其餘參數的處理方式依模型的供應商而不同。
 
-目前不支援，帶上會回 400：
+### Anthropic 以外的模型
+
+請求原樣轉給上游，回應原樣轉回，只有 `model` 換成 AIHub 的名稱。工具呼叫（`tools`、`tool_choice`）、結構化輸出（`response_format`）、`temperature` 等取樣參數、圖片輸入都會轉發，由上游依模型決定是否接受；上游不接受時會回 400，訊息是上游的原文。
+
+會讓上游另外計價的選項不支援，帶上會回 400：
+
+| 參數 | 說明 |
+| --- | --- |
+| `service_tier`（`default` 以外） | 加速或優先層級的價格不同 |
+| `tools` 裡 `function` 以外的類型、`web_search_options`、`search_parameters`、`enable_search` | 上游代為執行的搜尋與內建工具按次另計 |
+| `audio`、`modalities`（文字以外） | 只提供文字輸出 |
+| `n` 大於 1 | 一次只產生一個回應 |
+| `prediction`、`prompt_cache_retention` | 不提供 |
+
+用量（`usage`）是上游回報的原值。上游的 `completion_tokens` 不含思考 token 時，計費以 `total_tokens` 減去提示 token 為準。
+
+### Anthropic 的模型
+
+請求會轉成 Anthropic 的 Messages 格式，支援的範圍較小：
+
+- 訊息的角色為 `system`、`user`、`assistant`；第一則非 system 訊息必須來自 user；system 與 assistant 訊息只能是文字。
+- 圖片以 `image_url` 傳入，接受 https 網址，或 base64 的 data URL（jpeg、png、gif、webp）。
+- `temperature`、`top_p` 等取樣參數不會轉發給上游，因為這一代模型不接受；帶上不會出錯，但沒有作用。
+
+帶上會回 400：
 
 | 參數 | 說明 |
 | --- | --- |
@@ -108,8 +136,6 @@ Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。�
 | `response_format`（`text` 以外） | 結構化輸出 |
 | `n` 大於 1 | 一次只產生一個回應 |
 | `logprobs`、`top_logprobs`、`audio`、`prediction`、`web_search_options`、`modalities`（文字以外） | 不提供 |
-
-`temperature`、`top_p` 等取樣參數不會轉發給上游，因為這一代模型不接受；帶上不會出錯，但沒有作用。
 
 請求大小上限 20 MB。
 

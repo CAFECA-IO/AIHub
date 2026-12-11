@@ -1,11 +1,11 @@
 import { listKeysWithSpend, listRequests, usageDaily, usageSummary, type UsageFilter } from "@aihub/db";
-import { MODELS } from "@aihub/providers";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { REQUEST_COLUMNS, requestRow } from "@/components/requests";
 import { Bars, DataTable, Kpi, PageHeader, Section, compact, num, usd } from "@/components/ui";
 import { daysAgoStart, monthStart } from "@/server/cluster";
+import { allModelIds } from "@/server/catalog";
 import { db } from "@/server/db";
 import { getSession } from "@/server/session";
 
@@ -17,13 +17,13 @@ type Range = keyof typeof RANGES;
 const STATUSES = { ok: "完成", error: "失敗", aborted: "已中斷" } as const;
 
 /** 把網址參數轉成查詢條件；不認得的值一律忽略 */
-function parse(sp: Record<string, string | string[] | undefined>, account: string, keyIds: Set<string>) {
+function parse(sp: Record<string, string | string[] | undefined>, account: string, keyIds: Set<string>, modelIds: string[]) {
   const one = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : "");
   const range: Range = one("range") in RANGES ? (one("range") as Range) : "7d";
   const since = range === "month" ? monthStart() : daysAgoStart(range === "30d" ? 29 : 6);
   const filter: UsageFilter = { account, since };
   if (keyIds.has(one("key"))) filter.apiKeyId = one("key");
-  if (MODELS.some((m) => m.id === one("model"))) filter.modelId = one("model");
+  if (modelIds.includes(one("model"))) filter.modelId = one("model");
   if (one("status") in STATUSES) filter.status = one("status") as UsageFilter["status"];
   const page = Math.max(1, Math.min(10_000, Number.parseInt(one("page"), 10) || 1));
   return { range, filter, page };
@@ -33,8 +33,8 @@ export default async function Usage({ searchParams }: { searchParams: Promise<Re
   const s = await getSession();
   if (!s) redirect("/");
   const sp = await searchParams;
-  const keys = await listKeysWithSpend(db(), s.account);
-  const { range, filter, page } = parse(sp, s.account, new Set(keys.map((k) => k.id)));
+  const [keys, modelIds] = await Promise.all([listKeysWithSpend(db(), s.account), allModelIds()]);
+  const { range, filter, page } = parse(sp, s.account, new Set(keys.map((k) => k.id)), modelIds);
   const [summary, daily, rows] = await Promise.all([usageSummary(db(), filter), usageDaily(db(), filter), listRequests(db(), filter, { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE })]);
 
   // 圖表補上沒有請求的日子，最多顯示最近 14 天
@@ -71,7 +71,7 @@ export default async function Usage({ searchParams }: { searchParams: Promise<Re
         <form method="get" className="card flex flex-wrap items-end gap-3.5 p-4">
           <Select name="range" label="期間" value={range} options={Object.entries(RANGES)} />
           <Select name="key" label="金鑰" value={filter.apiKeyId ?? ""} options={[["", "全部金鑰"], ...keys.map((k): [string, string] => [k.id, k.name])]} />
-          <Select name="model" label="模型" value={filter.modelId ?? ""} options={[["", "全部模型"], ...MODELS.map((m): [string, string] => [m.id, m.id.replace(/^anthropic\//, "")])]} />
+          <Select name="model" label="模型" value={filter.modelId ?? ""} options={[["", "全部模型"], ...modelIds.map((id): [string, string] => [id, id])]} />
           <Select name="status" label="狀態" value={filter.status ?? ""} options={[["", "全部"], ...Object.entries(STATUSES)]} />
           <button type="submit" className="btn btn-ghost">
             套用

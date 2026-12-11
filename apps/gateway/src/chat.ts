@@ -4,7 +4,6 @@ import {
   ANTHROPIC_VERSION,
   BadRequestError,
   estimateOutputTokens,
-  findModel,
   fromAnthropicMessage,
   newStreamState,
   sseData,
@@ -17,10 +16,12 @@ import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { ApiKeyInfo } from "./app";
+import type { Catalog } from "./catalog";
+import { handleCompat } from "./compat";
 
 export interface ChatDeps {
-  /** 上游設定；沒有 apiKey 時聊天端點回 503 */
-  anthropic: { apiKey?: string; baseUrl: string };
+  /** 模型目錄與上游設定；供應商沒有金鑰時端點回 503 */
+  catalog: Catalog;
   fetch: typeof fetch;
   getBalanceMicro: (account: string) => Promise<bigint>;
   begin: (r: BeginRequest) => Promise<BeginResult>;
@@ -34,22 +35,22 @@ export const UPSTREAM_TIMEOUT_MS = 20 * 60_000;
 const MIN_AUTO_MAX_TOKENS = 1024;
 const KEEPALIVE_MS = 15_000;
 
-const err = (message: string, type: string, code: string, param?: string) => ({ error: { message, type, code, param: param ?? null } });
-const usd = (micro: bigint) => `$${(Number(micro) / 1_000_000).toFixed(6).replace(/0{1,4}$/, "")}`;
+export const err = (message: string, type: string, code: string, param?: string) => ({ error: { message, type, code, param: param ?? null } });
+export const usd = (micro: bigint) => `$${(Number(micro) / 1_000_000).toFixed(6).replace(/0{1,4}$/, "")}`;
 
 const reserveFor = (model: ModelInfo, inputTokens: number, maxTokens: number): bigint =>
   computeCostMicro(model.prices, { inputTokens, outputTokens: maxTokens, cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 });
 
-const usageFields = (u: Usage) => ({
+export const usageFields = (u: Usage) => ({
   promptTokens: promptTokens(u),
   completionTokens: u.outputTokens,
   cacheReadTokens: u.cacheReadTokens,
   cacheWriteTokens: u.cacheWrite5mTokens + u.cacheWrite1hTokens,
 });
-const NO_USAGE = { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+export const NO_USAGE = { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
 /** 上游錯誤 → 回給呼叫端的狀態碼與訊息。上游的認證錯誤是 AIHub 的設定問題，不把細節外洩。 */
-function mapUpstreamError(status: number, body: unknown): { status: ContentfulStatusCode; type: string; code: string; message: string } {
+export function mapUpstreamError(status: number, body: unknown): { status: ContentfulStatusCode; type: string; code: string; message: string } {
   const e = (body as { error?: { type?: string; message?: string } } | null)?.error;
   const message = typeof e?.message === "string" ? e.message : "Upstream provider error.";
   const upstreamType = typeof e?.type === "string" ? e.type : `http_${status}`;
@@ -72,9 +73,12 @@ export function createChatHandler(deps: ChatDeps) {
     } catch {
       return c.json(err("Request body must be valid JSON.", "invalid_request_error", "invalid_json"), 400);
     }
-    const model = typeof req?.model === "string" ? findModel(req.model) : undefined;
-    if (!model) return c.json(err(`The model \`${String(req?.model)}\` does not exist. See GET /v1/models.`, "invalid_request_error", "model_not_found", "model"), 404);
-    if (!deps.anthropic.apiKey) return c.json(err("This provider is not configured.", "upstream_error", "provider_unavailable"), 503);
+    const resolved = await deps.catalog.resolve(req?.model);
+    if (!resolved) return c.json(err(`The model \`${String(req?.model)}\` does not exist. See GET /v1/models.`, "invalid_request_error", "model_not_found", "model"), 404);
+    const { model, apiKey, baseUrl } = resolved;
+    if (!apiKey) return c.json(err("This provider is not configured.", "upstream_error", "provider_unavailable"), 503);
+    // OpenAI 相容的上游：請求原樣轉發
+    if (resolved.kind === "openai") return handleCompat(c, deps, req, { ...resolved, apiKey }, started);
 
     let t;
     try {
@@ -137,9 +141,9 @@ export function createChatHandler(deps: ChatDeps) {
     const timeout = setTimeout(() => upstreamAbort.abort(), UPSTREAM_TIMEOUT_MS);
     let res: Response;
     try {
-      res = await deps.fetch(new URL("/v1/messages", deps.anthropic.baseUrl), {
+      res = await deps.fetch(new URL("/v1/messages", baseUrl), {
         method: "POST",
-        headers: { "content-type": "application/json", "x-api-key": deps.anthropic.apiKey, "anthropic-version": ANTHROPIC_VERSION },
+        headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION },
         body: JSON.stringify(t.body),
         signal: upstreamAbort.signal,
       });

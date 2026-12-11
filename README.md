@@ -164,7 +164,7 @@ AIHub 這一側為此需要補上的只有兩項，都屬於模型集成的範�
 | `packages/solana` | 自行實作的 Solana 用戶端（base58、PDA 衍生、交易簽署、JSON-RPC）與入金程式的指令、事件解碼；不依賴第三方 Solana 套件 | 已實作 |
 | `packages/db` | Drizzle schema 與 migration | 初版 schema |
 | `packages/billing` | 儲值手續費與門檻、依價格級距計算成本 | 已實作 |
-| `packages/providers` | 模型目錄與上游原價、OpenAI ↔ Anthropic 轉換 | Anthropic 已實作 |
+| `packages/providers` | 上游轉接：OpenAI ↔ Anthropic 轉換、Anthropic 原生直通、OpenAI 相容上游的直通與用量解析 | 已實作 |
 | `deploy/` | 本機開發用的 compose 檔 | |
 | `docs/images/` | README 的示意圖；以 `python3 docs/images/src/build.py` 重新產生 | |
 | `.caloud/` | Caloud 部署與驗證設定 | |
@@ -203,10 +203,11 @@ AIHub 以 [Caloud](https://github.com/CAFECA-IO/Caloud) 專案的方式部署：
 
 - 對外服務是 `web`（port 3000）。Caloud 每個專案只有一個對外服務，所以 `/v1/*` 由 web 以串流方式轉發到 gateway（`apps/web/src/lib/gateway-proxy.ts`）。
 - 資料庫密碼使用 Caloud 產生的 `${CALOUD_DB_PASSWORD}`，不需手動設定。
-- **必須在 Caloud 專案變數設定 `ANTHROPIC_API_KEY`**（上游金鑰）。沒設定時 `/v1/chat/completions` 回 503。
+- **上游金鑰**在後臺的「供應商與模型」頁設定，加密後存進資料庫。加密用的主金鑰是 Caloud 專案秘密變數 `AIHUB_SECRET_KEY`（32 位元組的隨機值，用 `openssl rand -hex 32` 產生）；沒設定時無法在後臺儲存金鑰。主金鑰遺失或更換後，已存的上游金鑰都解不開，要重新輸入。
+- `ANTHROPIC_API_KEY` 仍可使用：後臺沒有設定 Anthropic 的金鑰時，沿用這個變數。供應商沒有金鑰時，它的模型回 503。
 - 選填 `AIHUB_ADMIN_ACCOUNTS`：可在主控台手動調整額度的管理者帳號（CAFECA 身分地址，逗號分隔）。入金功能上線前靠它加測試額度。
 - **必須在 Caloud 專案變數設定 `AIHUB_PUBLIC_ORIGIN`**（例如 `https://aihub.example`）。CAFECA 登入簽章會綁定這個網址，它必須與瀏覽器網址列完全相同（含 `https://`，不含結尾斜線），否則無法登入。
-- 其他機密（之後的上游金鑰主金鑰、Solana 操作金鑰）在 Caloud 專案的秘密變數設定。
+- 其他機密（Solana 操作金鑰）在 Caloud 專案的秘密變數設定。
 
 本機要模擬 Caloud 的啟動方式：
 
@@ -223,10 +224,11 @@ CALOUD_DB_PASSWORD=dev docker compose --project-directory . -f .caloud/compose.y
 | `/deposit` | 儲值：入金位址、規則、入金紀錄 | 是 |
 | `/keys` | API 金鑰：建立（可設累計花費上限）、已花費、撤銷 | 是 |
 | `/usage` | 用量：依期間、金鑰、模型、狀態篩選；每日花費；請求紀錄；匯出 CSV | 是 |
-| `/models` | 模型與價格（來自程式碼裡的模型目錄） | 否 |
+| `/models` | 目前開放的模型與價格 | 否 |
 | `/docs` | API 文件，由 [docs/API.md](docs/API.md) 在建置時產生 | 否 |
 | `/admin` | 後臺的營運總覽：使用者數、全站額度、今日成本、本月手續費收入、系統狀態、需要留意的事項 | 管理者 |
 | `/admin/usage` | 全站用量統計：依模型、用量最高的使用者、請求紀錄 | 管理者 |
+| `/admin/providers` | 供應商與模型：設定七家上游的金鑰（只顯示末四碼）、測試連線、啟用或停用；模型的開關、新增與改價；異動紀錄 | 管理者 |
 | `/admin/users` | 使用者列表與搜尋；個別使用者頁可手動調整額度、停用或恢復帳號 | 管理者 |
 | `/admin/ledger` | 鏈上設定、待入帳的入金位址、入金紀錄與帳本的對帳、帳本分錄 | 管理者 |
 
@@ -262,11 +264,14 @@ curl https://<專案網域>/v1/chat/completions \
   -d '{"model": "anthropic/claude-haiku-5-5", "max_tokens": 1024, "messages": [{"role": "user", "content": "你好"}]}'
 ```
 
-- 介面與 OpenAI Chat Completions 相容，支援文字與圖片輸入、system 訊息、`stop`、`max_tokens`、串流（含 `stream_options.include_usage`）。
-- **尚未支援**（回 400）：工具呼叫、結構化輸出（`response_format`）、`n > 1`、logprobs、音訊。
-- **會被略過的參數**：`temperature`、`top_p` 等取樣參數。Claude 5.5 系列收到這些參數會回錯誤，所以不轉發。
-- 沒指定 `max_tokens` 時預設 16,000。Claude 5.5 系列的思考 token 算在輸出與 `max_tokens` 內，設太小回應容易被截斷。
-- 模型與價格定義在 `packages/providers/src/catalog.ts`，`GET /v1/models` 會列出。上游調價時改這個檔案並重新部署。
+- 上游有七家：Anthropic、OpenAI、Google Gemini、xAI Grok、DeepSeek、阿里雲百煉 DashScope、Moonshot Kimi。不接 OpenRouter 這類聚合服務。供應商由 migration 建立，後臺不能新增供應商或改上游網址。
+- 供應商、模型與價格存在資料庫（`providers`、`models`），由後臺「供應商與模型」頁管理；閘道每 15 秒重讀一次，異動不必重新部署。`GET /v1/models` 只列出可呼叫的模型：供應商與模型都啟用，且供應商有金鑰。
+- **Anthropic 的模型**：`/v1/chat/completions` 會把請求轉成 Messages 格式（`packages/providers/src/anthropic.ts`）。支援文字與圖片輸入、system 訊息、`stop`、`max_tokens`、串流；工具呼叫與結構化輸出回 400（請改用 `/v1/messages`）；`temperature` 等取樣參數不轉發，因為 Claude 5.5 系列不接受。
+- **其他六家**都提供 OpenAI 相容端點，請求原樣轉發（`packages/providers/src/compat.ts`、`apps/gateway/src/compat.ts`），只換模型代號、補上輸出上限，串流時一律向上游要用量。工具呼叫、結構化輸出、取樣參數由上游決定是否接受。
+- 會讓上游另外計價的選項一律回 400：`service_tier`、上游代為執行的搜尋與內建工具、語音輸出、`n > 1`。
+- 用量解析涵蓋各家的差異：快取命中的欄位（`prompt_tokens_details.cached_tokens` 或 DeepSeek 的 `prompt_cache_hit_tokens`）；有些上游的 `completion_tokens` 不含思考 token，這時以 `total_tokens` 補上。串流正常結束但上游沒回報用量時，以估算值入帳，請求紀錄的錯誤碼欄位記為 `usage_estimated`。
+- 沒指定 `max_tokens` 時預設 16,000。思考 token 算在輸出與上限內，設太小回應容易被截斷。
+- 價格模型的限制：一個模型只有一張依提示長度分級的價目表。DeepSeek 分尖峰與離峰，目錄登錄的是尖峰價；DashScope 部分模型的思考模式輸出價不同，這類模型沒有放進初始目錄。
 
 ### Anthropic 原生端點
 

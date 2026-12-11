@@ -1,5 +1,4 @@
 import { hashApiKey } from "@aihub/auth";
-import { MODELS } from "@aihub/providers";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
@@ -74,7 +73,7 @@ export function createApp(deps: AppDeps = {}) {
   });
 
   // OpenAI 相容的模型清單，附上游原價
-  app.get("/v1/models", (c) => c.json(listModels(MODELS)));
+  app.get("/v1/models", async (c) => c.json(listModels(deps.chat ? await deps.chat.catalog.list() : [])));
 
   if (deps.chat) {
     const chat = createChatHandler({ ...deps.chat, getBalanceMicro: deps.getBalanceMicro ?? (async () => 0n) });

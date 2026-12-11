@@ -1,0 +1,250 @@
+import { newApiKey } from "@aihub/auth";
+import { tier } from "@aihub/billing";
+import type { BeginRequest, FinishRequest, ModelRow, ProviderRow } from "@aihub/db";
+import { describe, expect, it } from "vitest";
+import { createApp, type ApiKeyInfo } from "./app";
+import { createCatalog, staticCatalog, type ResolvedModel } from "./catalog";
+
+const issued = newApiKey();
+const GPT: ResolvedModel = {
+  // $2 / $10，快取命中 $0.10；提示 ≥ 200,000 token 時 $4 / $20
+  model: { id: "openai/gpt-test", provider: "openai", upstreamId: "gpt-test", name: "GPT Test", contextWindow: null, maxOutputTokens: null, prices: [tier({ input: "2", output: "10", cacheRead: "0.10", cacheWrite5m: "2.50", cacheWrite1h: "5" }), tier({ minPromptTokens: 200_000, input: "4", output: "20", cacheRead: "0.20", cacheWrite5m: "5", cacheWrite1h: "10" })] },
+  kind: "openai",
+  baseUrl: "https://openai.test/v1/",
+  apiKey: "sk-upstream",
+  maxTokensParam: "max_completion_tokens",
+};
+const COMPLETION = { id: "chatcmpl-up", object: "chat.completion", model: "gpt-test-2026", choices: [{ index: 0, message: { role: "assistant", content: "hello" }, finish_reason: "stop" }], usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500, prompt_tokens_details: { cached_tokens: 400 } } };
+
+function harness(o: { balanceMicro?: bigint; upstream?: (req: Request) => Response | Promise<Response>; entry?: ResolvedModel } = {}) {
+  let balance = o.balanceMicro ?? 10_000_000n;
+  const begun: BeginRequest[] = [];
+  const finished: FinishRequest[] = [];
+  const calls: { url: string; headers: Headers; body: any }[] = [];
+  const record: ApiKeyInfo = { id: "k1", account: "0xabc", name: "t", keyPrefix: issued.prefix, limitMicro: null };
+  const app = createApp({
+    findApiKey: async (hash) => (hash === issued.hash ? record : null),
+    getBalanceMicro: async () => balance,
+    chat: {
+      catalog: staticCatalog({ apiKey: "sk-ant-test", baseUrl: "https://anthropic.test" }, [o.entry ?? GPT]),
+      fetch: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const req = new Request(input, init);
+        calls.push({ url: req.url, headers: req.headers, body: await req.clone().json() });
+        return (o.upstream ?? (() => Response.json(COMPLETION)))(req);
+      }) as typeof fetch,
+      begin: async (r) => {
+        if (balance < r.reserveMicro) return { ok: false, reason: "insufficient_balance", availableMicro: balance };
+        begun.push(r);
+        balance -= r.reserveMicro;
+        return { ok: true, requestId: `req-${begun.length}` };
+      },
+      finish: async (f) => {
+        finished.push(f);
+        balance += begun[finished.length - 1]!.reserveMicro - f.costMicro;
+        return true;
+      },
+    },
+  });
+  const post = (body: unknown, path = "/v1/chat/completions") => app.request(path, { method: "POST", headers: { authorization: `Bearer ${issued.key}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+  return { app, post, begun, finished, calls, balance: () => balance };
+}
+const ask = (over: Record<string, unknown> = {}) => ({ model: "openai/gpt-test", messages: [{ role: "user", content: "hi" }], max_tokens: 2000, ...over });
+const sse = (events: unknown[], done = true) => new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + (done ? "data: [DONE]\n\n" : ""), { headers: { "content-type": "text/event-stream" } });
+const dataLines = (text: string) => text.split("\n\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6));
+
+describe("OpenAI 相容上游", () => {
+  it("非串流：原樣轉發、換回模型名稱、依上游用量結算", async () => {
+    const h = harness();
+    const tools = [{ type: "function", function: { name: "f", parameters: {} } }];
+    const res = await h.post(ask({ tools, temperature: 0.5 }));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as typeof COMPLETION;
+    expect(body.model).toBe("openai/gpt-test");
+    expect(body.choices[0]!.message.content).toBe("hello");
+    expect(body.usage.total_tokens).toBe(1500);
+
+    expect(h.calls[0]!.url).toBe("https://openai.test/v1/chat/completions");
+    expect(h.calls[0]!.headers.get("authorization")).toBe("Bearer sk-upstream");
+    expect(h.calls[0]!.body).toMatchObject({ model: "gpt-test", max_tokens: 2000, tools, temperature: 0.5 });
+    // 600 × $2 + 400 × $0.10 + 500 × $10（每百萬）= 1200 + 40 + 5000 micro-USD
+    expect(h.finished[0]).toMatchObject({ status: "ok", costMicro: 6240n, promptTokens: 1000, completionTokens: 500, cacheReadTokens: 400, upstreamId: "chatcmpl-up" });
+    expect(h.begun[0]).toMatchObject({ modelId: "openai/gpt-test", provider: "openai" });
+    expect(h.balance()).toBe(10_000_000n - 6240n);
+  });
+
+  it("沒指定上限時補上預設值，額度不足時自動調降", async () => {
+    const h = harness();
+    await h.post(ask({ max_tokens: undefined }));
+    expect(h.calls[0]!.body.max_completion_tokens).toBe(16_000);
+    // 餘額 $0.05：負擔不起 16,000 個輸出 token（$0.16），調降到負擔得起的上限
+    const poor = harness({ balanceMicro: 50_000n });
+    expect((await poor.post(ask({ max_tokens: undefined }))).status).toBe(200);
+    const cap = poor.calls[0]!.body.max_completion_tokens;
+    expect(cap).toBeGreaterThan(1024);
+    expect(cap).toBeLessThan(5_000);
+  });
+
+  it("長提示改用較高的價格級距", async () => {
+    const h = harness({ upstream: () => Response.json({ ...COMPLETION, usage: { prompt_tokens: 200_000, completion_tokens: 100, total_tokens: 200_100 } }) });
+    await h.post(ask());
+    expect(h.finished[0]!.costMicro).toBe(800_000n + 2_000n);
+  });
+
+  it("餘額不足回 402，不呼叫上游", async () => {
+    const h = harness({ balanceMicro: 100n });
+    expect((await h.post(ask())).status).toBe(402);
+    expect(h.calls.length).toBe(0);
+  });
+
+  it("會另外計價的選項回 400", async () => {
+    const h = harness();
+    expect((await h.post(ask({ service_tier: "priority" }))).status).toBe(400);
+    expect((await h.post(ask({ tools: [{ type: "web_search" }] }))).status).toBe(400);
+    expect(h.calls.length).toBe(0);
+  });
+
+  it("上游錯誤不收費，且不外洩上游的認證錯誤", async () => {
+    const h = harness({ upstream: () => Response.json({ error: { message: "Incorrect API key provided: sk-upstream", type: "invalid_request_error", code: "invalid_api_key" } }, { status: 401 }) });
+    const res = await h.post(ask());
+    expect(res.status).toBe(502);
+    expect(await res.text()).not.toContain("sk-upstream");
+    expect(h.finished[0]).toMatchObject({ status: "error", costMicro: 0n });
+    expect(h.balance()).toBe(10_000_000n);
+
+    const bad = harness({ upstream: () => Response.json({ error: { message: "bad temperature", type: "invalid_request_error" } }, { status: 400 }) });
+    const r2 = await bad.post(ask());
+    expect(r2.status).toBe(400);
+    expect(((await r2.json()) as { error: { message: string } }).error.message).toBe("bad temperature");
+  });
+
+  it("200 但沒有用量：不收費回 502", async () => {
+    const h = harness({ upstream: () => Response.json({ id: "x", choices: [] }) });
+    expect((await h.post(ask())).status).toBe(502);
+    expect(h.finished[0]).toMatchObject({ status: "error", costMicro: 0n, errorCode: "upstream_invalid_response" });
+  });
+
+  it("串流：轉發內容、向上游要用量、呼叫端沒要就不附用量", async () => {
+    const events = [
+      { id: "c1", model: "gpt-test", choices: [{ index: 0, delta: { role: "assistant", content: "he" }, finish_reason: null }], usage: null },
+      { id: "c1", model: "gpt-test", choices: [{ index: 0, delta: { content: "llo" }, finish_reason: null }], usage: null },
+      { id: "c1", model: "gpt-test", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: null },
+      { id: "c1", model: "gpt-test", choices: [], usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 } },
+    ];
+    const h = harness({ upstream: () => sse(events) });
+    const res = await h.post(ask({ stream: true }));
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const lines = dataLines(await res.text());
+    expect(h.calls[0]!.body.stream_options).toEqual({ include_usage: true });
+    expect(lines.at(-1)).toBe("[DONE]");
+    const chunks = lines.slice(0, -1).map((l) => JSON.parse(l));
+    expect(chunks.length).toBe(3);
+    expect(chunks.map((ch) => ch.choices[0].delta.content ?? "").join("")).toBe("hello");
+    expect(chunks.every((ch) => ch.model === "openai/gpt-test" && !("usage" in ch))).toBe(true);
+    // 10 × $2 + 3 × $10（每百萬）= 20 + 30 micro-USD
+    expect(h.finished[0]).toMatchObject({ status: "ok", costMicro: 50n, promptTokens: 10, completionTokens: 3, upstreamId: "c1" });
+
+    const h2 = harness({ upstream: () => sse(events) });
+    const lines2 = dataLines(await (await h2.post(ask({ stream: true, stream_options: { include_usage: true } }))).text());
+    expect(JSON.parse(lines2.at(-2)!).usage.total_tokens).toBe(13);
+  });
+
+  it("串流沒有回報用量：以估算值入帳並註記", async () => {
+    const h = harness({ upstream: () => sse([{ id: "c1", choices: [{ index: 0, delta: { content: "abcdefgh" }, finish_reason: "stop" }] }]) });
+    await (await h.post(ask({ stream: true }))).text();
+    expect(h.finished[0]).toMatchObject({ status: "ok", errorCode: "usage_estimated", completionTokens: 4 });
+    expect(h.finished[0]!.costMicro).toBeGreaterThan(0n);
+  });
+
+  it("串流中斷：已產生的內容照樣計費，並通知呼叫端", async () => {
+    const h = harness({ upstream: () => sse([{ id: "c1", choices: [{ index: 0, delta: { content: "abcdefgh" }, finish_reason: null }] }], false) });
+    const text = await (await h.post(ask({ stream: true }))).text();
+    expect(text).toContain("upstream_stream_interrupted");
+    expect(text).not.toContain("[DONE]");
+    expect(h.finished[0]).toMatchObject({ status: "error", errorCode: "upstream_stream_interrupted", completionTokens: 4 });
+  });
+
+  it("/v1/models 列出兩種上游的模型；/v1/messages 只接受 Anthropic 的模型", async () => {
+    const h = harness();
+    const list = (await (await h.app.request("/v1/models")).json()) as { data: { id: string; owned_by: string; context_length: number | null }[] };
+    expect(list.data.find((m) => m.id === "openai/gpt-test")).toMatchObject({ owned_by: "openai", context_length: null });
+    expect(list.data.some((m) => m.id === "anthropic/claude-sonnet-5-5")).toBe(true);
+    const res = await h.app.request("/v1/messages", { method: "POST", headers: { "x-api-key": issued.key, "content-type": "application/json" }, body: JSON.stringify({ model: "openai/gpt-test", max_tokens: 10, messages: [{ role: "user", content: "hi" }] }) });
+    expect(res.status).toBe(400);
+    expect(h.calls.length).toBe(0);
+  });
+});
+
+describe("createCatalog", () => {
+  const base = { maxTokensParam: "max_tokens", keyLast4: null, sort: 0, checkedAt: null, checkOk: null, checkMessage: null, createdAt: new Date(), updatedAt: new Date() };
+  const prices = [{ minPromptTokens: 0, input: "1", output: "2", cacheRead: "0.1", cacheWrite5m: "1", cacheWrite1h: "1" }];
+  const mrow = (id: string, providerId: string, over: Partial<ModelRow> = {}): ModelRow => ({ id, providerId, upstreamId: id.split("/")[1]!, name: id, contextWindow: null, maxOutputTokens: null, prices, enabled: true, sort: 0, note: null, createdAt: new Date(), updatedAt: new Date(), ...over });
+  const providers: ProviderRow[] = [
+    { ...base, id: "anthropic", name: "Anthropic", kind: "anthropic", baseUrl: "https://a.test", keyCipher: null, enabled: true },
+    { ...base, id: "openai", name: "OpenAI", kind: "openai", baseUrl: "https://o.test/v1", keyCipher: "enc:sk-o", enabled: true },
+    { ...base, id: "xai", name: "xAI", kind: "openai", baseUrl: "https://x.test/v1", keyCipher: "enc:sk-x", enabled: false },
+    { ...base, id: "google", name: "Gemini", kind: "openai", baseUrl: "https://g.test", keyCipher: null, enabled: true },
+    { ...base, id: "deepseek", name: "DeepSeek", kind: "openai", baseUrl: "https://d.test", keyCipher: "broken", enabled: true },
+  ];
+  const models = [
+    mrow("anthropic/claude-x", "anthropic"),
+    mrow("openai/gpt-a", "openai"),
+    mrow("openai/gpt-off", "openai", { enabled: false }),
+    mrow("openai/gpt-badprice", "openai", { prices: [{ ...prices[0]!, input: "abc" }] }),
+    mrow("xai/grok", "xai"),
+    mrow("google/gemini", "google"),
+    mrow("deepseek/flash", "deepseek"),
+  ];
+  const make = (o: { loads?: { n: number }; fail?: { on: boolean }; now?: { t: number } } = {}) =>
+    createCatalog({
+      load: async () => {
+        if (o.loads) o.loads.n += 1;
+        if (o.fail?.on) throw new Error("db down");
+        return { providers, models };
+      },
+      decrypt: (c) => {
+        if (!c.startsWith("enc:")) throw new Error("bad");
+        return c.slice(4);
+      },
+      env: { anthropic: { apiKey: "sk-env" } },
+      now: () => o.now?.t ?? 0,
+      onError: () => {},
+    });
+
+  it("只列出可呼叫的模型：供應商與模型都啟用且有金鑰", async () => {
+    const ids = (await make().list()).map((m) => m.id);
+    expect(ids).toEqual(["anthropic/claude-x", "openai/gpt-a"]);
+  });
+  it("金鑰來源：資料庫優先，Anthropic 可用環境變數；解不開或沒設定時沒有金鑰", async () => {
+    const c = make();
+    expect((await c.resolve("anthropic/claude-x"))?.apiKey).toBe("sk-env");
+    expect(await c.resolve("openai/gpt-a")).toMatchObject({ apiKey: "sk-o", kind: "openai", baseUrl: "https://o.test/v1" });
+    expect((await c.resolve("google/gemini"))!.apiKey).toBeUndefined();
+    expect((await c.resolve("deepseek/flash"))!.apiKey).toBeUndefined();
+  });
+  it("停用的供應商或模型、價格有誤的模型都找不到", async () => {
+    const c = make();
+    expect(await c.resolve("xai/grok")).toBeNull();
+    expect(await c.resolve("openai/gpt-off")).toBeNull();
+    expect(await c.resolve("openai/gpt-badprice")).toBeNull();
+    expect(await c.resolve(undefined)).toBeNull();
+  });
+  it("上游代號只在 Anthropic 原生端點可用", async () => {
+    const c = make();
+    expect(await c.resolve("claude-x")).toBeNull();
+    expect((await c.resolve("claude-x", { anthropicAlias: true }))?.model.id).toBe("anthropic/claude-x");
+    expect(await c.resolve("gpt-a", { anthropicAlias: true })).toBeNull();
+  });
+  it("快取期間不重讀；讀取失敗時沿用舊資料", async () => {
+    const loads = { n: 0 };
+    const fail = { on: false };
+    const now = { t: 0 };
+    const c = make({ loads, fail, now });
+    await c.list();
+    await c.list();
+    expect(loads.n).toBe(1);
+    now.t = 20_000;
+    fail.on = true;
+    expect((await c.list()).length).toBe(2);
+    expect(loads.n).toBe(2);
+  });
+});
