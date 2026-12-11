@@ -1,6 +1,6 @@
 import { serve } from "@hono/node-server";
 import { decryptSecret, parseSecretKey } from "@aihub/auth";
-import { beginRequest, createDb, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey } from "@aihub/db";
+import { beginRequest, createDb, expireCouponGrants, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey } from "@aihub/db";
 import { createApp } from "./app";
 import { createCatalog } from "./catalog";
 import { UPSTREAM_TIMEOUT_MS } from "./chat";
@@ -63,7 +63,15 @@ const reconcile = () =>
   reconcileOrphanRequests(db, ORPHAN_MINUTES)
     .then((n) => n > 0 && console.warn(`reconciled ${n} orphan request(s)`))
     .catch((e) => console.error("reconcile failed", e));
+// 優惠點數到期處理：把到期未用完的點數寫成失效分錄（到期後就已不能使用，這裡只是補上帳本）
+const expire = () =>
+  expireCouponGrants(db)
+    .then((n) => n > 0 && console.log(`expired ${n} coupon grant(s)`))
+    .catch((e) => console.error("coupon expiry failed", e));
 void reconcile();
+void expire();
+const expireTimer = setInterval(expire, 5 * 60_000);
+expireTimer.unref();
 const reconcileTimer = setInterval(reconcile, 5 * 60_000);
 reconcileTimer.unref();
 const server = serve({ fetch: app.fetch, port }, (info) => console.log(`gateway listening on :${info.port}`));

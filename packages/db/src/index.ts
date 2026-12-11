@@ -36,3 +36,4 @@ export * from "./usage";
 export * from "./admin";
 export * from "./catalog";
 export * from "./internal";
+export * from "./coupons";

@@ -4,6 +4,8 @@ export const LEDGER_TYPE: Record<string, { label: string; kind: "ok" | "warn" | 
   reserve: { label: "預扣", kind: "mute" },
   settle: { label: "結算", kind: "mute" },
   adjust: { label: "手動調整", kind: "acc" },
+  coupon: { label: "優惠券", kind: "ok" },
+  coupon_expire: { label: "點數失效", kind: "warn" },
 };
 
 /** 帶正負號的金額：+$1.00、−$0.042 */

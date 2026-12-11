@@ -24,3 +24,5 @@ export function daysAgoStart(n: number, now = new Date()): Date {
 }
 
 export const fmtTime = (d: Date) => d.toLocaleString("zh-TW", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: "Asia/Taipei" });
+/** 台北時間的日期，例如 2027/01/10 */
+export const fmtDate = (d: Date) => d.toLocaleDateString("zh-TW", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Taipei" });

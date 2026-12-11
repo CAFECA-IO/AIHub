@@ -43,11 +43,16 @@ export async function touchApiKey(db: Db, id: string, internal = false): Promise
     .where(and(eq(t.id, id), or(isNull(t.lastUsedAt), lt(t.lastUsedAt, sql`now() - interval '1 minute'`))));
 }
 
-/** 餘額 = 帳本分錄總和（micro-USD） */
-export async function getBalanceMicro(db: Db, account: string): Promise<bigint> {
-  const [row] = await db
-    .select({ total: sql<string>`coalesce(sum(${ledgerEntries.amountMicro}), 0)::text` })
-    .from(ledgerEntries)
-    .where(eq(ledgerEntries.account, account));
-  return BigInt(row?.total ?? "0");
+/**
+ * 可用額度（micro-USD）= 帳本分錄總和 − 已過到期時間、但排程還沒寫入失效分錄的優惠點數。
+ * 後者讓點數一過期就不能再用，不必等排程。
+ */
+export async function getBalanceMicro(db: Pick<Db, "select" | "execute">, account: string): Promise<bigint> {
+  const rows = await db.execute<{ total: string }>(sql`
+    select (
+      coalesce((select sum(amount_micro) from ledger_entries where account = ${account}), 0)
+      - coalesce((select sum(amount_micro - used_micro) from coupon_grants
+                  where account = ${account} and expired_at is null and expires_at is not null and expires_at <= now()), 0)
+    )::text as total`);
+  return BigInt((rows as unknown as { total: string }[])[0]?.total ?? "0");
 }

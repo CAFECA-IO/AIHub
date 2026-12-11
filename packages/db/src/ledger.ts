@@ -1,5 +1,7 @@
 import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import type { Db } from "./index";
+import { getBalanceMicro } from "./queries";
+import { allocatePoints } from "./coupons";
 import { ledgerEntries, requests, users } from "./schema";
 
 export interface BeginRequest {
@@ -43,8 +45,7 @@ export async function beginRequest(db: Db, r: BeginRequest): Promise<BeginResult
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${r.account}, 0))`);
 
-    const [bal] = await tx.select({ total: sumText(ledgerEntries.amountMicro) }).from(ledgerEntries).where(eq(ledgerEntries.account, r.account));
-    const balance = BigInt(bal?.total ?? "0");
+    const balance = await getBalanceMicro(tx, r.account);
     if (balance < r.reserveMicro) return { ok: false, reason: "insufficient_balance", availableMicro: balance } as const;
 
     if (r.keyLimitMicro !== null) {
@@ -116,10 +117,15 @@ export async function finishRequest(db: Db, f: FinishRequest): Promise<boolean> 
         completedAt: sql`now()`,
       })
       .where(and(eq(requests.id, f.requestId), eq(requests.status, "pending")))
-      .returning({ account: requests.account, reserveMicro: requests.reserveMicro });
+      .returning({ account: requests.account, reserveMicro: requests.reserveMicro, createdAt: requests.createdAt });
     if (!row) return false;
     // 內部請求沒有帳號，也沒有預扣分錄
     if (row.account === null) return true;
+    // 成本先由優惠點數支付（請求開始時仍有效的點數，先到期的先用）
+    if (f.costMicro > 0n) {
+      const points = await allocatePoints(tx, row.account, f.costMicro, row.createdAt);
+      if (points > 0n) await tx.update(requests).set({ pointsMicro: points }).where(eq(requests.id, f.requestId));
+    }
     await tx.insert(ledgerEntries).values({ account: row.account, type: "settle", amountMicro: row.reserveMicro - f.costMicro, requestId: f.requestId });
     return true;
   });

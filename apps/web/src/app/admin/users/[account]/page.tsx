@@ -1,4 +1,4 @@
-import { getUserDetail, listKeysWithSpend, listLedger, listRequests } from "@aihub/db";
+import { getUserDetail, listKeysWithSpend, listLedger, listRequests, usablePoints } from "@aihub/db";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -8,7 +8,7 @@ import { REQUEST_COLUMNS, requestRow } from "@/components/requests";
 import { Chip, DataTable, Mono, PageHeader, Section, num, usd } from "@/components/ui";
 import { UserActions } from "@/components/UserActions";
 import { requireAdminPage } from "@/server/admin";
-import { fmtTime } from "@/server/cluster";
+import { fmtDate, fmtTime } from "@/server/cluster";
 import { db } from "@/server/db";
 
 export const metadata: Metadata = { title: "使用者" };
@@ -20,7 +20,7 @@ export default async function AdminUser({ params }: { params: Promise<{ account:
   if (!/^0x[0-9a-f]{40}$/.test(account)) notFound();
   const u = await getUserDetail(db(), account);
   if (!u) notFound();
-  const [keys, ledger, recent] = await Promise.all([listKeysWithSpend(db(), account), listLedger(db(), { account }, { limit: 15, offset: 0 }), listRequests(db(), { account, since: new Date(0) }, { limit: 10, offset: 0 })]);
+  const [keys, ledger, recent, points] = await Promise.all([listKeysWithSpend(db(), account), listLedger(db(), { account }, { limit: 15, offset: 0 }), listRequests(db(), { account, since: new Date(0) }, { limit: 10, offset: 0 }), usablePoints(db(), account)]);
 
   return (
     <>
@@ -40,6 +40,7 @@ export default async function AdminUser({ params }: { params: Promise<{ account:
               rows={[
                 ["狀態", u.disabledAt ? <Chip kind="bad">已停用 · {date(u.disabledAt)}</Chip> : <Chip kind="ok">啟用中</Chip>],
                 ["餘額", usd(u.balanceMicro)],
+                ["其中優惠點數", points.micro > 0n ? `${usd(points.micro, 2)}${points.nextExpiry ? `（${fmtDate(points.nextExpiry)} 起到期）` : ""}` : "—"],
                 ["累計入金", usd(u.depositedMicro, 2)],
                 ["累計花費", `${usd(u.spentMicro)}（${num(u.requests)} 筆請求）`],
                 ["金鑰", `${num(u.keys.total)} 把（有效 ${num(u.keys.active)}）`],

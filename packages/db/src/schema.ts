@@ -143,7 +143,8 @@ export const deposits = pgTable(
   ],
 );
 
-export const ledgerEntryType = pgEnum("ledger_entry_type", ["deposit", "fee", "reserve", "settle", "adjust"]);
+/** coupon：兌換優惠券得到的點數；coupon_expire：到期未用完而失效的點數（負數） */
+export const ledgerEntryType = pgEnum("ledger_entry_type", ["deposit", "fee", "reserve", "settle", "adjust", "coupon", "coupon_expire"]);
 
 /** 只增不改的帳本；餘額 = 某帳號所有分錄 amount_micro 的總和 */
 export const ledgerEntries = pgTable(
@@ -189,6 +190,8 @@ export const requests = pgTable(
     reserveMicro: micro("reserve_micro").notNull().default(sql`0`),
     /** 結算後的實際成本（上游原價） */
     costMicro: micro("cost_micro").notNull().default(sql`0`),
+    /** 實際成本中由優惠點數支付的部分（結算時依「先到期先用」分配） */
+    pointsMicro: micro("points_micro").notNull().default(sql`0`),
     latencyMs: integer("latency_ms"),
     /** 上游回傳的訊息代號，供對帳與除錯 */
     upstreamId: text("upstream_id"),
@@ -274,4 +277,53 @@ export const catalogEvents = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("catalog_events_created_idx").on(t.createdAt)],
+);
+
+/**
+ * 優惠券。點數金額與期限建立後不能修改，只能停用；停用後不能再兌換，已兌換的點數不受影響。
+ * 點數期限三種：兌換後起算天數（validDays）、固定到期日（expiresAt）、不設期限（兩者皆 null）。
+ */
+export const coupons = pgTable("coupons", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  /** 大寫英數字與連字號，全站唯一 */
+  code: text("code").notNull().unique(),
+  amountMicro: micro("amount_micro").notNull(),
+  /** 可兌換次數上限；null 表示不限 */
+  maxRedemptions: integer("max_redemptions"),
+  /** 兌換截止時間；null 表示不設截止 */
+  redeemUntil: timestamp("redeem_until", { withTimezone: true }),
+  validDays: integer("valid_days"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  /** 只有管理者看得到 */
+  note: text("note"),
+  createdBy: text("created_by").notNull(),
+  disabledAt: timestamp("disabled_at", { withTimezone: true }),
+  createdAt: createdAt(),
+});
+
+/**
+ * 一次兌換得到的點數。可用點數 = amount − used − expired。
+ * 結算時依到期日由近到遠分配成本（used 增加）；到期後由排程把剩餘點數寫成 coupon_expire 分錄並填 expired。
+ */
+export const couponGrants = pgTable(
+  "coupon_grants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    couponId: uuid("coupon_id").notNull().references(() => coupons.id),
+    account: text("account").notNull().references(() => users.account),
+    amountMicro: micro("amount_micro").notNull(),
+    usedMicro: micro("used_micro").notNull().default(sql`0`),
+    /** null 表示不會到期 */
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    /** 到期處理後填入：失效的點數與處理時間 */
+    expiredMicro: micro("expired_micro"),
+    expiredAt: timestamp("expired_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("coupon_grants_coupon_account_uq").on(t.couponId, t.account),
+    index("coupon_grants_account_idx").on(t.account),
+    index("coupon_grants_expiry_idx").on(t.expiresAt).where(sql`${t.expiredAt} is null and ${t.expiresAt} is not null`),
+    check("coupon_grants_used_ck", sql`${t.usedMicro} >= 0 and ${t.usedMicro} + coalesce(${t.expiredMicro}, 0) <= ${t.amountMicro}`),
+  ],
 );

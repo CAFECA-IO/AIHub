@@ -50,6 +50,13 @@
       "when": 1796979581883,
       "tag": "0006_internal_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796984659821,
+      "tag": "0007_coupons",
+      "breakpoints": true
     }
   ]
 }

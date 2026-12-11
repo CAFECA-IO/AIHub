@@ -1,6 +1,7 @@
 /** 管理後臺的查詢：全站的使用者、金流與系統狀態。呼叫端必須先確認操作者是管理者。 */
 import { and, desc, eq, gt, gte, ilike, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "./index";
+import { getBalanceMicro } from "./queries";
 import { apiKeys, chainState, deposits, ledgerEntries, requests, users, vaults } from "./schema";
 
 const count = sql<number>`count(*)::int`;
@@ -106,7 +107,7 @@ export async function getUserDetail(db: Db, account: string) {
   const [u] = await db.select().from(users).where(eq(users.account, account)).limit(1);
   if (!u) return null;
   const [[bal], [dep], [spent], [keys]] = await Promise.all([
-    db.select({ total: sumText(ledgerEntries.amountMicro) }).from(ledgerEntries).where(eq(ledgerEntries.account, account)),
+    getBalanceMicro(db, account).then((total) => ({ total: total.toString() })).then((r) => [r]),
     db.select({ gross: sumText(deposits.grossMicro) }).from(deposits).where(eq(deposits.account, account)),
     db.select({ cost: sumText(requests.costMicro), n: count }).from(requests).where(eq(requests.account, account)),
     db
@@ -134,7 +135,7 @@ export async function setUserDisabled(db: Db, account: string, disabled: boolean
   return rows.length > 0;
 }
 
-export type LedgerType = "deposit" | "fee" | "reserve" | "settle" | "adjust";
+export type LedgerType = "deposit" | "fee" | "reserve" | "settle" | "adjust" | "coupon" | "coupon_expire";
 export interface LedgerFilter {
   account?: string;
   type?: LedgerType;
