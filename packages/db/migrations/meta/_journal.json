@@ -71,6 +71,13 @@
       "when": 1796992904084,
       "tag": "0009_plans_knowledge",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796996490568,
+      "tag": "0010_rename_qwen",
+      "breakpoints": true
     }
   ]
 }

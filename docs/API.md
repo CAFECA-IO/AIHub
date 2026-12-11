@@ -47,7 +47,7 @@ curl https://aihub.caloud.tw/v1/chat/completions \
 
 ## 模型與價格
 
-模型名稱的格式是 `供應商/模型`。上游有七家：`anthropic`、`openai`、`google`（Gemini）、`xai`（Grok）、`deepseek`、`dashscope`（通義千問）、`moonshot`（Kimi）。
+模型名稱的格式是 `供應商/模型`。上游有七家：`anthropic`、`openai`、`google`（Gemini）、`xai`（Grok）、`deepseek`、`dashscope`（Qwen）、`moonshot`（Kimi）。
 
 開放哪些模型由管理者決定，會隨時間調整。`GET /v1/models` 回傳目前開放的模型與價格，網站的「模型與價格」頁顯示同一份資料。價格照上游原價，單位為每百萬 token 的美元。
 
