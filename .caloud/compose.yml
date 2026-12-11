@@ -2,8 +2,6 @@
 # - 對外服務是 web（port 3000）；API 路徑 /v1/* 由 web 轉發到 gateway
 # - Caloud 專案變數（會自動注入從儲存庫建置的服務，不必寫在這個檔案裡）：
 #     AIHUB_PUBLIC_ORIGIN   必填。對外網址；沒設定無法登入
-#     AIHUB_SECRET_KEY      必填（秘密變數）。上游金鑰的主金鑰，32 位元組隨機值（openssl rand -hex 32）；
-#                           後臺「供應商與模型」儲存的上游 API Key 以它加密。web 與 gateway 都會讀取
 #     ANTHROPIC_API_KEY     選填。後臺沒有設定 Anthropic 的金鑰時沿用這個變數
 #     AIHUB_ADMIN_ACCOUNTS  選填。可手動調整額度的管理者帳號（CAFECA 身分地址，逗號分隔）
 #   入金（三項都設定後 chain-worker 才會啟動入金流程，否則只待命）：
@@ -12,6 +10,9 @@
 #     SOLANA_CLUSTER        devnet（預設）或 mainnet-beta
 #     SOLANA_RPC_URL        選填。未設定時使用該網路的公用 RPC
 # - ${CALOUD_DB_PASSWORD} 由 Caloud 在第一次部署時產生並注入
+# - ${CALOUD_GEN_JWT_SECRET} 同樣由 Caloud 自動產生，作為 AIHUB_SECRET_KEY（上游金鑰的主金鑰）注入 web 與 gateway。
+#   後臺「供應商與模型」儲存的上游 API Key 以它加密，資料庫裡只有密文。它若改變，已存的上游金鑰會解不開，
+#   後臺會標示「金鑰無法解開」，重新輸入即可。
 # - 不寫 ports：對外流量一律經 Caloud 的 Edge 路由
 services:
   web:
@@ -22,6 +23,7 @@ services:
     environment:
       GATEWAY_URL: http://gateway:8080
       DATABASE_URL: postgres://aihub:${CALOUD_DB_PASSWORD}@postgres:5432/aihub
+      AIHUB_SECRET_KEY: ${CALOUD_GEN_JWT_SECRET}
       # AIHUB_PUBLIC_ORIGIN（對外網址，例如 https://aihub.example）在 Caloud 專案變數設定；
       # CAFECA 登入簽章會綁定它，必須與瀏覽器網址列完全相同。
       # 選用：CAFECA_WALLET_URL（預設 https://cafeca.io）、CAFECA_RPC_URL、CAFECA_CHANNEL_MANAGER
@@ -36,6 +38,7 @@ services:
     environment:
       DATABASE_URL: postgres://aihub:${CALOUD_DB_PASSWORD}@postgres:5432/aihub
       REDIS_URL: redis://redis:6379
+      AIHUB_SECRET_KEY: ${CALOUD_GEN_JWT_SECRET}
       RUN_MIGRATIONS: "1"
     depends_on:
       postgres:

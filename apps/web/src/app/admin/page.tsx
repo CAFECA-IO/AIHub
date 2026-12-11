@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Bars, Chip, DataTable, Kpi, PageHeader, Section, num, usd } from "@/components/ui";
 import { requireAdminPage } from "@/server/admin";
-import { hasKey } from "@/server/catalog";
+import { keyState } from "@/server/catalog";
 import { daysAgoStart, monthStart } from "@/server/cluster";
 import { db } from "@/server/db";
 
@@ -74,7 +74,7 @@ export default async function AdminHome() {
                 <Status
                   key={p.id}
                   label={`${p.name}（${openModels(p.id)} 個模型）`}
-                  chip={!hasKey(p) ? <Chip kind="warn">未設定金鑰</Chip> : p.checkOk === null ? <Chip>未測試</Chip> : p.checkOk ? <Chip kind="ok">連線正常</Chip> : <Chip kind="bad">連線失敗</Chip>}
+                  chip={keyState(p) === "undecryptable" ? <Chip kind="bad">金鑰無法解開</Chip> : keyState(p) === "none" ? <Chip kind="warn">未設定金鑰</Chip> : p.checkOk === null ? <Chip>未測試</Chip> : p.checkOk ? <Chip kind="ok">連線正常</Chip> : <Chip kind="bad">連線失敗</Chip>}
                 />
               ))}
             </div>

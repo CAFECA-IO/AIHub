@@ -58,7 +58,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       case "enable":
       case "disable": {
         const enabled = body.action === "enable";
-        if (enabled && !hasKey(p)) return jsonError(400, "no_key", "請先設定金鑰再啟用");
+        if (enabled && !hasKey(p)) return jsonError(400, "no_key", p.keyCipher ? "這家供應商的金鑰無法以目前的主金鑰解開，請重新輸入" : "請先設定金鑰再啟用");
         await setProviderEnabled(db(), s.account, p.id, enabled);
         logAdminAction(s.account, enabled ? "enable_provider" : "disable_provider", { provider: p.id });
         return Response.json({ ok: true });

@@ -75,7 +75,7 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 - 模型命名採 `provider/model`，與 OpenRouter 習慣一致，既有 SDK 改 base URL 即可使用。
 - API Key：格式 `sk-aihub-…`，只在建立時顯示一次，資料庫只存雜湊；每把 Key 可設花費上限（資料層已支援，主控台尚未提供設定）、可撤銷。
 - 模型目錄與上游原價放在程式碼（`packages/providers/src/catalog.ts`），不放資料庫：價格變動隨版本控管，部署即生效。
-- 上游金鑰在後臺設定，以 AES-256-GCM 加密後存資料庫，主金鑰是 Caloud 專案秘密變數 `AIHUB_SECRET_KEY`；每家一把。`ANTHROPIC_API_KEY` 仍可作為 Anthropic 的後備。多把金鑰輪替與備援留待之後。
+- 上游金鑰在後臺設定，以 AES-256-GCM 加密後存資料庫，主金鑰 `AIHUB_SECRET_KEY` 由 Caloud 自動產生（compose 寫成 `${CALOUD_GEN_JWT_SECRET}`），不進資料庫；主金鑰改變時後臺逐家標示「金鑰無法解開」；每家一把。`ANTHROPIC_API_KEY` 仍可作為 Anthropic 的後備。多把金鑰輪替與備援留待之後。
 - 用量以上游回傳的 usage 為準。
 
 已實作（M2）：Anthropic 的 Fable 5.2、Opus 5.5、Sonnet 5.5、Haiku 5.5；文字與圖片輸入、串流。

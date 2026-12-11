@@ -51,7 +51,11 @@ void catalog
   .list()
   .then((m) => console.log(m.length > 0 ? `catalog: ${m.length} model(s) available` : "catalog: no model is available; set upstream keys in the admin console (or ANTHROPIC_API_KEY)"))
   .catch(() => {});
-if (!process.env.AIHUB_SECRET_KEY) console.warn("AIHUB_SECRET_KEY is not set: upstream keys saved in the admin console cannot be used");
+try {
+  parseSecretKey(process.env.AIHUB_SECRET_KEY);
+} catch (e) {
+  console.warn(`AIHUB_SECRET_KEY is not usable (${(e as Error).message}): upstream keys saved in the admin console cannot be used`);
+}
 
 // 回收孤兒請求：時限比單次上游呼叫的時限多 10 分鐘，確保不會回收到仍在進行的請求
 const ORPHAN_MINUTES = UPSTREAM_TIMEOUT_MS / 60_000 + 10;

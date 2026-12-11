@@ -1,9 +1,30 @@
-import { parseSecretKey } from "@aihub/auth";
+import { decryptSecret, parseSecretKey } from "@aihub/auth";
 import { loadCatalog, type ModelRow, type ProviderRow } from "@aihub/db";
 import { db } from "./db";
 
-/** 這家供應商有沒有可用的金鑰：後臺設定的，或 Anthropic 沿用環境變數 */
-export const hasKey = (p: ProviderRow): boolean => Boolean(p.keyCipher) || (p.id === "anthropic" && Boolean(process.env.ANTHROPIC_API_KEY));
+export type KeyState = "ok" | "env" | "none" | "undecryptable";
+
+/**
+ * 這家供應商的金鑰狀態：後臺設定且解得開（ok）、Anthropic 沿用環境變數（env）、沒有（none），
+ * 或存了但以目前的主金鑰解不開（undecryptable，主金鑰換過時發生，要重新輸入）。
+ */
+export function keyState(p: ProviderRow): KeyState {
+  if (p.keyCipher) {
+    try {
+      decryptSecret(p.keyCipher, parseSecretKey(process.env.AIHUB_SECRET_KEY), p.id);
+      return "ok";
+    } catch {
+      return "undecryptable";
+    }
+  }
+  return p.id === "anthropic" && process.env.ANTHROPIC_API_KEY ? "env" : "none";
+}
+
+/** 這家供應商有沒有可用的金鑰 */
+export const hasKey = (p: ProviderRow): boolean => {
+  const s = keyState(p);
+  return s === "ok" || s === "env";
+};
 
 /** 主金鑰（AIHUB_SECRET_KEY）是否已正確設定；沒設定時無法在後臺儲存上游金鑰 */
 export function secretKeyProblem(): string | null {

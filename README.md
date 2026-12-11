@@ -203,7 +203,8 @@ AIHub 以 [Caloud](https://github.com/CAFECA-IO/Caloud) 專案的方式部署：
 
 - 對外服務是 `web`（port 3000）。Caloud 每個專案只有一個對外服務，所以 `/v1/*` 由 web 以串流方式轉發到 gateway（`apps/web/src/lib/gateway-proxy.ts`）。
 - 資料庫密碼使用 Caloud 產生的 `${CALOUD_DB_PASSWORD}`，不需手動設定。
-- **上游金鑰**在後臺的「供應商與模型」頁設定，加密後存進資料庫。加密用的主金鑰是 Caloud 專案秘密變數 `AIHUB_SECRET_KEY`（32 位元組的隨機值，用 `openssl rand -hex 32` 產生）；沒設定時無法在後臺儲存金鑰。主金鑰遺失或更換後，已存的上游金鑰都解不開，要重新輸入。
+- **上游金鑰**在後臺的「供應商與模型」頁設定，加密後存進資料庫。加密用的主金鑰 `AIHUB_SECRET_KEY` 在 compose 檔寫成 `${CALOUD_GEN_JWT_SECRET}`，由 Caloud 在第一次部署時自動產生並注入 web 與 gateway，不需要手動設定，也沒有人經手。它不進資料庫，所以資料庫或備份外洩時拿不到上游金鑰；但它無法防護主機或容器本身被入侵。主金鑰若改變，已存的上游金鑰會解不開：後臺會標示「金鑰無法解開」，重新輸入即可。這把主金鑰只用於上游金鑰，之後知識經驗的內容另用金鑰。
+- 本機開發在 `.env` 自行設定 `AIHUB_SECRET_KEY`：剛好 32 位元組的十六進位或 base64 會直接使用；其他至少 32 個字元的字串以 HKDF-SHA256 導出。
 - `ANTHROPIC_API_KEY` 仍可使用：後臺沒有設定 Anthropic 的金鑰時，沿用這個變數。供應商沒有金鑰時，它的模型回 503。
 - 選填 `AIHUB_ADMIN_ACCOUNTS`：可在主控台手動調整額度的管理者帳號（CAFECA 身分地址，逗號分隔）。入金功能上線前靠它加測試額度。
 - **必須在 Caloud 專案變數設定 `AIHUB_PUBLIC_ORIGIN`**（例如 `https://aihub.example`）。CAFECA 登入簽章會綁定這個網址，它必須與瀏覽器網址列完全相同（含 `https://`，不含結尾斜線），否則無法登入。

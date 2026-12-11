@@ -1,18 +1,30 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 
 /**
  * 上游金鑰的加解密：AES-256-GCM。
- * 主金鑰來自環境變數 AIHUB_SECRET_KEY（32 位元組，十六進位 64 字元或 base64），不進資料庫；
+ * 主金鑰來自環境變數 AIHUB_SECRET_KEY，不進資料庫。在 Caloud 上由平臺在第一次部署時隨機產生（${CALOUD_GEN_JWT_SECRET}）；
  * 資料庫外洩時拿不到上游金鑰。context（例如供應商 id）綁進驗證資料，密文搬到別列就解不開。
  */
 export class SecretKeyError extends Error {}
 
+/** 主金鑰的最短長度（字元）。平臺產生的密鑰格式不固定，以長度確保足夠的隨機性。 */
+export const MIN_SECRET_CHARS = 32;
+
+/**
+ * 主金鑰：
+ * - 剛好是 32 位元組的十六進位（64 字元）或 base64／base64url（43–44 字元）時直接使用；
+ * - 其他至少 32 個字元的字串（例如平臺產生的密鑰）以 HKDF-SHA256 導出 32 位元組。
+ */
 export function parseSecretKey(value: string | undefined): Buffer {
   const v = (value ?? "").trim();
   if (!v) throw new SecretKeyError("尚未設定 AIHUB_SECRET_KEY");
-  const key = /^[0-9a-fA-F]{64}$/.test(v) ? Buffer.from(v, "hex") : Buffer.from(v, "base64");
-  if (key.length !== 32) throw new SecretKeyError("AIHUB_SECRET_KEY 必須是 32 位元組（十六進位 64 字元或 base64）");
-  return key;
+  if (/^[0-9a-fA-F]{64}$/.test(v)) return Buffer.from(v, "hex");
+  if (/^[A-Za-z0-9+/]{43}=?$/.test(v) || /^[A-Za-z0-9_-]{43}$/.test(v)) {
+    const key = Buffer.from(v.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+    if (key.length === 32) return key;
+  }
+  if (v.length < MIN_SECRET_CHARS) throw new SecretKeyError(`AIHUB_SECRET_KEY 太短（至少 ${MIN_SECRET_CHARS} 個字元）`);
+  return Buffer.from(hkdfSync("sha256", Buffer.from(v, "utf8"), "aihub", "aihub upstream keys v1", 32));
 }
 
 export function encryptSecret(plain: string, key: Buffer, context: string): string {

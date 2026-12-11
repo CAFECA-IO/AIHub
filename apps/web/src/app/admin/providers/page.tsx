@@ -4,7 +4,7 @@ import { AccountLink } from "@/components/admin";
 import { ProviderCard } from "@/components/ProvidersPanel";
 import { DataTable, Mono, PageHeader, Section } from "@/components/ui";
 import { requireAdminPage } from "@/server/admin";
-import { hasKey, secretKeyProblem } from "@/server/catalog";
+import { keyState, secretKeyProblem } from "@/server/catalog";
 import { fmtTime } from "@/server/cluster";
 import { db } from "@/server/db";
 
@@ -32,7 +32,12 @@ export default async function AdminProviders() {
       <div className="flex flex-col gap-[18px]">
         {problem && (
           <p role="alert" className="note m-0 bg-warnb">
-            {problem}。設定前無法在這裡儲存上游金鑰；請在部署環境加上這個變數（32 位元組的隨機值，可用 <Mono>openssl rand -hex 32</Mono> 產生）後重新部署。
+            {problem}。設定前無法在這裡儲存上游金鑰。Caloud 上由 compose 檔的 <Mono>{"${CALOUD_GEN_JWT_SECRET}"}</Mono> 自動產生；本機開發請在 <Mono>.env</Mono> 設定（至少 32 個字元，例如 <Mono>openssl rand -hex 32</Mono> 的輸出）。
+          </p>
+        )}
+        {providers.some((p) => keyState(p) === "undecryptable") && (
+          <p role="alert" className="note m-0 bg-badb">
+            有供應商的金鑰無法以目前的主金鑰解開，通常是主金鑰（AIHUB_SECRET_KEY）換過了。這些供應商的模型目前無法呼叫，請重新輸入它們的金鑰。
           </p>
         )}
         {providers.map((p) => (
@@ -46,8 +51,9 @@ export default async function AdminProviders() {
               baseUrl: p.baseUrl,
               enabled: p.enabled,
               keyLast4: p.keyLast4,
-              hasKey: hasKey(p),
-              envKey: !p.keyCipher && hasKey(p),
+              hasKey: keyState(p) === "ok" || keyState(p) === "env",
+              envKey: keyState(p) === "env",
+              keyBroken: keyState(p) === "undecryptable",
               checkedAt: p.checkedAt ? fmtTime(p.checkedAt) : null,
               checkOk: p.checkOk,
               checkMessage: p.checkMessage,

@@ -23,5 +23,16 @@ describe("secret", () => {
     expect(parseSecretKey(Buffer.alloc(32, 7).toString("base64")).length).toBe(32);
     expect(() => parseSecretKey(undefined)).toThrow(SecretKeyError);
     expect(() => parseSecretKey("abc")).toThrow(SecretKeyError);
+    expect(() => parseSecretKey("x".repeat(31))).toThrow(SecretKeyError);
+    // base64url 的 32 位元組
+    expect(parseSecretKey(Buffer.alloc(32, 9).toString("base64url"))).toEqual(Buffer.alloc(32, 9));
+  });
+  it("其他夠長的字串以 HKDF 導出固定的 32 位元組", () => {
+    const gen = "caloud-generated-secret-0123456789abcdefXYZ!@#";
+    const a = parseSecretKey(gen);
+    expect(a.length).toBe(32);
+    expect(parseSecretKey(` ${gen}\n`)).toEqual(a);
+    expect(parseSecretKey(gen + "x")).not.toEqual(a);
+    expect(decryptSecret(encryptSecret("k", a, "xai"), parseSecretKey(gen), "xai")).toBe("k");
   });
 });

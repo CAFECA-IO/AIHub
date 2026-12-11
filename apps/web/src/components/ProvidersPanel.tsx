@@ -21,6 +21,8 @@ interface ProviderView {
   hasKey: boolean;
   /** 金鑰來自環境變數而非後臺 */
   envKey: boolean;
+  /** 存了金鑰但以目前的主金鑰解不開 */
+  keyBroken: boolean;
   checkedAt: string | null;
   checkOk: boolean | null;
   checkMessage: string | null;
@@ -101,7 +103,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
     });
   };
 
-  const status = !p.hasKey ? <span className="chip chip-mute">未設定金鑰</span> : p.enabled ? <span className="chip chip-ok">啟用中</span> : <span className="chip chip-warn">已停用</span>;
+  const status = p.keyBroken ? <span className="chip chip-bad">金鑰無法解開</span> : !p.hasKey ? <span className="chip chip-mute">未設定金鑰</span> : p.enabled ? <span className="chip chip-ok">啟用中</span> : <span className="chip chip-warn">已停用</span>;
   const open = models.filter((m) => m.enabled).length;
 
   return (
@@ -113,7 +115,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
           </h2>
           <p className="m-0 mt-1 break-all font-mono text-xs text-mut">{p.baseUrl}</p>
           <p className="m-0 mt-1 text-[13px] text-mut">
-            金鑰：{p.keyLast4 ? <span className="font-mono text-ink2">••••{p.keyLast4}</span> : p.envKey ? "沿用環境變數 ANTHROPIC_API_KEY" : "未設定"}
+            金鑰：{p.keyBroken ? <span className="text-bad">••••{p.keyLast4}（無法解開，請重新輸入）</span> : p.keyLast4 ? <span className="font-mono text-ink2">••••{p.keyLast4}</span> : p.envKey ? "沿用環境變數 ANTHROPIC_API_KEY" : "未設定"}
             {p.checkedAt && (
               <>
                 {" · "}
