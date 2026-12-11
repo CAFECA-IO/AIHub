@@ -3,10 +3,11 @@
 /*
  * 配色取自 AIHub 標誌：深藍 #08203d 與亮藍 #01a3fb。深色為預設，淺色由同一組色相推導。
  * 文字與背景的對比度都在 4.5:1 以上。使用者沒有選擇時跟隨系統設定；選擇後寫在 <html data-theme>。
+ * 主要按鈕用較深的中藍 #0272bd 配白字（亮藍配白字的對比不足 4.5:1）；停用狀態用中性灰。
  */
 :root {
   --bg: #06101d; --card: #0b192a; --line: #182b41; --line2: #213752; --field: #081523;
-  --ink: #e8f0f8; --ink2: #c6d4e3; --mut: #8ea3ba; --acc: #45c0fd; --btn: #01a3fb; --btnink: #08203d;
+  --ink: #e8f0f8; --ink2: #c6d4e3; --mut: #8ea3ba; --acc: #45c0fd; --btn: #0272bd; --btnink: #fff;
   --on: rgba(1, 163, 251, 0.16); --onink: #fff;
   --ok: #4fc38a; --okb: rgba(79, 195, 138, 0.13); --warn: #f0b64d; --warnb: rgba(240, 182, 77, 0.13);
   --bad: #ff6b6b; --badb: rgba(255, 107, 107, 0.13); --accb: rgba(1, 163, 251, 0.14);
@@ -15,7 +16,7 @@
 }
 :root[data-theme="light"] {
   --bg: #f4f8fb; --card: #fff; --line: #dce5ee; --line2: #c5d2df; --field: #fff;
-  --ink: #08203d; --ink2: #1d3653; --mut: #536a84; --acc: #0270b8; --btn: #01a3fb; --btnink: #08203d;
+  --ink: #08203d; --ink2: #1d3653; --mut: #536a84; --acc: #0270b8; --btn: #0272bd; --btnink: #fff;
   --on: rgba(1, 163, 251, 0.13); --onink: #075a91;
   --ok: #18794e; --okb: rgba(24, 121, 78, 0.1); --warn: #8a5a00; --warnb: rgba(240, 182, 77, 0.22);
   --bad: #c62f2f; --badb: rgba(198, 47, 47, 0.09); --accb: rgba(1, 163, 251, 0.1);
@@ -25,7 +26,7 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
     --bg: #f4f8fb; --card: #fff; --line: #dce5ee; --line2: #c5d2df; --field: #fff;
-    --ink: #08203d; --ink2: #1d3653; --mut: #536a84; --acc: #0270b8; --btn: #01a3fb; --btnink: #08203d;
+    --ink: #08203d; --ink2: #1d3653; --mut: #536a84; --acc: #0270b8; --btn: #0272bd; --btnink: #fff;
     --on: rgba(1, 163, 251, 0.13); --onink: #075a91;
     --ok: #18794e; --okb: rgba(24, 121, 78, 0.1); --warn: #8a5a00; --warnb: rgba(240, 182, 77, 0.22);
     --bad: #c62f2f; --badb: rgba(198, 47, 47, 0.09); --accb: rgba(1, 163, 251, 0.1);
