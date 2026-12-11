@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import type { Db } from "./index";
 import { ledgerEntries, requests, users } from "./schema";
 
@@ -12,11 +12,25 @@ export interface BeginRequest {
   stream: boolean;
   /** 這次呼叫的成本上限，先從額度預扣 */
   reserveMicro: bigint;
+  /** 內部服務金鑰：不扣任何帳號的額度，改以每月預算檢查。此時 apiKeyId 是內部金鑰的 id，account 不使用。 */
+  internal?: { budgetMicro: bigint | null };
 }
 
 export type BeginResult =
   | { ok: true; requestId: string }
-  | { ok: false; reason: "insufficient_balance" | "key_limit_exceeded"; availableMicro: bigint };
+  | { ok: false; reason: "insufficient_balance" | "key_limit_exceeded" | "budget_exceeded"; availableMicro: bigint };
+
+/** 本月（REPORT_TZ）的起點，SQL 運算式 */
+export const monthStartSql = sql`(date_trunc('month', now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei')`;
+
+/** 內部金鑰本月已用：進行中的請求以預扣額計，已結算的以實際成本計 */
+export async function internalMonthSpentMicro(db: Pick<Db, "select">, internalKeyId: string): Promise<bigint> {
+  const [spent] = await db
+    .select({ total: sumText(sql`case when ${requests.status} = 'pending' then ${requests.reserveMicro} else ${requests.costMicro} end`) })
+    .from(requests)
+    .where(and(eq(requests.internalKeyId, internalKeyId), gte(requests.createdAt, monthStartSql)));
+  return BigInt(spent?.total ?? "0");
+}
 
 const sumText = (col: unknown) => sql<string>`coalesce(sum(${col}), 0)::text`;
 
@@ -25,6 +39,7 @@ const sumText = (col: unknown) => sql<string>`coalesce(sum(${col}), 0)::text`;
  * 以帳號為單位取得交易層級的 advisory lock，同一帳號的並發請求會排隊檢查餘額，不會超支。
  */
 export async function beginRequest(db: Db, r: BeginRequest): Promise<BeginResult> {
+  if (r.internal) return beginInternal(db, r, r.internal.budgetMicro);
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${r.account}, 0))`);
 
@@ -64,6 +79,22 @@ export interface FinishRequest {
   errorCode?: string | null;
 }
 
+/** 內部金鑰的請求：以金鑰為單位上鎖，檢查本月預算；不寫帳本 */
+async function beginInternal(db: Db, r: BeginRequest, budgetMicro: bigint | null): Promise<BeginResult> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"internal:" + r.apiKeyId}, 0))`);
+    if (budgetMicro !== null) {
+      const remaining = budgetMicro - (await internalMonthSpentMicro(tx, r.apiKeyId));
+      if (remaining < r.reserveMicro) return { ok: false, reason: "budget_exceeded", availableMicro: remaining > 0n ? remaining : 0n } as const;
+    }
+    const [row] = await tx
+      .insert(requests)
+      .values({ account: null, internalKeyId: r.apiKeyId, modelId: r.modelId, provider: r.provider, stream: r.stream, status: "pending", reserveMicro: r.reserveMicro })
+      .returning({ id: requests.id });
+    return { ok: true, requestId: row!.id } as const;
+  });
+}
+
 /**
  * 結算：退回「預扣 − 實際成本」的差額，兩筆分錄合計正好扣掉實際成本。
  * 只有 pending 的請求會被結算，重複呼叫不會重複退款。回傳是否有結算。
@@ -87,6 +118,8 @@ export async function finishRequest(db: Db, f: FinishRequest): Promise<boolean> 
       .where(and(eq(requests.id, f.requestId), eq(requests.status, "pending")))
       .returning({ account: requests.account, reserveMicro: requests.reserveMicro });
     if (!row) return false;
+    // 內部請求沒有帳號，也沒有預扣分錄
+    if (row.account === null) return true;
     await tx.insert(ledgerEntries).values({ account: row.account, type: "settle", amountMicro: row.reserveMicro - f.costMicro, requestId: f.requestId });
     return true;
   });

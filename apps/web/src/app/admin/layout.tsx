@@ -10,7 +10,9 @@ const NAV: NavItem[] = [
   { label: "用量統計", href: "/admin/usage", short: "用量", icon: "chart" },
   { label: "供應商與模型", href: "/admin/providers", short: "模型", icon: "cube" },
   { label: "使用者", href: "/admin/users", icon: "users" },
-  { label: "入金與帳本", href: "/admin/ledger", short: "帳本", icon: "book" },
+  // 手機版收進「更多」
+  { label: "內部服務金鑰", href: "/admin/internal" },
+  { label: "入金與帳本", href: "/admin/ledger" },
 ];
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {

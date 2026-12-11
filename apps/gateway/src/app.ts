@@ -12,6 +12,8 @@ export interface ApiKeyInfo {
   name: string;
   keyPrefix: string;
   limitMicro: bigint | null;
+  /** 內部服務金鑰才有：每月預算（null 表示不限）。這時 account 不是使用者帳號。 */
+  internal?: { budgetMicro: bigint | null };
 }
 
 export interface AppDeps {
@@ -23,7 +25,8 @@ export interface AppDeps {
   findApiKey?: (keyHash: string) => Promise<ApiKeyInfo | null>;
   /** 驗證通過後呼叫（更新最後使用時間）；失敗不影響請求 */
   onApiKeyUsed?: (key: ApiKeyInfo) => void;
-  getBalanceMicro?: (account: string) => Promise<bigint>;
+  /** 這把金鑰目前可用的額度：使用者金鑰為帳號餘額；內部金鑰為本月剩餘預算（不限時為 null） */
+  getBalanceMicro?: (key: ApiKeyInfo) => Promise<bigint | null>;
   /** 聊天端點所需的上游與計費相依；未提供時不註冊 /v1/chat/completions */
   chat?: Omit<ChatDeps, "getBalanceMicro">;
 }
@@ -93,14 +96,25 @@ export function createApp(deps: AppDeps = {}) {
   // 目前這把金鑰的資訊與帳號餘額；也用來確認金鑰是否有效
   app.get("/v1/key", requireApiKey, async (c) => {
     const key = c.get("apiKey");
-    const balance = (await deps.getBalanceMicro?.(key.account)) ?? 0n;
+    const balance = deps.getBalanceMicro ? await deps.getBalanceMicro(key) : 0n;
+    if (key.internal) {
+      return c.json({
+        data: {
+          name: key.name,
+          prefix: key.keyPrefix,
+          internal: true,
+          monthly_budget_usd: key.internal.budgetMicro === null ? null : microToUsd(key.internal.budgetMicro),
+          budget_remaining_usd: balance === null ? null : microToUsd(balance),
+        },
+      });
+    }
     return c.json({
       data: {
         name: key.name,
         prefix: key.keyPrefix,
         account: key.account,
         limit_usd: key.limitMicro === null ? null : microToUsd(key.limitMicro),
-        balance_usd: microToUsd(balance),
+        balance_usd: microToUsd(balance ?? 0n),
       },
     });
   });

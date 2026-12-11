@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { newApiKey } from "@aihub/auth";
+import { newApiKey, newInternalKey } from "@aihub/auth";
+import type { BeginRequest } from "@aihub/db";
 import { createApp, type ApiKeyInfo } from "./app";
 import { staticCatalog } from "./catalog";
 
@@ -71,6 +72,55 @@ describe("gateway", () => {
         data: { name: "測試", prefix: issued.prefix, account: "0xabc", limit_usd: 25, balance_usd: 95 },
       });
       expect(used).toEqual(["k1"]);
+    });
+  });
+
+  describe("內部服務金鑰", () => {
+    const issued = newInternalKey();
+    const record: ApiKeyInfo = { id: "ik1", account: "internal", name: "Unimatrix", keyPrefix: issued.prefix, limitMicro: null, internal: { budgetMicro: 50_000_000n } };
+    const begun: BeginRequest[] = [];
+    let remaining: bigint | null = 30_000_000n;
+    const used: ApiKeyInfo[] = [];
+    const app = createApp({
+      findApiKey: async (hash) => (hash === issued.hash ? record : null),
+      onApiKeyUsed: (k) => used.push(k),
+      getBalanceMicro: async (k) => (k.internal ? remaining : 0n),
+      chat: {
+        catalog: staticCatalog({ apiKey: "sk-ant", baseUrl: "https://upstream.test" }),
+        fetch: (async () => Response.json({ id: "m", type: "message", role: "assistant", content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } })) as unknown as typeof fetch,
+        begin: async (r) => {
+          begun.push(r);
+          return r.reserveMicro > 1_000_000n ? { ok: false, reason: "budget_exceeded", availableMicro: 0n } : { ok: true, requestId: "r1" };
+        },
+        finish: async () => true,
+      },
+    });
+    const ask = (max: number) =>
+      app.request("/v1/chat/completions", { method: "POST", headers: { authorization: `Bearer ${issued.key}`, "content-type": "application/json" }, body: JSON.stringify({ model: "anthropic/claude-sonnet-5-5", max_tokens: max, messages: [{ role: "user", content: "hi" }] }) });
+
+    it("/v1/key 回傳預算而不是餘額", async () => {
+      const res = await app.request("/v1/key", { headers: { authorization: `Bearer ${issued.key}` } });
+      expect(await res.json()).toEqual({ data: { name: "Unimatrix", prefix: issued.prefix, internal: true, monthly_budget_usd: 50, budget_remaining_usd: 30 } });
+      expect(used.at(-1)?.internal).toBeTruthy();
+      remaining = null;
+      const unlimited = await app.request("/v1/key", { headers: { authorization: `Bearer ${issued.key}` } });
+      expect(((await unlimited.json()) as { data: { budget_remaining_usd: unknown } }).data.budget_remaining_usd).toBeNull();
+    });
+
+    it("把預算交給計費；預算不足回 403 budget_exceeded", async () => {
+      expect((await ask(100)).status).toBe(200);
+      expect(begun.at(-1)?.internal).toEqual({ budgetMicro: 50_000_000n });
+      const res = await ask(120_000);
+      expect(res.status).toBe(403);
+      const body = (await res.json()) as { error: { code: string; message: string } };
+      expect(body.error.code).toBe("budget_exceeded");
+      expect(body.error.message).toContain("monthly budget");
+    });
+
+    it("沒指定上限且預算不限時不調降預設值", async () => {
+      remaining = null;
+      await app.request("/v1/chat/completions", { method: "POST", headers: { authorization: `Bearer ${issued.key}`, "content-type": "application/json" }, body: JSON.stringify({ model: "anthropic/claude-haiku-5-5", messages: [{ role: "user", content: "hi" }] }) });
+      expect(begun.at(-1)?.reserveMicro).toBeGreaterThan(0n);
     });
   });
 });

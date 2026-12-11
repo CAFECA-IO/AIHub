@@ -195,6 +195,22 @@ message = client.messages.create(
 
 `limit_usd` 是這把金鑰的累計花費上限，`null` 表示不限。`balance_usd` 是帳號的可用額度。
 
+內部服務金鑰（`sk-aihub-int-` 開頭，由管理者在後臺建立，給公司內部服務使用）不屬於任何帳號，回應改為每月預算：
+
+```json
+{
+  "data": {
+    "name": "Unimatrix 文件摘要",
+    "prefix": "sk-aihub-int-QmwNpAKN",
+    "internal": true,
+    "monthly_budget_usd": 200,
+    "budget_remaining_usd": 137.9
+  }
+}
+```
+
+兩個欄位為 `null` 表示不限。剩餘預算已扣掉進行中請求的預扣額。
+
 ## 串流
 
 - 兩個介面都以 Server-Sent Events 串流。Chat Completions 以 `data: [DONE]` 結束。
@@ -211,6 +227,7 @@ message = client.messages.create(
 - 使用提示快取時，預扣的輸入部分以最貴的快取寫入單價估算。
 - 上游回錯誤、或連不上上游時不收費。
 - 每把金鑰可以設定累計花費上限，超過後這把金鑰回 403，其他金鑰不受影響。
+- 內部服務金鑰不扣任何帳號的額度，改以每月預算（台北時間的月份）預扣與檢查；當月用完後回 403，下個月自動恢復。其餘行為與一般金鑰相同。
 
 ## 月費方案與加值服務
 
@@ -264,6 +281,7 @@ Messages 介面使用 Anthropic 的格式：
 | 401 | `invalid_api_key` | `authentication_error` | 金鑰無效或已停用 | 檢查金鑰，或建立新的 |
 | 402 | `insufficient_credits` | `billing_error` | 餘額不夠這次呼叫的成本上限 | 儲值，或調低 `max_tokens` |
 | 403 | `key_limit_exceeded` | `permission_error` | 這把金鑰達到花費上限 | 調高上限或改用其他金鑰 |
+| 403 | `budget_exceeded` | `permission_error` | 內部服務金鑰本月的預算不夠這次呼叫的成本上限 | 請管理者調高預算，或等下個月 |
 | 404 | `model_not_found` | `not_found_error` | 模型不存在 | 查看 `/v1/models` |
 | 413 | `request_too_large` | `request_too_large` | 請求超過大小上限 | 縮小請求，例如壓縮圖片 |
 | 429 | 上游的錯誤類型 | `rate_limit_error` | 上游正在限流 | 稍後重試 |

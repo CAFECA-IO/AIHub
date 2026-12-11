@@ -1,5 +1,6 @@
 import { listRequests, usageByModel, usageDaily, usageSummary, usageTopAccounts, type UsageFilter } from "@aihub/db";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { AccountLink, Pager, Select, one, pageOf } from "@/components/admin";
 import { STATUS } from "@/components/requests";
 import { Bars, Chip, DataTable, Kpi, Mono, PageHeader, Section, compact, num, usd } from "@/components/ui";
@@ -13,12 +14,15 @@ export const metadata: Metadata = { title: "用量統計" };
 const PAGE_SIZE = 25;
 const RANGES = { "7d": "最近 7 天", "30d": "最近 30 天", month: "本月" } as const;
 const STATUSES = { ok: "完成", error: "失敗", aborted: "已中斷", pending: "進行中" } as const;
+const SOURCES = { user: "使用者", internal: "內部服務", all: "全部" } as const;
 
 export default async function AdminUsage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await requireAdminPage();
   const sp = await searchParams;
   const range = one(sp, "range") in RANGES ? (one(sp, "range") as keyof typeof RANGES) : "30d";
-  const filter: UsageFilter = { since: range === "month" ? monthStart() : daysAgoStart(range === "7d" ? 6 : 29) };
+  // 預設只看使用者的用量；內部服務金鑰的成本由平臺負擔，另外統計
+  const source = one(sp, "source") in SOURCES ? (one(sp, "source") as keyof typeof SOURCES) : "user";
+  const filter: UsageFilter = { since: range === "month" ? monthStart() : daysAgoStart(range === "7d" ? 6 : 29), source };
   const modelIds = await allModelIds();
   if (modelIds.includes(one(sp, "model"))) filter.modelId = one(sp, "model");
   // 「進行中」只用來篩選下方的請求紀錄，統計數字不分狀態
@@ -43,14 +47,15 @@ export default async function AdminUsage({ searchParams }: { searchParams: Promi
     return { label: `${d.getUTCMonth() + 1}/${d.getUTCDate()}`, value: n, display: compact(n) };
   });
   const errorRate = summary.requests > 0 ? (summary.failed / summary.requests) * 100 : 0;
-  const href = (p: number) => `/admin/usage?${new URLSearchParams(Object.entries({ range, model: filter.modelId ?? "", status, page: String(p) }).filter(([, v]) => v)).toString()}`;
+  const href = (p: number) => `/admin/usage?${new URLSearchParams(Object.entries({ range, source: source === "user" ? "" : source, model: filter.modelId ?? "", status, page: String(p) }).filter(([, v]) => v)).toString()}`;
 
   return (
     <>
-      <PageHeader title="用量統計" sub="全站的請求、token 與上游成本，可依模型與使用者拆解。" />
+      <PageHeader title="用量統計" sub="全站的請求、token 與上游成本，可依來源、模型與使用者拆解。預設只看使用者的用量，不含內部服務。" />
       <div className="flex flex-col gap-[18px]">
         <form method="get" className="card flex flex-wrap items-end gap-3.5 p-4">
           <Select name="range" label="期間" value={range} options={Object.entries(RANGES)} />
+          <Select name="source" label="來源" value={source} options={Object.entries(SOURCES)} />
           <Select name="model" label="模型" value={filter.modelId ?? ""} options={[["", "全部模型"], ...modelIds.map((id): [string, string] => [id, id])]} />
           <Select name="status" label="請求紀錄的狀態" value={status} options={[["", "全部"], ...Object.entries(STATUSES)]} />
           <button type="submit" className="btn btn-ghost">
@@ -60,7 +65,7 @@ export default async function AdminUsage({ searchParams }: { searchParams: Promi
 
         <div className="flex flex-wrap gap-3">
           <Kpi label="請求數" value={num(summary.requests)} sub={`失敗 ${num(summary.failed)} 筆`} />
-          <Kpi label="上游成本" value={usd(summary.costMicro, 2)} sub="與使用者的用量扣款相同" />
+          <Kpi label="上游成本" value={usd(summary.costMicro, 2)} sub={source === "internal" ? "由平臺負擔，不向使用者收費" : source === "all" ? "含內部服務的成本" : "與使用者的用量扣款相同"} />
           <Kpi label="輸入 token" value={compact(summary.promptTokens)} />
           <Kpi label="輸出 token" value={compact(summary.completionTokens)} />
           <Kpi label="錯誤率" value={`${errorRate.toFixed(1)}%`} sub="失敗的請求不收費" />
@@ -86,7 +91,7 @@ export default async function AdminUsage({ searchParams }: { searchParams: Promi
           </div>
           <div className="min-w-0 flex-[2_1_360px]">
             <Section title="用量最高的使用者">
-              <DataTable columns={[{ label: "帳號" }, { label: "請求數", align: "right" }, { label: "花費", align: "right" }]} rows={top.map((t) => [<AccountLink key="a" account={t.account} />, num(t.requests), usd(t.costMicro, 2)])} empty="這段期間沒有請求。" />
+              <DataTable columns={[{ label: "帳號" }, { label: "請求數", align: "right" }, { label: "花費", align: "right" }]} rows={top.map((t) => [<AccountLink key="a" account={t.account} />, num(t.requests), usd(t.costMicro, 2)])} empty={source === "internal" ? "內部服務的請求不屬於任何使用者。" : "這段期間沒有請求。"} />
             </Section>
           </div>
         </div>
@@ -97,7 +102,13 @@ export default async function AdminUsage({ searchParams }: { searchParams: Promi
             columns={[{ label: "時間" }, { label: "帳號" }, { label: "模型" }, { label: "輸入 token", align: "right" }, { label: "輸出 token", align: "right" }, { label: "成本", align: "right" }, { label: "狀態" }]}
             rows={rows.map((r) => [
               fmtTime(r.createdAt),
-              <AccountLink key="a" account={r.account} />,
+              r.account ? (
+                <AccountLink key="a" account={r.account} />
+              ) : (
+                <Link key="a" href="/admin/internal">
+                  內部 · {r.keyName}
+                </Link>
+              ),
               <Mono key="m">{r.modelId.replace(/^anthropic\//, "")}</Mono>,
               num(r.promptTokens),
               num(r.completionTokens),

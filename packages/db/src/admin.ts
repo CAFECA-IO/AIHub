@@ -11,7 +11,10 @@ export interface AdminOverview {
   newUsers: number;
   /** 全站尚未用掉的額度：所有帳本分錄的總和 */
   totalBalanceMicro: bigint;
+  /** 使用者的請求（不含內部服務） */
   today: { requests: number; costMicro: bigint };
+  /** 內部服務金鑰今日的請求與成本 */
+  todayInternal: { requests: number; costMicro: bigint };
   month: { deposits: number; grossMicro: bigint; feeMicro: bigint };
   /** 進行中超過 stuckMinutes 分鐘的請求數 */
   stuckRequests: number;
@@ -20,11 +23,11 @@ export interface AdminOverview {
 }
 
 export async function adminOverview(db: Db, o: { monthStart: Date; todayStart: Date; stuckMinutes: number }): Promise<AdminOverview> {
-  const [[u], [nu], [bal], [today], [dep], [stuck], [pv], [hour]] = await Promise.all([
+  const [[u], [nu], [bal], [today], [dep], [stuck], [pv], [hour], [todayInt]] = await Promise.all([
     db.select({ n: count }).from(users),
     db.select({ n: count }).from(users).where(gte(users.createdAt, o.monthStart)),
     db.select({ total: sumText(ledgerEntries.amountMicro) }).from(ledgerEntries),
-    db.select({ n: count, cost: sumText(requests.costMicro) }).from(requests).where(gte(requests.createdAt, o.todayStart)),
+    db.select({ n: count, cost: sumText(requests.costMicro) }).from(requests).where(and(gte(requests.createdAt, o.todayStart), isNotNull(requests.account))),
     db.select({ n: count, gross: sumText(deposits.grossMicro), fee: sumText(deposits.feeMicro) }).from(deposits).where(gte(deposits.createdAt, o.monthStart)),
     db
       .select({ n: count })
@@ -35,12 +38,14 @@ export async function adminOverview(db: Db, o: { monthStart: Date; todayStart: D
       .select({ n: count, failed: sql<number>`count(*) filter (where ${requests.status} = 'error')::int` })
       .from(requests)
       .where(gte(requests.createdAt, sql`now() - interval '1 hour'`)),
+    db.select({ n: count, cost: sumText(requests.costMicro) }).from(requests).where(and(gte(requests.createdAt, o.todayStart), isNotNull(requests.internalKeyId))),
   ]);
   return {
     users: u?.n ?? 0,
     newUsers: nu?.n ?? 0,
     totalBalanceMicro: BigInt(bal?.total ?? "0"),
     today: { requests: today?.n ?? 0, costMicro: BigInt(today?.cost ?? "0") },
+    todayInternal: { requests: todayInt?.n ?? 0, costMicro: BigInt(todayInt?.cost ?? "0") },
     month: { deposits: dep?.n ?? 0, grossMicro: BigInt(dep?.gross ?? "0"), feeMicro: BigInt(dep?.fee ?? "0") },
     stuckRequests: stuck?.n ?? 0,
     pendingVaults: { count: pv?.n ?? 0, totalMicro: BigInt(pv?.total ?? "0") },

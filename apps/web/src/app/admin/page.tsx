@@ -1,8 +1,9 @@
-import { adminOverview, listChainState, usageDaily } from "@aihub/db";
+import { adminOverview, listChainState, loadCatalog, usageDaily } from "@aihub/db";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Bars, Chip, DataTable, Kpi, PageHeader, Section, num, usd } from "@/components/ui";
 import { requireAdminPage } from "@/server/admin";
+import { hasKey } from "@/server/catalog";
 import { daysAgoStart, monthStart } from "@/server/cluster";
 import { db } from "@/server/db";
 
@@ -17,7 +18,14 @@ const ago = (d: Date) => {
 export default async function AdminHome() {
   await requireAdminPage();
   const since = daysAgoStart(6);
-  const [o, chain, daily] = await Promise.all([adminOverview(db(), { monthStart: monthStart(), todayStart: daysAgoStart(0), stuckMinutes: STUCK_MINUTES }), listChainState(db()), usageDaily(db(), { since })]);
+  const [o, chain, daily, catalog] = await Promise.all([
+    adminOverview(db(), { monthStart: monthStart(), todayStart: daysAgoStart(0), stuckMinutes: STUCK_MINUTES }),
+    listChainState(db()),
+    usageDaily(db(), { since, source: "user" }),
+    loadCatalog(db()),
+  ]);
+  const enabledProviders = catalog.providers.filter((p) => p.enabled);
+  const openModels = (id: string) => catalog.models.filter((m) => m.providerId === id && m.enabled).length;
 
   const byDay = new Map(daily.map((d) => [d.day, d]));
   const chart = Array.from({ length: 7 }, (_, i) => {
@@ -47,7 +55,7 @@ export default async function AdminHome() {
         <div className="flex flex-wrap gap-3">
           <Kpi label="使用者" value={num(o.users)} sub={`本月新增 ${num(o.newUsers)}`} />
           <Kpi label="全站可用額度" value={usd(o.totalBalanceMicro, 2)} sub="使用者尚未用掉的預收款" />
-          <Kpi label="今日上游成本" value={usd(o.today.costMicro, 2)} sub={`請求 ${num(o.today.requests)} 筆`} />
+          <Kpi label="今日上游成本" value={usd(o.today.costMicro, 2)} sub={`使用者請求 ${num(o.today.requests)} 筆${o.todayInternal.requests > 0 ? `；內部服務另計 ${usd(o.todayInternal.costMicro, 2)}` : ""}`} />
           <Kpi label="本月手續費收入" value={usd(o.month.feeMicro, 2)} sub={`入金 ${usd(o.month.grossMicro, 2)}，${num(o.month.deposits)} 筆`} />
         </div>
 
@@ -59,10 +67,23 @@ export default async function AdminHome() {
               <Status label="chain-worker" chip={!cfg ? <Chip>待命</Chip> : workerStale ? <Chip kind="bad">沒有回報</Chip> : <Chip kind="ok">正常 · {ago(lastSeen!)}更新</Chip>} />
               <Status label="過去一小時的請求" chip={<Chip kind={o.lastHour.requests >= 20 && errorRate >= 5 ? "warn" : "mute"}>{num(o.lastHour.requests)} 筆 · 失敗 {errorRate.toFixed(1)}%</Chip>} />
             </div>
-            <p className="mb-0 mt-3.5 text-xs text-mut">上游供應商的金鑰狀態會在「供應商與模型」頁加入後顯示。</p>
+            <h3 className="mb-2.5 mt-4 border-t border-line pt-3.5 text-[13px] font-[650] text-mut">上游供應商</h3>
+            <div className="flex flex-col gap-3">
+              {enabledProviders.length === 0 && <p className="m-0 text-[13px] text-mut">沒有啟用的供應商。</p>}
+              {enabledProviders.map((p) => (
+                <Status
+                  key={p.id}
+                  label={`${p.name}（${openModels(p.id)} 個模型）`}
+                  chip={!hasKey(p) ? <Chip kind="warn">未設定金鑰</Chip> : p.checkOk === null ? <Chip>未測試</Chip> : p.checkOk ? <Chip kind="ok">連線正常</Chip> : <Chip kind="bad">連線失敗</Chip>}
+                />
+              ))}
+            </div>
+            <p className="mb-0 mt-3.5 text-xs text-mut">
+              連線狀態是在 <Link href="/admin/providers">供應商與模型</Link> 頁最後一次測試的結果。
+            </p>
           </div>
           <div className="card min-w-0 flex-[2_1_480px] p-5">
-            <h2 className="mb-3.5 text-[15px] font-[650]">近 7 日上游成本（USD）</h2>
+            <h2 className="mb-3.5 text-[15px] font-[650]">近 7 日上游成本（USD，不含內部服務）</h2>
             <Bars data={chart} label="近 7 日上游成本" />
           </div>
         </div>

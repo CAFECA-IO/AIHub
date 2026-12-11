@@ -3,6 +3,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -65,6 +66,29 @@ export const apiKeys = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("api_keys_key_hash_uq").on(t.keyHash), index("api_keys_account_idx").on(t.account)],
+);
+
+/**
+ * 內部服務金鑰：給公司內部服務使用，不屬於任何使用者、不需儲值，上游成本由平臺負擔。
+ * 可設每月預算（以 Asia/Taipei 的月份計），用完後當月的呼叫回 403。停用後不能恢復。
+ */
+export const internalKeys = pgTable(
+  "internal_keys",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    note: text("note"),
+    keyHash: text("key_hash").notNull(),
+    keyPrefix: text("key_prefix").notNull(),
+    /** 每月預算；null 表示不限 */
+    budgetMicro: micro("budget_micro"),
+    /** 建立者（管理者帳號） */
+    createdBy: text("created_by").notNull(),
+    disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("internal_keys_key_hash_uq").on(t.keyHash)],
 );
 
 /**
@@ -146,8 +170,11 @@ export const requests = pgTable(
   "requests",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    account: text("account").notNull().references(() => users.account),
+    /** 使用者的請求才有帳號；內部服務金鑰的請求為 null */
+    account: text("account").references(() => users.account),
     apiKeyId: uuid("api_key_id").references(() => apiKeys.id),
+    /** 內部服務金鑰；有值表示這是內部請求，不扣任何人的額度 */
+    internalKeyId: uuid("internal_key_id").references(() => internalKeys.id),
     /** 對外模型名稱，例如 anthropic/claude-sonnet-5-5（模型目錄見 models 資料表） */
     modelId: text("model_id").notNull(),
     provider: text("provider").notNull(),
@@ -173,6 +200,9 @@ export const requests = pgTable(
     index("requests_account_created_idx").on(t.account, t.createdAt),
     index("requests_api_key_idx").on(t.apiKeyId),
     index("requests_pending_idx").on(t.createdAt).where(sql`${t.status} = 'pending'`),
+    // 每筆請求恰好屬於一位使用者或一把內部金鑰
+    check("requests_owner_ck", sql`(${t.account} is null) <> (${t.internalKeyId} is null)`),
+    index("requests_internal_key_created_idx").on(t.internalKeyId, t.createdAt).where(sql`${t.internalKeyId} is not null`),
   ],
 );
 

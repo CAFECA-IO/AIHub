@@ -1,6 +1,6 @@
 import { serve } from "@hono/node-server";
 import { decryptSecret, parseSecretKey } from "@aihub/auth";
-import { beginRequest, createDb, findActiveApiKey, finishRequest, getBalanceMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey } from "@aihub/db";
+import { beginRequest, createDb, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey } from "@aihub/db";
 import { createApp } from "./app";
 import { createCatalog } from "./catalog";
 import { UPSTREAM_TIMEOUT_MS } from "./chat";
@@ -30,8 +30,14 @@ const app = createApp({
   pingDb: ping,
   enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1",
   findApiKey: (hash) => findActiveApiKey(db, hash),
-  onApiKeyUsed: (key) => void touchApiKey(db, key.id).catch((e) => console.error("touchApiKey failed", e)),
-  getBalanceMicro: (account) => getBalanceMicro(db, account),
+  onApiKeyUsed: (key) => void touchApiKey(db, key.id, Boolean(key.internal)).catch((e) => console.error("touchApiKey failed", e)),
+  // 內部金鑰：本月剩餘預算（不限時為 null）；使用者金鑰：帳號餘額
+  getBalanceMicro: async (key) => {
+    if (!key.internal) return getBalanceMicro(db, key.account);
+    if (key.internal.budgetMicro === null) return null;
+    const left = key.internal.budgetMicro - (await internalMonthSpentMicro(db, key.id));
+    return left > 0n ? left : 0n;
+  },
   chat: {
     catalog,
     fetch,

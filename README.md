@@ -229,6 +229,7 @@ CALOUD_DB_PASSWORD=dev docker compose --project-directory . -f .caloud/compose.y
 | `/admin` | 後臺的營運總覽：使用者數、全站額度、今日成本、本月手續費收入、系統狀態、需要留意的事項 | 管理者 |
 | `/admin/usage` | 全站用量統計：依模型、用量最高的使用者、請求紀錄 | 管理者 |
 | `/admin/providers` | 供應商與模型：設定七家上游的金鑰（只顯示末四碼）、測試連線、啟用或停用；模型的開關、新增與改價；異動紀錄 | 管理者 |
+| `/admin/internal` | 內部服務金鑰：建立（完整金鑰只顯示一次）、每月預算、停用；本月內部成本與占比、依模型拆解 | 管理者 |
 | `/admin/users` | 使用者列表與搜尋；個別使用者頁可手動調整額度、停用或恢復帳號 | 管理者 |
 | `/admin/ledger` | 鏈上設定、待入帳的入金位址、入金紀錄與帳本的對帳、帳本分錄 | 管理者 |
 
@@ -239,7 +240,7 @@ CALOUD_DB_PASSWORD=dev docker compose --project-directory . -f .caloud/compose.y
 
 後臺只開放給 `AIHUB_ADMIN_ACCOUNTS` 裡的帳號，其他人看到的是 404。每一頁與每一支後臺 API 都各自檢查權限；管理者的操作（調整額度、停用帳號）會在 web 的記錄中留下一行 `admin_action`。停用帳號後，該帳號的 API 金鑰與登入立即失效，餘額與紀錄保留。
 
-設計稿包含更多尚未實作的頁面（後臺的供應商與模型、成本與收入、優惠券、內部服務金鑰，以及月費方案與知識經驗），實作順序見 [docs/PLAN.md](docs/PLAN.md) 第 15 節。
+設計稿包含更多尚未實作的頁面（後臺的成本與收入、優惠券，以及月費方案與知識經驗），實作順序見 [docs/PLAN.md](docs/PLAN.md) 第 15 節。
 
 ## 登入與金鑰
 
@@ -272,6 +273,15 @@ curl https://<專案網域>/v1/chat/completions \
 - 用量解析涵蓋各家的差異：快取命中的欄位（`prompt_tokens_details.cached_tokens` 或 DeepSeek 的 `prompt_cache_hit_tokens`）；有些上游的 `completion_tokens` 不含思考 token，這時以 `total_tokens` 補上。串流正常結束但上游沒回報用量時，以估算值入帳，請求紀錄的錯誤碼欄位記為 `usage_estimated`。
 - 沒指定 `max_tokens` 時預設 16,000。思考 token 算在輸出與上限內，設太小回應容易被截斷。
 - 價格模型的限制：一個模型只有一張依提示長度分級的價目表。DeepSeek 分尖峰與離峰，目錄登錄的是尖峰價；DashScope 部分模型的思考模式輸出價不同，這類模型沒有放進初始目錄。
+
+### 內部服務金鑰
+
+給公司內部服務（例如 Unimatrix）使用的金鑰，由管理者在 `/admin/internal` 建立，格式為 `sk-aihub-int-` 加 43 個字元。
+
+- 存在 `internal_keys` 資料表，不屬於任何使用者。請求紀錄的 `account` 為 null、`internal_key_id` 指向這把金鑰（資料表有 CHECK 約束，兩者恰有其一）。
+- 不扣任何帳號的額度、不寫帳本；改以每月預算檢查：同一把金鑰的請求以 advisory lock 排隊，本月已結算的成本加上進行中請求的預扣額，不能超過預算，否則回 403 `budget_exceeded`。月份以台北時間切分，下個月自動恢復。
+- 上游成本由平臺負擔，照上游原價記錄。後臺「用量統計」預設只看使用者的請求，可切換為內部服務或全部；營運總覽的今日成本與近 7 日圖表不含內部服務。
+- 停用後不能恢復；預算可以隨時調整。
 
 ### Anthropic 原生端點
 

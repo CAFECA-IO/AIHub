@@ -1,6 +1,6 @@
-import { and, desc, eq, gte, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import type { Db } from "./index";
-import { apiKeys, requests } from "./schema";
+import { apiKeys, internalKeys, requests } from "./schema";
 
 /** 主控台的統計以這個時區切日 */
 export const REPORT_TZ = "Asia/Taipei";
@@ -13,6 +13,9 @@ export interface UsageFilter {
   apiKeyId?: string;
   modelId?: string;
   status?: "ok" | "error" | "aborted" | "pending";
+  /** 請求來源：使用者、內部服務金鑰，或全部（預設）。指定 account 時自然只有使用者的請求。 */
+  source?: "user" | "internal" | "all";
+  internalKeyId?: string;
 }
 
 function where(f: UsageFilter): SQL {
@@ -21,6 +24,9 @@ function where(f: UsageFilter): SQL {
   if (f.apiKeyId) c.push(eq(requests.apiKeyId, f.apiKeyId));
   if (f.modelId) c.push(eq(requests.modelId, f.modelId));
   if (f.status) c.push(eq(requests.status, f.status));
+  if (f.source === "user") c.push(isNotNull(requests.account));
+  if (f.source === "internal") c.push(isNotNull(requests.internalKeyId));
+  if (f.internalKeyId) c.push(eq(requests.internalKeyId, f.internalKeyId));
   return and(...c)!;
 }
 
@@ -78,7 +84,9 @@ export async function listRequests(db: Db, f: UsageFilter, page: { limit: number
       account: requests.account,
       createdAt: requests.createdAt,
       modelId: requests.modelId,
-      keyName: apiKeys.name,
+      /** 使用者金鑰的名稱，或內部金鑰的服務名稱 */
+      keyName: sql<string | null>`coalesce(${apiKeys.name}, ${internalKeys.name})`,
+      internalKeyId: requests.internalKeyId,
       status: requests.status,
       stream: requests.stream,
       promptTokens: requests.promptTokens,
@@ -89,6 +97,7 @@ export async function listRequests(db: Db, f: UsageFilter, page: { limit: number
     })
     .from(requests)
     .leftJoin(apiKeys, eq(apiKeys.id, requests.apiKeyId))
+    .leftJoin(internalKeys, eq(internalKeys.id, requests.internalKeyId))
     .where(where(f))
     .orderBy(desc(requests.createdAt))
     .limit(page.limit)
@@ -134,9 +143,9 @@ export async function usageTopAccounts(db: Db, f: UsageFilter, limit = 10) {
   const rows = await db
     .select({ account: requests.account, cost: sql<string>`${cost}::text`, n: sql<number>`count(*)::int` })
     .from(requests)
-    .where(where(f))
+    .where(and(where(f), isNotNull(requests.account)))
     .groupBy(requests.account)
     .orderBy(desc(cost))
     .limit(limit);
-  return rows.map((r) => ({ account: r.account, costMicro: BigInt(r.cost), requests: r.n }));
+  return rows.map((r) => ({ account: r.account!, costMicro: BigInt(r.cost), requests: r.n }));
 }

@@ -23,7 +23,8 @@ export interface ChatDeps {
   /** 模型目錄與上游設定；供應商沒有金鑰時端點回 503 */
   catalog: Catalog;
   fetch: typeof fetch;
-  getBalanceMicro: (account: string) => Promise<bigint>;
+  /** 可用額度：使用者為帳號餘額，內部金鑰為本月剩餘預算；null 表示不限 */
+  getBalanceMicro: (key: ApiKeyInfo) => Promise<bigint | null>;
   begin: (r: BeginRequest) => Promise<BeginResult>;
   finish: (f: FinishRequest) => Promise<boolean>;
   log?: (entry: Record<string, unknown>) => void;
@@ -48,6 +49,13 @@ export const usageFields = (u: Usage) => ({
   cacheWriteTokens: u.cacheWrite5mTokens + u.cacheWrite1hTokens,
 });
 export const NO_USAGE = { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+
+/** 金鑰的花費上限或內部金鑰的每月預算不足時的訊息 */
+export function limitMessage(reason: "key_limit_exceeded" | "budget_exceeded", available: bigint, reserve: bigint): string {
+  return reason === "budget_exceeded"
+    ? `This internal key has reached its monthly budget (remaining ${usd(available)}, this request may cost up to ${usd(reserve)}). It resets at the start of next month.`
+    : `This API key has reached its spending limit (remaining ${usd(available)}, this request may cost up to ${usd(reserve)}).`;
+}
 
 /** 上游錯誤 → 回給呼叫端的狀態碼與訊息。上游的認證錯誤是 AIHub 的設定問題，不把細節外洩。 */
 export function mapUpstreamError(status: number, body: unknown): { status: ContentfulStatusCode; type: string; code: string; message: string } {
@@ -92,8 +100,8 @@ export function createChatHandler(deps: ChatDeps) {
     let reserve = reserveFor(model, t.estimatedInputTokens, t.body.max_tokens);
     if (!t.maxTokensExplicit) {
       // 呼叫端沒指定 max_tokens：額度不夠預設值時，調降到額度負擔得起的上限
-      const balance = await deps.getBalanceMicro(key.account);
-      if (reserve > balance) {
+      const balance = await deps.getBalanceMicro(key);
+      if (balance !== null && reserve > balance) {
         const tier = selectTier(model.prices, t.estimatedInputTokens);
         const affordable = (balance * 1_000_000n - BigInt(t.estimatedInputTokens) * tier.input) / tier.output;
         if (affordable >= BigInt(MIN_AUTO_MAX_TOKENS)) {
@@ -111,11 +119,10 @@ export function createChatHandler(deps: ChatDeps) {
       provider: model.provider,
       stream: Boolean(req.stream),
       reserveMicro: reserve,
+      internal: key.internal,
     });
     if (!begun.ok) {
-      if (begun.reason === "key_limit_exceeded") {
-        return c.json(err(`This API key has reached its spending limit (remaining ${usd(begun.availableMicro)}, this request may cost up to ${usd(reserve)}).`, "insufficient_quota", "key_limit_exceeded"), 403);
-      }
+      if (begun.reason !== "insufficient_balance") return c.json(err(limitMessage(begun.reason, begun.availableMicro, reserve), "insufficient_quota", begun.reason), 403);
       return c.json(
         err(`Insufficient credits: this request may cost up to ${usd(reserve)} but the balance is ${usd(begun.availableMicro)}. Add credits or lower max_tokens.`, "insufficient_quota", "insufficient_credits"),
         402,

@@ -10,7 +10,7 @@ import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { ApiKeyInfo } from "./app";
-import { UPSTREAM_TIMEOUT_MS, type ChatDeps } from "./chat";
+import { limitMessage, UPSTREAM_TIMEOUT_MS, type ChatDeps } from "./chat";
 
 type Ctx = Context<{ Variables: { apiKey: ApiKeyInfo } }>;
 
@@ -88,11 +88,9 @@ export function createMessagesHandler(deps: ChatDeps) {
     const inputPrice = prepared.usesCache ? tier.cacheWrite1h : tier.input;
     const reserve = (BigInt(prepared.estimatedInputTokens) * inputPrice + BigInt(prepared.maxTokens) * tier.output + 999_999n) / 1_000_000n;
 
-    const begun = await deps.begin({ account: key.account, apiKeyId: key.id, keyLimitMicro: key.limitMicro, modelId: model.id, provider: model.provider, stream: prepared.stream, reserveMicro: reserve });
+    const begun = await deps.begin({ account: key.account, apiKeyId: key.id, keyLimitMicro: key.limitMicro, modelId: model.id, provider: model.provider, stream: prepared.stream, reserveMicro: reserve, internal: key.internal });
     if (!begun.ok) {
-      if (begun.reason === "key_limit_exceeded") {
-        return c.json(anthropicError("permission_error", `This API key has reached its spending limit (remaining ${usd(begun.availableMicro)}, this request may cost up to ${usd(reserve)}).`), 403);
-      }
+      if (begun.reason !== "insufficient_balance") return c.json(anthropicError("permission_error", limitMessage(begun.reason, begun.availableMicro, reserve)), 403);
       return c.json(anthropicError("billing_error", `Insufficient credits: this request may cost up to ${usd(reserve)} but the balance is ${usd(begun.availableMicro)}. Add credits or lower max_tokens.`), 402);
     }
     const requestId = begun.requestId;

@@ -1,16 +1,22 @@
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { Db } from "./index";
-import { apiKeys, ledgerEntries, users } from "./schema";
+import { apiKeys, internalKeys, ledgerEntries, users } from "./schema";
+
+/** 內部服務金鑰在請求紀錄與日誌裡的帳號欄位顯示值 */
+export const INTERNAL_ACCOUNT = "internal";
 
 export interface ActiveApiKey {
   id: string;
+  /** 使用者金鑰為帳號地址；內部金鑰為 INTERNAL_ACCOUNT */
   account: string;
   name: string;
   keyPrefix: string;
   limitMicro: bigint | null;
+  /** 內部服務金鑰才有：每月預算（null 表示不限） */
+  internal?: { budgetMicro: bigint | null };
 }
 
-/** 以金鑰雜湊找出可用的 API Key；金鑰或帳號被停用時回傳 null */
+/** 以金鑰雜湊找出可用的 API Key（使用者金鑰或內部金鑰）；金鑰或帳號被停用時回傳 null */
 export async function findActiveApiKey(db: Db, keyHash: string): Promise<ActiveApiKey | null> {
   const [row] = await db
     .select({ id: apiKeys.id, account: apiKeys.account, name: apiKeys.name, keyPrefix: apiKeys.keyPrefix, limitMicro: apiKeys.limitMicro })
@@ -18,15 +24,23 @@ export async function findActiveApiKey(db: Db, keyHash: string): Promise<ActiveA
     .innerJoin(users, eq(users.account, apiKeys.account))
     .where(and(eq(apiKeys.keyHash, keyHash), isNull(apiKeys.disabledAt), isNull(users.disabledAt)))
     .limit(1);
-  return row ?? null;
+  if (row) return row;
+  const [ik] = await db
+    .select({ id: internalKeys.id, name: internalKeys.name, keyPrefix: internalKeys.keyPrefix, budgetMicro: internalKeys.budgetMicro })
+    .from(internalKeys)
+    .where(and(eq(internalKeys.keyHash, keyHash), isNull(internalKeys.disabledAt)))
+    .limit(1);
+  if (!ik) return null;
+  return { id: ik.id, account: INTERNAL_ACCOUNT, name: ik.name, keyPrefix: ik.keyPrefix, limitMicro: null, internal: { budgetMicro: ik.budgetMicro } };
 }
 
 /** 更新最後使用時間；一分鐘內用過就不寫入，避免每次請求都更新資料列 */
-export async function touchApiKey(db: Db, id: string): Promise<void> {
+export async function touchApiKey(db: Db, id: string, internal = false): Promise<void> {
+  const t = internal ? internalKeys : apiKeys;
   await db
-    .update(apiKeys)
+    .update(t)
     .set({ lastUsedAt: sql`now()` })
-    .where(and(eq(apiKeys.id, id), or(isNull(apiKeys.lastUsedAt), lt(apiKeys.lastUsedAt, sql`now() - interval '1 minute'`))));
+    .where(and(eq(t.id, id), or(isNull(t.lastUsedAt), lt(t.lastUsedAt, sql`now() - interval '1 minute'`))));
 }
 
 /** 餘額 = 帳本分錄總和（micro-USD） */

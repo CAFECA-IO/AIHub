@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SignInError, signInHash, verifyCafecaSignIn, type ReadContract, type SignInResponse, type VerifyOptions } from "./cafeca";
-import { hashApiKey, newApiKey, newNonce, sha256Hex } from "./tokens";
+import { hashApiKey, isInternalKey, newApiKey, newInternalKey, newNonce, sha256Hex } from "./tokens";
 
 const KEYRING = "0x86d8833eE7B8E4FD5F1EF6dA373cfFaeadCb96C9";
 const RECOVERY = "0xe90E74B38740dE7D7BB52DFef603d8B8cAED0747";
@@ -164,5 +164,12 @@ describe("tokens", () => {
     expect(k.hash).toBe(sha256Hex(k.key));
     expect(hashApiKey("sk-aihub-short")).toBeNull();
     expect(hashApiKey("Bearer " + k.key)).toBeNull();
+    const ik = newInternalKey();
+    expect(ik.key).toMatch(/^sk-aihub-int-/);
+    expect(ik.prefix).toBe(ik.key.slice(0, 21));
+    expect(hashApiKey(ik.key)).toBe(ik.hash);
+    expect(isInternalKey(ik.key)).toBe(true);
+    expect(isInternalKey(k.key)).toBe(false);
+    expect(hashApiKey(ik.key + "x")).toBeNull();
   });
 });

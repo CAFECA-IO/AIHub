@@ -24,7 +24,17 @@ export function newApiKey(): NewApiKey {
   return { key, prefix: key.slice(0, API_KEY_PREFIX.length + 8), hash: sha256Hex(key) };
 }
 
-/** 格式不對回傳 null，可在查資料庫前先擋掉 */
+/** 內部服務金鑰的前綴；和使用者金鑰長度不同，不會混淆 */
+export const INTERNAL_KEY_PREFIX = "sk-aihub-int-";
+
+export function newInternalKey(): NewApiKey {
+  const key = INTERNAL_KEY_PREFIX + randomBytes(32).toString("base64url");
+  return { key, prefix: key.slice(0, INTERNAL_KEY_PREFIX.length + 8), hash: sha256Hex(key) };
+}
+
+export const isInternalKey = (key: string): boolean => /^sk-aihub-int-[A-Za-z0-9_-]{43}$/.test(key);
+
+/** 格式不對回傳 null，可在查資料庫前先擋掉。使用者金鑰與內部金鑰都接受。 */
 export function hashApiKey(key: string): string | null {
-  return /^sk-aihub-[A-Za-z0-9_-]{43}$/.test(key) ? sha256Hex(key) : null;
+  return /^sk-aihub-[A-Za-z0-9_-]{43}$/.test(key) || isInternalKey(key) ? sha256Hex(key) : null;
 }

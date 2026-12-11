@@ -9,7 +9,7 @@ import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ApiKeyInfo } from "./app";
 import type { ResolvedModel } from "./catalog";
-import { err, mapUpstreamError, NO_USAGE, UPSTREAM_TIMEOUT_MS, usageFields, usd, type ChatDeps } from "./chat";
+import { err, limitMessage, mapUpstreamError, NO_USAGE, UPSTREAM_TIMEOUT_MS, usageFields, usd, type ChatDeps } from "./chat";
 
 const MIN_AUTO_MAX_TOKENS = 1024;
 const KEEPALIVE_MS = 15_000;
@@ -32,8 +32,8 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   let reserve = reserveFor(t.maxTokens);
   if (!t.maxTokensExplicit) {
     // 呼叫端沒指定上限：額度不夠預設值時，調降到額度負擔得起的上限
-    const balance = await deps.getBalanceMicro(key.account);
-    if (reserve > balance) {
+    const balance = await deps.getBalanceMicro(key);
+    if (balance !== null && reserve > balance) {
       const tier = selectTier(model.prices, t.estimatedInputTokens);
       const affordable = tier.output > 0n ? (balance * 1_000_000n - BigInt(t.estimatedInputTokens) * tier.input) / tier.output : 0n;
       if (affordable >= BigInt(MIN_AUTO_MAX_TOKENS) && affordable < BigInt(t.maxTokens)) {
@@ -44,11 +44,9 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     }
   }
 
-  const begun = await deps.begin({ account: key.account, apiKeyId: key.id, keyLimitMicro: key.limitMicro, modelId: model.id, provider: model.provider, stream: t.stream, reserveMicro: reserve });
+  const begun = await deps.begin({ account: key.account, apiKeyId: key.id, keyLimitMicro: key.limitMicro, modelId: model.id, provider: model.provider, stream: t.stream, reserveMicro: reserve, internal: key.internal });
   if (!begun.ok) {
-    if (begun.reason === "key_limit_exceeded") {
-      return c.json(err(`This API key has reached its spending limit (remaining ${usd(begun.availableMicro)}, this request may cost up to ${usd(reserve)}).`, "insufficient_quota", "key_limit_exceeded"), 403);
-    }
+    if (begun.reason !== "insufficient_balance") return c.json(err(limitMessage(begun.reason, begun.availableMicro, reserve), "insufficient_quota", begun.reason), 403);
     return c.json(err(`Insufficient credits: this request may cost up to ${usd(reserve)} but the balance is ${usd(begun.availableMicro)}. Add credits or lower max_tokens.`, "insufficient_quota", "insufficient_credits"), 402);
   }
   const requestId = begun.requestId;
