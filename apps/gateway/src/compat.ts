@@ -2,15 +2,34 @@
  * OpenAI 相容上游的 /v1/chat/completions：請求原樣轉給上游，回應原樣轉回（只把模型代號換回對外名稱）。
  * 計費流程與 Anthropic 相同：預扣 → 依上游回報的用量結算。
  */
-import { computeCostMicro, selectTier, type Usage } from "@aihub/billing";
+import { computeCostMicro, selectTier, ZERO_USAGE, type Usage } from "@aihub/billing";
 import type { FinishRequest } from "@aihub/db";
-import { BadRequestError, chatRecord, CompatCollector, estimateCompatUsage, fixCompatFinishReason, previewOf, newCompatStreamState, parseCompatUsage, prepareCompatRequest, relayCompatEvent, sseData, type ChatCompletionRequest } from "@aihub/providers";
+import {
+  BadRequestError,
+  chatRecord,
+  CompatCollector,
+  estimateCompatUsage,
+  estimateInput,
+  fixCompatFinishReason,
+  fromResponsesResult,
+  newCompatStreamState,
+  newResponsesStreamState,
+  parseCompatUsage,
+  prepareCompatRequest,
+  prepareResponsesRequest,
+  previewOf,
+  relayCompatEvent,
+  responsesToChatChunks,
+  sseData,
+  wantsResponsesApi,
+  type ChatCompletionRequest,
+} from "@aihub/providers";
 import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ApiKeyInfo } from "./app";
 import type { ResolvedModel } from "./catalog";
 import { captureKnowledge } from "./knowledge";
-import { err, limitMessage, mapUpstreamError, NO_USAGE, UPSTREAM_TIMEOUT_MS, usageFields, usd, type ChatDeps } from "./chat";
+import { err, knowledgeMessage, limitMessage, mapUpstreamError, NO_USAGE, UPSTREAM_TIMEOUT_MS, usageFields, usd, type ChatDeps } from "./chat";
 
 const MIN_AUTO_MAX_TOKENS = 1024;
 const KEEPALIVE_MS = 15_000;
@@ -20,9 +39,11 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   const { model } = upstream;
   const log = deps.log ?? (() => {});
 
+  // OpenAI 的模型帶工具時改走 Responses API（Chat Completions 不接受 GPT-6 系列的工具呼叫）
+  const viaResponses = wantsResponsesApi(req, model);
   let t;
   try {
-    t = prepareCompatRequest(req, model, upstream.maxTokensParam);
+    t = viaResponses ? prepareResponsesRequest(req, model, estimateInput(req)) : prepareCompatRequest(req, model, upstream.maxTokensParam);
   } catch (e) {
     if (e instanceof BadRequestError) return c.json(err(e.message, "invalid_request_error", "invalid_request", e.param), 400);
     throw e;
@@ -70,7 +91,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   const timeout = setTimeout(() => upstreamAbort.abort(), UPSTREAM_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await deps.fetch(`${upstream.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+    res = await deps.fetch(`${upstream.baseUrl.replace(/\/+$/, "")}/${viaResponses ? "responses" : "chat/completions"}`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${upstream.apiKey}` },
       body: JSON.stringify(t.body),
@@ -93,7 +114,24 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     return c.json(err(m.message, m.type, m.code), m.status);
   }
 
+  const created = Math.floor(started / 1000);
+  const chatId = `chatcmpl-${requestId}`;
+
   // ── 非串流 ──
+  if (!t.stream && viaResponses) {
+    try {
+      const done = fromResponsesResult((await res.json()) as Parameters<typeof fromResponsesResult>[0], model.id, chatId, created);
+      if (!done) throw new Error("no usage");
+      await settle({ status: "ok", ...charge(done.usage), upstreamId: done.upstreamId });
+      captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(done.usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, knowledgeMessage(done.completion.choices[0].message)) });
+      return c.json(done.completion);
+    } catch {
+      await fail("upstream_invalid_response");
+      return c.json(err("The upstream provider returned an invalid response.", "upstream_error", "upstream_invalid_response"), 502);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
   if (!t.stream) {
     try {
       const body = (await res.json()) as Record<string, unknown>;
@@ -143,6 +181,33 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     const keepalive = setInterval(() => void send(": keepalive\n\n"), KEEPALIVE_MS);
     let interrupted = false;
     const collector = key.captureKnowledge ? new CompatCollector() : null;
+
+    if (viaResponses) {
+      const rs = newResponsesStreamState();
+      try {
+        for await (const chunk of responsesToChatChunks(sseData(upstreamBody), rs, { id: chatId, created, model: model.id, includeUsage: t.includeUsage })) {
+          collector?.feed(chunk);
+          await send(`data: ${JSON.stringify(chunk)}\n\n`);
+        }
+      } catch {
+        interrupted = true;
+      } finally {
+        clearInterval(keepalive);
+        clearTimeout(timeout);
+      }
+      // 拿不到用量時：輸入用估計值，輸出以已送出的內容估算
+      const usage = rs.usage ?? { ...ZERO_USAGE, inputTokens: t.estimatedInputTokens, outputTokens: Math.ceil(rs.emittedBytes / 2) };
+      if (rs.finished && !rs.error && !interrupted) {
+        await settle({ status: clientGone ? "aborted" : "ok", ...charge(usage), upstreamId: rs.upstreamId, errorCode: rs.usage ? undefined : "usage_estimated" });
+        if (collector && !clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, collector.message()) });
+        await send("data: [DONE]\n\n");
+        return;
+      }
+      const code = rs.error?.type ?? "upstream_stream_interrupted";
+      await settle({ status: "error", ...charge(usage), upstreamId: rs.upstreamId, errorCode: code });
+      await send(`data: ${JSON.stringify(err("The upstream provider ended the stream unexpectedly.", "upstream_error", code))}\n\n`);
+      return;
+    }
     try {
       for await (const data of sseData(upstreamBody)) {
         if (collector && data !== "[DONE]") {

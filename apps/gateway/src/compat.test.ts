@@ -15,6 +15,8 @@ const GPT: ResolvedModel = {
   apiKey: "sk-upstream",
   maxTokensParam: "max_completion_tokens",
 };
+/** 同樣是 OpenAI 相容格式，但不是 OpenAI：帶工具時仍走 Chat Completions */
+const GROK: ResolvedModel = { ...GPT, model: { ...GPT.model, id: "xai/grok-test", provider: "xai", upstreamId: "grok-test" }, baseUrl: "https://x.test/v1" };
 const COMPLETION = { id: "chatcmpl-up", object: "chat.completion", model: "gpt-test-2026", choices: [{ index: 0, message: { role: "assistant", content: "hello" }, finish_reason: "stop" }], usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500, prompt_tokens_details: { cached_tokens: 400 } } };
 
 function harness(o: { balanceMicro?: bigint; upstream?: (req: Request) => Response | Promise<Response>; entry?: ResolvedModel; capture?: boolean } = {}) {
@@ -59,22 +61,22 @@ const dataLines = (text: string) => text.split("\n\n").filter((l) => l.startsWit
 
 describe("OpenAI 相容上游", () => {
   it("非串流：原樣轉發、換回模型名稱、依上游用量結算", async () => {
-    const h = harness();
+    const h = harness({ entry: GROK });
     const tools = [{ type: "function", function: { name: "f", parameters: {} } }];
-    const res = await h.post(ask({ tools, temperature: 0.5 }));
+    const res = await h.post(ask({ model: "xai/grok-test", tools, temperature: 0.5 }));
     expect(res.status).toBe(200);
     const body = (await res.json()) as typeof COMPLETION;
-    expect(body.model).toBe("openai/gpt-test");
+    expect(body.model).toBe("xai/grok-test");
     expect(body.choices[0]!.message.content).toBe("hello");
     expect(body.usage.total_tokens).toBe(1500);
 
-    expect(h.calls[0]!.url).toBe("https://openai.test/v1/chat/completions");
+    expect(h.calls[0]!.url).toBe("https://x.test/v1/chat/completions");
     expect(h.calls[0]!.headers.get("authorization")).toBe("Bearer sk-upstream");
-    expect(h.calls[0]!.body).toMatchObject({ model: "gpt-test", max_completion_tokens: 2000, tools, temperature: 0.5 });
+    expect(h.calls[0]!.body).toMatchObject({ model: "grok-test", max_completion_tokens: 2000, tools, temperature: 0.5 });
     expect(h.calls[0]!.body).not.toHaveProperty("max_tokens");
     // 600 × $2 + 400 × $0.10 + 500 × $10（每百萬）= 1200 + 40 + 5000 micro-USD
     expect(h.finished[0]).toMatchObject({ status: "ok", costMicro: 6240n, promptTokens: 1000, completionTokens: 500, cacheReadTokens: 400, upstreamId: "chatcmpl-up" });
-    expect(h.begun[0]).toMatchObject({ modelId: "openai/gpt-test", provider: "openai" });
+    expect(h.begun[0]).toMatchObject({ modelId: "xai/grok-test", provider: "xai" });
     expect(h.balance()).toBe(10_000_000n - 6240n);
   });
 
@@ -189,12 +191,12 @@ describe("知識經驗", () => {
     expect(h.saved).toEqual([]);
   });
   it("非串流：保存請求與回覆", async () => {
-    const h = harness({ capture: true });
-    await h.post(ask({ messages: [{ role: "user", content: "ping" }], tools: [{ type: "function", function: { name: "f", parameters: {} } }] }));
+    const h = harness({ capture: true, entry: GROK });
+    await h.post(ask({ model: "xai/grok-test", messages: [{ role: "user", content: "ping" }], tools: [{ type: "function", function: { name: "f", parameters: {} } }] }));
     await flush();
     expect(h.saved).toHaveLength(1);
-    expect(h.saved[0]).toMatchObject({ requestId: "req-1", modelId: "openai/gpt-test", format: "chat", preview: "ping", promptTokens: 1000, completionTokens: 500 });
-    expect(h.saved[0]!.record).toMatchObject({ format: "chat", model: "openai/gpt-test", messages: [{ role: "user", content: "ping" }, { role: "assistant", content: "hello" }], tools: [{ type: "function" }] });
+    expect(h.saved[0]).toMatchObject({ requestId: "req-1", modelId: "xai/grok-test", format: "chat", preview: "ping", promptTokens: 1000, completionTokens: 500 });
+    expect(h.saved[0]!.record).toMatchObject({ format: "chat", model: "xai/grok-test", messages: [{ role: "user", content: "ping" }, { role: "assistant", content: "hello" }], tools: [{ type: "function" }] });
   });
   it("串流：組回完整回覆", async () => {
     const h = harness({ capture: true, upstream: () => sse([{ id: "c", choices: [{ index: 0, delta: { content: "he" } }] }, { id: "c", choices: [{ index: 0, delta: { content: "llo" }, finish_reason: "stop" }] }, { id: "c", choices: [], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } }]) });
@@ -285,5 +287,69 @@ describe("createCatalog", () => {
     fail.on = true;
     expect((await c.list()).length).toBe(2);
     expect(loads.n).toBe(2);
+  });
+});
+
+describe("OpenAI 的模型帶工具：改走 Responses API", () => {
+  const tools = [{ type: "function", function: { name: "get_time", parameters: { type: "object", properties: { tz: { type: "string" } } } } }];
+  const RESULT = {
+    id: "resp_1",
+    status: "completed",
+    output: [
+      { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "ENC" },
+      { type: "function_call", id: "fc_1", call_id: "call_a", name: "get_time", arguments: '{"tz":"UTC"}' },
+    ],
+    usage: { input_tokens: 1000, input_tokens_details: { cached_tokens: 400 }, output_tokens: 500 },
+  };
+
+  it("非串流：送到 /responses，回應轉成 Chat Completions，依用量結算", async () => {
+    const h = harness({ upstream: () => Response.json(RESULT) });
+    const res = await h.post(ask({ tools, tool_choice: "required" }));
+    expect(res.status).toBe(200);
+    expect(h.calls[0]!.url).toBe("https://openai.test/v1/responses");
+    expect(h.calls[0]!.body).toMatchObject({ model: "gpt-test", store: false, include: ["reasoning.encrypted_content"], max_output_tokens: 2000, tool_choice: "required", tools: [{ type: "function", name: "get_time", strict: false }] });
+    const body = (await res.json()) as any;
+    expect(body.choices[0].finish_reason).toBe("tool_calls");
+    expect(body.choices[0].message.tool_calls).toEqual([{ id: "call_a", type: "function", function: { name: "get_time", arguments: '{"tz":"UTC"}' } }]);
+    expect(body.choices[0].message.reasoning_details).toEqual([{ type: "reasoning.encrypted", data: "ENC", id: "rs_1", format: "openai-responses-v1", index: 0 }]);
+    expect(body.usage).toEqual({ prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500, prompt_tokens_details: { cached_tokens: 400 } });
+    // 600 × $2 + 400 × $0.10 + 500 × $10（每百萬）
+    expect(h.finished[0]).toMatchObject({ status: "ok", costMicro: 6240n, upstreamId: "resp_1" });
+  });
+
+  it("串流：工具呼叫、思考內容與結束原因", async () => {
+    const ev = (o: unknown) => `event: x\ndata: ${JSON.stringify(o)}\n\n`;
+    const h = harness({
+      upstream: () =>
+        new Response(
+          [
+            { type: "response.created", response: { id: "resp_s" } },
+            { type: "response.output_item.added", output_index: 0, item: { type: "reasoning", id: "rs_1" } },
+            { type: "response.output_item.done", output_index: 0, item: { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "ENC" } },
+            { type: "response.output_item.added", output_index: 1, item: { type: "function_call", id: "fc_1", call_id: "call_s", name: "get_time", arguments: "" } },
+            { type: "response.function_call_arguments.delta", output_index: 1, delta: '{"tz":' },
+            { type: "response.function_call_arguments.delta", output_index: 1, delta: '"UTC"}' },
+            { type: "response.completed", response: { id: "resp_s", status: "completed", usage: { input_tokens: 100, output_tokens: 20 } } },
+          ]
+            .map(ev)
+            .join(""),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    });
+    const res = await h.post(ask({ tools, stream: true, stream_options: { include_usage: true } }));
+    const chunks = dataLines(await res.text()).filter((d) => d !== "[DONE]").map((d) => JSON.parse(d));
+    const deltas = chunks.filter((c) => c.choices.length).map((c) => c.choices[0].delta);
+    expect(deltas[1]).toEqual({ reasoning_details: [{ type: "reasoning.encrypted", data: "ENC", id: "rs_1", format: "openai-responses-v1", index: 0 }] });
+    expect(deltas[2]).toEqual({ tool_calls: [{ index: 0, id: "call_s", type: "function", function: { name: "get_time", arguments: "" } }] });
+    expect(deltas.slice(3, 5).map((d: any) => d.tool_calls[0].function.arguments).join("")).toBe('{"tz":"UTC"}');
+    expect(chunks.filter((c) => c.choices.length).at(-1).choices[0].finish_reason).toBe("tool_calls");
+    expect(chunks.at(-1).usage).toMatchObject({ prompt_tokens: 100, completion_tokens: 20 });
+    expect(h.finished[0]).toMatchObject({ status: "ok", upstreamId: "resp_s" });
+  });
+
+  it("沒有工具時仍走 Chat Completions", async () => {
+    const h = harness();
+    await h.post(ask());
+    expect(h.calls[0]!.url).toBe("https://openai.test/v1/chat/completions");
   });
 });

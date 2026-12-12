@@ -45,7 +45,7 @@ const MIN_AUTO_MAX_TOKENS = 1024;
 const KEEPALIVE_MS = 15_000;
 
 /** 知識經驗只留內容、工具呼叫與思考文字；思考簽章只對上游有意義，不保存 */
-const knowledgeMessage = (m: { content: string | null; tool_calls?: unknown[]; reasoning?: string }) => ({
+export const knowledgeMessage = (m: { content: string | null; tool_calls?: unknown[]; reasoning?: string }) => ({
   role: "assistant",
   content: m.content,
   ...(m.reasoning ? { reasoning_content: m.reasoning } : {}),

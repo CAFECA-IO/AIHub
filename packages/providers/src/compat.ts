@@ -126,7 +126,7 @@ export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInf
 }
 
 /** 保守估計輸入 token：文字每 2 個 UTF-8 位元組算 1 個；圖片以固定值計，不看 base64 長度 */
-function estimateInput(req: ChatCompletionRequest): number {
+export function estimateInput(req: ChatCompletionRequest): number {
   let bytes = 0;
   let images = 0;
   let other = 0;

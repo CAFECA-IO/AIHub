@@ -122,6 +122,8 @@ Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。�
 | 別家專屬的欄位 | 送給不認得的上游之前拿掉 |
 | 平行工具呼叫的多則 `role: "tool"` 結果 | 轉給 Anthropic 時合併成一則，工具結果排在最前面 |
 
+**OpenAI 的模型帶工具時**，AIHub 改用 OpenAI 的 Responses API 呼叫上游（GPT-6 系列在 Chat Completions 介面不接受工具呼叫），對你仍是 Chat Completions 的格式。差別只有兩點：思考內容以加密形式放在 `reasoning_details`（`format` 為 `openai-responses-v1`），原樣帶回下一輪即可；`stop` 參數不轉發（Responses API 沒有這個參數）。
+
 每個模型能不能強制呼叫工具不一樣。`tool_choice` 設成 `required` 或指定某個工具時，AIHub 依模型調整，不會讓請求失敗：
 
 | 模型 | `required` | 指定工具 |
@@ -144,6 +146,7 @@ Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。�
 Schema 的差異：
 
 - **Claude**：每個 `type: "object"` 都必須是 `additionalProperties: false`。沒寫的 AIHub 會補上；寫成 `true` 或子 schema 的無法轉換，回 400。`tools` 裡 `strict: true` 的工具也照這個規則處理。
+- **OpenAI**：`strict: true` 時（`json_schema.strict` 或工具的 `function.strict`），每個 object 都必須是 `additionalProperties: false`，且 `required` 要列出全部屬性。AIHub 會補上 `additionalProperties: false`，沒列在 `required` 的屬性改成「必填但可為 `null`」。
 - **Gemini**：只接受 OpenAPI schema 的子集。本地的 `$ref`（`#/$defs/…`）會先展開，`$schema`、`$id` 會拿掉；有循環參照的 schema 回 400。
 
 ### 思考內容

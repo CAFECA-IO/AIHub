@@ -277,6 +277,7 @@ curl https://<專案網域>/v1/chat/completions \
 - 供應商、模型與價格存在資料庫（`providers`、`models`），由後臺「供應商與模型」頁管理；閘道每 15 秒重讀一次，異動不必重新部署。`GET /v1/models` 只列出可呼叫的模型：供應商與模型都啟用，且供應商有金鑰。
 - **Anthropic 的模型**：`/v1/chat/completions` 會把請求轉成 Messages 格式（`packages/providers/src/anthropic.ts`）。支援文字與圖片輸入、system 訊息、`stop`、`max_tokens`、串流、工具呼叫（含平行呼叫與舊版 functions）、`response_format`（`json_schema` 轉成 `output_config.format`）；思考內容以 `reasoning`／`reasoning_details` 對外提供，帶回後還原成帶簽章的 thinking 區塊。`temperature` 等取樣參數不轉發，因為 Claude 5.5 系列不接受。
 - **其他六家**都提供 OpenAI 相容端點，請求大致原樣轉發（`packages/providers/src/compat.ts`、`apps/gateway/src/compat.ts`），換模型代號、補上輸出上限，串流時一律向上游要用量。
+- **OpenAI 的工具呼叫**走 Responses API（`packages/providers/src/responses.ts`）：GPT-6 系列在 Chat Completions 不接受工具呼叫。無狀態（`store: false`），加密的思考內容放在 `reasoning_details` 往返。
 - **跨供應商互通**（`packages/providers/src/interop.ts`）：同一段對話換模型時，別家的工具呼叫 ID、工具名稱、思考簽章（Gemini 的 `thought_signature`、Claude 的 thinking 簽章）、`reasoning_content` 會整理成目標上游接受的格式；全部是無狀態、可重現的轉換。
 - **模型能力**（`models.capabilities`，後臺「供應商與模型」可編輯）：能不能呼叫工具、能不能強制呼叫（`any`／`required`／`auto`）、能不能平行呼叫、結構化輸出支援到哪（`json_schema`／`json_object`／`none`）、會不會思考。閘道依此降級 `tool_choice` 與 `response_format`，`/v1/models` 依此列出 `supported_parameters`。Anthropic 的設定以真實請求確認；其他供應商依官方文件預設，啟用前請以真實金鑰核對。
 - 會讓上游另外計價的選項一律回 400：`service_tier`、上游代為執行的搜尋與內建工具、語音輸出、`n > 1`。

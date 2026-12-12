@@ -6,3 +6,4 @@ export * from "./compat";
 export * from "./knowledge";
 export * from "./capabilities";
 export * from "./interop";
+export * from "./responses";
