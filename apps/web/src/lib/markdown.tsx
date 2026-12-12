@@ -149,7 +149,9 @@ export function renderMarkdown(md: string): { nodes: ReactNode[]; headings: Head
       nodes.push(ordered ? <ol key={key()} className={`${cls} list-decimal`}>{children}</ol> : <ul key={key()} className={`${cls} list-disc`}>{children}</ul>);
       continue;
     }
-    const para: string[] = [];
+    // 第一行一定收進段落：沒有被上面任何區塊接手的行（例如表格中間多了空行，後半段沒有表頭）
+    // 若不先收下，迴圈不會前進，會無限產生空段落直到記憶體用完（2026-12-13 正式站 /docs 因此當掉）
+    const para: string[] = [lines[i++]!.trim()];
     while (i < lines.length && lines[i]!.trim() !== "" && !/^(#{1,3}\s|```|\||>\s?|\s*([-*]|\d+\.)\s)/.test(lines[i]!)) para.push(lines[i++]!.trim());
     nodes.push(
       <p key={key()} className="m-0 text-ink2">

@@ -64,6 +64,41 @@ export function createApp(deps: AppDeps = {}) {
     });
   const requireApiKey = requireKey("openai");
 
+  /**
+   * 每個 /v1/* 回應都帶 x-request-id：計費的請求用帳本裡的請求編號（由各端點設定）；
+   * 其他回應（金鑰無效、參數錯誤、額度不足等在預扣前就結束的請求）在這裡補一個，並把錯誤記到 log，回報時能對得上。
+   */
+  app.use("/v1/*", async (c, next) => {
+    await next();
+    if (c.res.headers.get("x-request-id")) return;
+    const id = crypto.randomUUID();
+    try {
+      c.res.headers.set("x-request-id", id);
+    } catch {
+      // 標頭不可修改（例如直接轉回上游的回應）：複製一份
+      c.res = new Response(c.res.body, c.res);
+      c.res.headers.set("x-request-id", id);
+    }
+    if (c.res.status < 400) return;
+    let code: unknown = null;
+    let message: unknown = null;
+    try {
+      const b = (await c.res.clone().json()) as { error?: { code?: unknown; type?: unknown; message?: unknown } };
+      code = b.error?.code ?? b.error?.type ?? null;
+      message = typeof b.error?.message === "string" ? b.error.message.slice(0, 300) : null;
+    } catch {
+      // 不是 JSON 的錯誤回應
+    }
+    let model: unknown = null;
+    try {
+      model = ((await c.req.json()) as { model?: unknown } | null)?.model ?? null;
+    } catch {
+      // 沒有本文或不是 JSON
+    }
+    const key = c.get("apiKey") as ApiKeyInfo | undefined;
+    console.log(JSON.stringify({ event: "request_rejected", requestId: id, path: c.req.path, status: c.res.status, account: key?.account ?? null, model, code, message }));
+  });
+
   // 存活檢查：程序有回應即可
   app.get("/healthz", (c) => c.json({ status: "ok" }));
 

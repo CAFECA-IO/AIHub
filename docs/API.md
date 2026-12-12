@@ -102,7 +102,6 @@ Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。�
 | `stream` | 設為 `true` 以 SSE 串流回應 |
 | `stream_options` | `include_usage` 設為 `true` 時，串流結尾會多一筆用量 |
 | `stop` | 停止字串，可以是一個字串或字串陣列 |
-
 | `tools`、`tool_choice`、`parallel_tool_calls` | 工具呼叫，所有支援工具的模型都能用，格式一律照 OpenAI。舊版的 `functions`、`function_call` 會自動轉成 `tools` |
 | `response_format` | `json_schema` 或 `json_object`。模型不支援時會降級，見下方「結構化輸出」 |
 
@@ -217,7 +216,7 @@ message = client.messages.create(
 - 工具由你的程式執行。模型提出的呼叫會原樣交回，AIHub 不代為執行。
 - 多輪工具呼叫時，請把上一輪回應中的 thinking 區塊原樣帶回，否則上游會回 400。
 - 歷史訊息裡別家模型產生的工具呼叫 ID 不合 Anthropic 的格式時，AIHub 會換成合格的 ID（`tool_use` 與 `tool_result` 兩邊一起換）。
-- Claude 5.x 的 Opus／Sonnet／Fable 不接受 `tool_choice` 為 `any` 或指定工具，這個介面照 Anthropic 的行為回 400；需要自動調整請用 Chat Completions。
+- Claude 5.x 的 Opus／Sonnet／Fable 不接受 `tool_choice` 為 `any` 或指定工具（上游會回 400）。AIHub 會改成 `auto`（保留 `disable_parallel_tool_use`），回應標頭 `x-aihub-adjusted: tool_choice` 表示有調整；模型仍可能不呼叫工具，請檢查 `stop_reason`。Haiku 可以強制，照原樣轉發。
 
 不開放，帶上會回 400：
 
@@ -274,7 +273,7 @@ message = client.messages.create(
 - **中途中斷連線仍以完整回應計費**。上游只在串流結尾回報用量，所以 AIHub 會把回應讀完再結算。
 - 單次呼叫的時限為 20 分鐘。
 
-每個計費端點的回應都帶有 `x-request-id` 標頭，回報問題時請附上。
+每個 `/v1/*` 回應（包含錯誤回應）都帶有 `x-request-id` 標頭，回報問題時請附上。計費的請求用的是帳本裡的請求編號；在預扣前就結束的錯誤（金鑰無效、參數錯誤、額度不足等）另給一個編號，並記錄在 AIHub 的 log。
 
 ## 計費與額度
 

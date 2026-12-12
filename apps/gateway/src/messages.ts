@@ -96,6 +96,7 @@ export function createMessagesHandler(deps: ChatDeps) {
     }
     const requestId = begun.requestId;
     c.header("x-request-id", requestId);
+    if (prepared.adjusted.length) c.header("x-aihub-adjusted", prepared.adjusted.join(","));
 
     const settle = async (f: Omit<FinishRequest, "requestId" | "latencyMs">) => {
       const latencyMs = Date.now() - started;

@@ -6,7 +6,7 @@
  */
 import type { Usage } from "@aihub/billing";
 import { mergeUsage, type StreamState } from "./anthropic";
-import { MODELS, type ModelInfo } from "./catalog";
+import { capsOf, MODELS, type ModelInfo } from "./catalog";
 import { toolCallIdFor } from "./interop";
 import { BadRequestError } from "./openai";
 
@@ -57,6 +57,8 @@ export interface NativeRequest {
   estimatedInputTokens: number;
   /** 請求是否使用提示快取（快取寫入的單價高於一般輸入） */
   usesCache: boolean;
+  /** AIHub 為了讓上游接受而調整過的欄位（回應標頭 x-aihub-adjusted 會列出） */
+  adjusted: string[];
 }
 
 export function prepareNativeRequest(raw: unknown, model: ModelInfo, o: { requireMaxTokens?: boolean } = {}): NativeRequest {
@@ -92,7 +94,15 @@ export function prepareNativeRequest(raw: unknown, model: ModelInfo, o: { requir
 
   const body: Record<string, unknown> = { ...req, model: model.upstreamId, messages: fixToolIds(req.messages as unknown[]) };
   if (maxTokens) body.max_tokens = maxTokens;
-  return { body, stream: req.stream === true, maxTokens, estimatedInputTokens, usesCache: est.cache };
+  const adjusted: string[] = [];
+  // Claude 5.x 的 Opus／Sonnet／Fable 不接受強制呼叫工具（tool_choice 為 any 或 tool 時上游回 400）：改成 auto，
+  // 保留 disable_parallel_tool_use。模型仍可能不呼叫工具，呼叫端要檢查 stop_reason。
+  const tc = req.tool_choice as { type?: unknown; disable_parallel_tool_use?: unknown } | undefined;
+  if (tc && (tc.type === "any" || tc.type === "tool") && capsOf(model).toolChoice === "auto") {
+    body.tool_choice = { type: "auto", ...(tc.disable_parallel_tool_use === true ? { disable_parallel_tool_use: true } : {}) };
+    adjusted.push("tool_choice");
+  }
+  return { body, stream: req.stream === true, maxTokens, estimatedInputTokens, usesCache: est.cache, adjusted };
 }
 
 /**

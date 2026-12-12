@@ -185,3 +185,34 @@ describe("POST /v1/messages/count_tokens", () => {
     expect((await h.post(ask({ speed: "fast" }), { "x-api-key": issued.key }, "/v1/messages/count_tokens")).status).toBe(400);
   });
 });
+
+describe("2026-12-13 異常回報的修正", () => {
+  const tools = [{ name: "emit", description: "x", input_schema: { type: "object", properties: {} } }];
+  it("Opus 不接受強制呼叫工具：tool_choice 改成 auto，標頭列出調整", async () => {
+    const h = harness();
+    const res = await h.post({ model: "anthropic/claude-opus-5-5", max_tokens: 2000, system: [{ type: "text", text: "s", cache_control: { type: "ephemeral" } }], tools, tool_choice: { type: "tool", name: "emit", disable_parallel_tool_use: true }, messages: [{ role: "user", content: "hi" }] });
+    expect(res.status).toBe(200);
+    expect(h.upstreamCalls[0]!.body.tool_choice).toEqual({ type: "auto", disable_parallel_tool_use: true });
+    expect(res.headers.get("x-aihub-adjusted")).toBe("tool_choice");
+    expect(res.headers.get("x-request-id")).toBe("req-1");
+  });
+  it("Haiku 可以強制：原樣轉發", async () => {
+    const h = harness();
+    const res = await h.post({ model: "claude-haiku-5-5", max_tokens: 100, tools, tool_choice: { type: "tool", name: "emit" }, messages: [{ role: "user", content: "hi" }] });
+    expect(h.upstreamCalls[0]!.body.tool_choice).toEqual({ type: "tool", name: "emit" });
+    expect(res.headers.get("x-aihub-adjusted")).toBeNull();
+  });
+  it("預扣前就結束的錯誤回應也帶 x-request-id", async () => {
+    const h = harness();
+    const unauth = await h.post({ model: "claude-haiku-5-5", max_tokens: 1, messages: [] }, { "x-api-key": "nope" });
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+    const bad = await h.post({ model: "claude-haiku-5-5", messages: [{ role: "user", content: "x" }] });
+    expect(bad.status).toBe(400);
+    expect(bad.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+    const poor = harness({ balanceMicro: 0n });
+    const r402 = await poor.post({ model: "claude-haiku-5-5", max_tokens: 100, messages: [{ role: "user", content: "x" }] });
+    expect(r402.status).toBe(402);
+    expect(r402.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
