@@ -509,3 +509,32 @@ describe("正式站實測後的修正（2026-12-13）", () => {
     expect(msgs[1]!.content).toBeNull();
   });
 });
+
+describe("OpenAI 的 strict schema", () => {
+  const gpt6 = { ...gpt };
+  it("補上 additionalProperties: false，選填屬性改成必填但可為 null", () => {
+    const schema = { type: "object", properties: { capital: { type: "string" }, note: { type: "string" }, tags: { type: "array", items: { type: "object", properties: { k: { type: "string", enum: ["a"] } } } } }, required: ["capital"] };
+    const r = prepareCompatRequest({ model: "x", messages: [{ role: "user", content: "x" }], response_format: { type: "json_schema", json_schema: { name: "c", strict: true, schema } } }, gpt6, "max_completion_tokens");
+    expect((r.body.response_format as any).json_schema.schema).toEqual({
+      type: "object",
+      additionalProperties: false,
+      required: ["capital", "note", "tags"],
+      properties: {
+        capital: { type: "string" },
+        note: { type: ["string", "null"] },
+        tags: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["k"], properties: { k: { type: ["string", "null"], enum: ["a", null] } } } },
+      },
+    });
+  });
+  it("strict 不是 true 時不改；其他供應商不改", () => {
+    const schema = { type: "object", properties: { a: { type: "string" } } };
+    const r = prepareCompatRequest({ model: "x", messages: [{ role: "user", content: "x" }], response_format: { type: "json_schema", json_schema: { name: "c", schema } } }, gpt6, "max_completion_tokens");
+    expect((r.body.response_format as any).json_schema.schema).toEqual(schema);
+    const k = prepareCompatRequest({ model: "x", messages: [{ role: "user", content: "x" }], response_format: { type: "json_schema", json_schema: { name: "c", strict: true, schema } } }, kimi, "max_tokens");
+    expect((k.body.response_format as any).json_schema.schema).toEqual(schema);
+  });
+  it("strict 工具的參數一樣處理", () => {
+    const r = prepareCompatRequest(ask({ tools: [{ type: "function", function: { name: "f", strict: true, parameters: { type: "object", properties: { a: { type: "string" } } } } }] }), gpt6, "max_completion_tokens");
+    expect((r.body.tools as any)[0].function.parameters).toEqual({ type: "object", additionalProperties: false, required: ["a"], properties: { a: { type: ["string", "null"] } } });
+  });
+});

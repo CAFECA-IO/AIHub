@@ -76,6 +76,41 @@ export function strictObjectSchema(schema: unknown, at: string): Schema {
 }
 
 /**
+ * OpenAI 的 strict 模式（json_schema.strict 或 function.strict 為 true）除了 additionalProperties: false，
+ * 還要求每個 object 的 required 列出全部屬性（2026-12-13 實測）。沒列在 required 的屬性照 OpenAI 文件的做法
+ * 改成「必填但可為 null」，語意與選填相近。
+ */
+export function openaiStrictSchema(schema: unknown, at: string): Schema {
+  const base = strictObjectSchema(schema, at);
+  const nullable = (s: unknown): unknown => {
+    if (!isObj(s)) return s;
+    if (Array.isArray(s.type)) return s.type.includes("null") ? s : { ...s, type: [...s.type, "null"] };
+    if (typeof s.type === "string") return s.type === "null" ? s : { ...s, type: [s.type, "null"], ...(Array.isArray(s.enum) ? { enum: [...s.enum, null] } : {}) };
+    return { anyOf: [s, { type: "null" }] };
+  };
+  const walk = (s: unknown): unknown => {
+    if (Array.isArray(s)) return s.map(walk);
+    if (!isObj(s)) return s;
+    const out: Schema = {};
+    for (const [k, v] of Object.entries(s)) {
+      out[k] = k === "properties" || k === "$defs" || k === "definitions"
+        ? Object.fromEntries(Object.entries(isObj(v) ? v : {}).map(([n, sv]) => [n, walk(sv)]))
+        : k === "enum" || k === "const" || k === "default" || k === "examples" || k === "required"
+          ? v
+          : walk(v);
+    }
+    if (isObj(out.properties)) {
+      const props = out.properties as Schema;
+      const required = new Set(Array.isArray(out.required) ? (out.required as string[]) : []);
+      for (const name of Object.keys(props)) if (!required.has(name)) props[name] = nullable(props[name]);
+      out.required = Object.keys(props);
+    }
+    return out;
+  };
+  return walk(base) as Schema;
+}
+
+/**
  * Gemini 的 OpenAI 相容介面只接受 OpenAPI schema 的子集：把本地的 $ref 展開、拿掉 $schema 與 $id。
  * 有循環參照的 schema 無法展開，回 400。
  */

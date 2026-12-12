@@ -9,7 +9,7 @@
 import { ZERO_USAGE, type Usage } from "@aihub/billing";
 import { DEFAULT_MAX_TOKENS } from "./anthropic";
 import { capsOf, type ModelInfo } from "./catalog";
-import { dropOpenRouterFields, inlineSchemaRefs, legacyFunctionsToTools, normalizeCompatMessages, planResponseFormat, planToolChoice } from "./interop";
+import { dropOpenRouterFields, inlineSchemaRefs, legacyFunctionsToTools, normalizeCompatMessages, openaiStrictSchema, planResponseFormat, planToolChoice } from "./interop";
 import { BadRequestError, type ChatCompletionRequest } from "./openai";
 
 /** 一張圖片的保守估計；實際依解析度而定 */
@@ -66,6 +66,7 @@ export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInf
 
   const caps = capsOf(model);
   const google = model.provider === "google";
+  const openai = model.provider === "openai";
   const body: Record<string, unknown> = { ...req, model: model.upstreamId };
   legacyFunctionsToTools(body);
   dropOpenRouterFields(body);
@@ -81,6 +82,11 @@ export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInf
         t?.function?.parameters ? { ...t, function: { ...t.function, parameters: inlineSchemaRefs(t.function.parameters, `tools[${i}].function.parameters`) } } : t,
       );
     }
+    if (openai) {
+      body.tools = (body.tools as { function?: { parameters?: unknown; strict?: unknown } }[]).map((t, i) =>
+        t?.function?.strict === true && t.function.parameters ? { ...t, function: { ...t.function, parameters: openaiStrictSchema(t.function.parameters, `tools[${i}].function.parameters`) } } : t,
+      );
+    }
   } else {
     delete body.tools;
     delete body.tool_choice;
@@ -89,8 +95,14 @@ export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInf
   const messages = normalizeCompatMessages(body.messages as ChatCompletionRequest["messages"], model.provider);
   const format = planResponseFormat(body.response_format, caps, true);
   if (format.send) {
-    const send = format.send as { type: string; json_schema?: { schema?: unknown } };
-    body.response_format = google && send.type === "json_schema" && send.json_schema ? { ...send, json_schema: { ...send.json_schema, schema: inlineSchemaRefs(send.json_schema.schema, "response_format.json_schema.schema") } } : send;
+    const send = format.send as { type: string; json_schema?: Record<string, unknown> };
+    const js = send.type === "json_schema" ? (send.json_schema as { schema?: unknown; strict?: unknown } | undefined) : undefined;
+    body.response_format =
+      js && google
+        ? { ...send, json_schema: { ...js, schema: inlineSchemaRefs(js.schema, "response_format.json_schema.schema") } }
+        : js && openai && js.strict === true
+          ? { ...send, json_schema: { ...js, schema: openaiStrictSchema(js.schema, "response_format.json_schema.schema") } }
+          : send;
   } else delete body.response_format;
   if (format.instruction) {
     // 說明放在開頭的 system 訊息之後，不打斷對話歷史
