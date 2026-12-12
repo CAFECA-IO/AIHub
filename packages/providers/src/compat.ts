@@ -101,8 +101,9 @@ export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInf
   delete body.max_tokens;
   delete body.max_completion_tokens;
   delete body.service_tier;
-  // 呼叫端指定了哪個欄位就沿用；沒指定時用這家供應商的慣用欄位。一定要送，計費的預扣額以它為上限。
-  const param = explicitParam ?? maxTokensParam;
+  // 一律改用這家供應商設定的欄位，不沿用呼叫端寫的名稱：OpenAI 的新模型不接受 max_tokens（2026-12-13 實測），
+  // 而 DeepSeek、Qwen、Kimi 用 max_tokens。一定要送，計費的預扣額以它為上限。
+  const param = maxTokensParam;
   body[param] = maxTokens;
   const stream = req.stream === true;
   const includeUsage = Boolean(req.stream_options?.include_usage);

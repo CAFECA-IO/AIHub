@@ -16,11 +16,14 @@ describe("prepareCompatRequest", () => {
     expect(r.stream).toBe(false);
     expect(r.body.stream_options).toBeUndefined();
   });
-  it("沿用呼叫端指定的欄位，並以模型上限為界", () => {
+  it("呼叫端寫 max_tokens 也改用供應商設定的欄位（OpenAI 新模型不接受 max_tokens），並以模型上限為界", () => {
     const r = prepareCompatRequest({ model: "x", messages: msg, max_tokens: 999_999 }, model, "max_completion_tokens");
-    expect(r.body.max_tokens).toBe(32_000);
-    expect(r.body.max_completion_tokens).toBeUndefined();
+    expect(r.body.max_completion_tokens).toBe(32_000);
+    expect(r.body.max_tokens).toBeUndefined();
     expect(r.maxTokensExplicit).toBe(true);
+    const k = prepareCompatRequest({ model: "x", messages: msg, max_completion_tokens: 100 }, model, "max_tokens");
+    expect(k.body.max_tokens).toBe(100);
+    expect(k.body.max_completion_tokens).toBeUndefined();
   });
   it("串流一律向上游要用量，並記住呼叫端有沒有要", () => {
     const a = prepareCompatRequest({ model: "x", messages: msg, stream: true }, model, "max_tokens");

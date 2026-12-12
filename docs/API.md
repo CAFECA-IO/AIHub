@@ -98,7 +98,7 @@ Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。�
 | --- | --- |
 | `model` | 必填。`/v1/models` 列出的名稱，例如 `anthropic/claude-sonnet-5-5`。不存在或未開放的模型回 404 |
 | `messages` | 必填。內容可以是字串，或文字與圖片的陣列 |
-| `max_tokens` | 輸出上限，也可以寫成 `max_completion_tokens`。未指定時預設 16,000；額度不夠預設值時，會自動調降到額度負擔得起的上限（低於 1,024 則回 402） |
+| `max_tokens` | 輸出上限，也可以寫成 `max_completion_tokens`，兩者等同：AIHub 會改用該供應商接受的欄位名稱送出。未指定時預設 16,000；額度不夠預設值時，會自動調降到額度負擔得起的上限（低於 1,024 則回 402） |
 | `stream` | 設為 `true` 以 SSE 串流回應 |
 | `stream_options` | `include_usage` 設為 `true` 時，串流結尾會多一筆用量 |
 | `stop` | 停止字串，可以是一個字串或字串陣列 |

@@ -70,7 +70,8 @@ describe("OpenAI 相容上游", () => {
 
     expect(h.calls[0]!.url).toBe("https://openai.test/v1/chat/completions");
     expect(h.calls[0]!.headers.get("authorization")).toBe("Bearer sk-upstream");
-    expect(h.calls[0]!.body).toMatchObject({ model: "gpt-test", max_tokens: 2000, tools, temperature: 0.5 });
+    expect(h.calls[0]!.body).toMatchObject({ model: "gpt-test", max_completion_tokens: 2000, tools, temperature: 0.5 });
+    expect(h.calls[0]!.body).not.toHaveProperty("max_tokens");
     // 600 × $2 + 400 × $0.10 + 500 × $10（每百萬）= 1200 + 40 + 5000 micro-USD
     expect(h.finished[0]).toMatchObject({ status: "ok", costMicro: 6240n, promptTokens: 1000, completionTokens: 500, cacheReadTokens: 400, upstreamId: "chatcmpl-up" });
     expect(h.begun[0]).toMatchObject({ modelId: "openai/gpt-test", provider: "openai" });
