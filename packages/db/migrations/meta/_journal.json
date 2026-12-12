@@ -92,6 +92,13 @@
       "when": 1796997374760,
       "tag": "0012_rename_qwen_again",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797071764849,
+      "tag": "0013_model_capabilities",
+      "breakpoints": true
     }
   ]
 }

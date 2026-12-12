@@ -1,4 +1,5 @@
 import { tier, type PriceTier } from "@aihub/billing";
+import { DEFAULT_CAPABILITIES, type ModelCapabilities } from "./capabilities";
 
 export interface ModelInfo {
   /** 對外名稱：provider/model */
@@ -13,7 +14,14 @@ export interface ModelInfo {
   maxOutputTokens: number | null;
   /** 上游原價（不加成）。多個級距時依提示長度選用。 */
   prices: readonly PriceTier[];
+  /** 工具呼叫、結構化輸出等能力；省略時為預設值（DEFAULT_CAPABILITIES） */
+  capabilities?: ModelCapabilities;
 }
+
+export const capsOf = (m: ModelInfo): ModelCapabilities => m.capabilities ?? DEFAULT_CAPABILITIES;
+
+/** Claude 5.x 的 Opus／Sonnet／Fable 會自行思考，不接受強制呼叫工具（2026-12-12 以真實請求確認） */
+const CLAUDE_THINKING: ModelCapabilities = { ...DEFAULT_CAPABILITIES, toolChoice: "auto", reasoning: true };
 
 /**
  * 測試用的固定目錄。執行時的模型目錄在資料庫（models 資料表，後臺「供應商與模型」管理），
@@ -24,6 +32,7 @@ export const MODELS: readonly ModelInfo[] = [
     id: "anthropic/claude-fable-5-2",
     provider: "anthropic",
     upstreamId: "claude-fable-5-2",
+    capabilities: CLAUDE_THINKING,
     name: "Claude Fable 5.2",
     contextWindow: 1_000_000,
     maxOutputTokens: 128_000,
@@ -33,6 +42,7 @@ export const MODELS: readonly ModelInfo[] = [
     id: "anthropic/claude-opus-5-5",
     provider: "anthropic",
     upstreamId: "claude-opus-5-5",
+    capabilities: CLAUDE_THINKING,
     name: "Claude Opus 5.5",
     contextWindow: 1_000_000,
     maxOutputTokens: 128_000,
@@ -42,6 +52,7 @@ export const MODELS: readonly ModelInfo[] = [
     id: "anthropic/claude-sonnet-5-5",
     provider: "anthropic",
     upstreamId: "claude-sonnet-5-5",
+    capabilities: CLAUDE_THINKING,
     name: "Claude Sonnet 5.5",
     contextWindow: 1_000_000,
     maxOutputTokens: 128_000,

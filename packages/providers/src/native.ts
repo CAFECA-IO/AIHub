@@ -7,6 +7,7 @@
 import type { Usage } from "@aihub/billing";
 import { mergeUsage, type StreamState } from "./anthropic";
 import { MODELS, type ModelInfo } from "./catalog";
+import { toolCallIdFor } from "./interop";
 import { BadRequestError } from "./openai";
 
 /** 可接受 `anthropic/claude-…` 或上游代號 `claude-…` */
@@ -89,9 +90,33 @@ export function prepareNativeRequest(raw: unknown, model: ModelInfo, o: { requir
   // 每 2 個 UTF-8 位元組算 1 個 token；圖片取固定值；其他 base64 內容（如 PDF）每 3 個字元算 1 個 token
   const estimatedInputTokens = Math.ceil(est.textBytes / 2) + est.images * IMAGE_TOKEN_ESTIMATE + Math.ceil(est.otherBase64 / 3) + (req.messages as unknown[]).length * 8 + 512;
 
-  const body: Record<string, unknown> = { ...req, model: model.upstreamId };
+  const body: Record<string, unknown> = { ...req, model: model.upstreamId, messages: fixToolIds(req.messages as unknown[]) };
   if (maxTokens) body.max_tokens = maxTokens;
   return { body, stream: req.stream === true, maxTokens, estimatedInputTokens, usesCache: est.cache };
+}
+
+/**
+ * 別家模型產生的工具呼叫 ID（例如 Kimi 的 functions.get_weather:0）不合 Anthropic 的格式：
+ * tool_use.id 與 tool_result.tool_use_id 以同樣的規則換掉，兩邊仍然對得上。
+ */
+function fixToolIds(messages: unknown[]): unknown[] {
+  return messages.map((m) => {
+    const content = (m as { content?: unknown } | null)?.content;
+    if (!Array.isArray(content)) return m;
+    let changed = false;
+    const next = content.map((b) => {
+      const blk = b as Record<string, unknown> | null;
+      if (blk?.type === "tool_use" && typeof blk.id === "string") {
+        const id = toolCallIdFor("anthropic", blk.id);
+        if (id !== blk.id) return (changed = true), { ...blk, id };
+      } else if (blk?.type === "tool_result" && typeof blk.tool_use_id === "string") {
+        const id = toolCallIdFor("anthropic", blk.tool_use_id);
+        if (id !== blk.tool_use_id) return (changed = true), { ...blk, tool_use_id: id };
+      }
+      return b;
+    });
+    return changed ? { ...(m as object), content: next } : m;
+  });
 }
 
 /** 走訪內容，累計文字位元組數；base64 資料不當成文字計算 */

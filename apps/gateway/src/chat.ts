@@ -9,7 +9,10 @@ import {
   sseData,
   toAnthropicRequest,
   chatRecord,
+  CompatCollector,
   previewOf,
+  supportedParameters,
+  capsOf,
   toChatChunks,
   type ChatCompletionRequest,
   type ModelInfo,
@@ -40,6 +43,14 @@ export const UPSTREAM_TIMEOUT_MS = 20 * 60_000;
 /** 沒指定 max_tokens 而額度不夠預設值時，自動調降的下限；再低就直接回 402 */
 const MIN_AUTO_MAX_TOKENS = 1024;
 const KEEPALIVE_MS = 15_000;
+
+/** 知識經驗只留內容、工具呼叫與思考文字；思考簽章只對上游有意義，不保存 */
+const knowledgeMessage = (m: { content: string | null; tool_calls?: unknown[]; reasoning?: string }) => ({
+  role: "assistant",
+  content: m.content,
+  ...(m.reasoning ? { reasoning_content: m.reasoning } : {}),
+  ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}),
+});
 
 export const err = (message: string, type: string, code: string, param?: string) => ({ error: { message, type, code, param: param ?? null } });
 export const usd = (micro: bigint) => `$${(Number(micro) / 1_000_000).toFixed(6).replace(/0{1,4}$/, "")}`;
@@ -179,9 +190,9 @@ export function createChatHandler(deps: ChatDeps) {
     // ── 非串流 ──
     if (!req.stream) {
       try {
-        const done = fromAnthropicMessage((await res.json()) as Parameters<typeof fromAnthropicMessage>[0], model.id, id, created);
+        const done = fromAnthropicMessage((await res.json()) as Parameters<typeof fromAnthropicMessage>[0], model.id, id, created, t.toolNames);
         await settle({ status: "ok", costMicro: computeCostMicro(model.prices, done.usage), ...usageFields(done.usage), upstreamId: done.upstreamId });
-        captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(done.usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, { role: "assistant", content: done.completion.choices[0].message.content }) });
+        captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(done.usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, knowledgeMessage(done.completion.choices[0].message)) });
         return c.json(done.completion);
       } catch {
         // 上游回了 200 但內容讀不完整：無法得知用量，不收費
@@ -221,12 +232,11 @@ export function createChatHandler(deps: ChatDeps) {
       };
       // 模型思考期間上游不會送出文字，定時送註解行避免中間的代理因閒置而切斷連線
       const keepalive = setInterval(() => void send(": keepalive\n\n"), KEEPALIVE_MS);
-      let collected = "";
+      const collector = key.captureKnowledge ? new CompatCollector() : null;
 
       try {
-        for await (const chunk of toChatChunks(sseData(upstreamBody), state, { id, created, model: model.id, includeUsage: Boolean(req.stream_options?.include_usage) })) {
-          const piece = chunk.choices[0]?.delta.content;
-          if (piece && key.captureKnowledge) collected += piece;
+        for await (const chunk of toChatChunks(sseData(upstreamBody), state, { id, created, model: model.id, includeUsage: Boolean(req.stream_options?.include_usage), toolNames: t.toolNames })) {
+          collector?.feed(chunk);
           await send(`data: ${JSON.stringify(chunk)}\n\n`);
         }
       } catch {
@@ -238,7 +248,7 @@ export function createChatHandler(deps: ChatDeps) {
 
       if (state.complete) {
         await settle({ status: clientGone ? "aborted" : "ok", costMicro: computeCostMicro(model.prices, state.usage), ...usageFields(state.usage), upstreamId: state.upstreamId });
-        if (!clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(state.usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, { role: "assistant", content: collected }) });
+        if (collector && !clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(state.usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, collector.message()) });
         await send("data: [DONE]\n\n");
         return;
       }
@@ -263,6 +273,7 @@ export function listModels(models: readonly ModelInfo[]) {
       owned_by: m.provider,
       name: m.name,
       context_length: m.contextWindow,
+      supported_parameters: supportedParameters(capsOf(m)),
       max_output_tokens: m.maxOutputTokens,
       pricing: {
         unit: "USD per 1M tokens",

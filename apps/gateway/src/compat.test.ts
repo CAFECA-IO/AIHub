@@ -215,7 +215,7 @@ describe("知識經驗", () => {
 describe("createCatalog", () => {
   const base = { maxTokensParam: "max_tokens", keyLast4: null, sort: 0, checkedAt: null, checkOk: null, checkMessage: null, createdAt: new Date(), updatedAt: new Date() };
   const prices = [{ minPromptTokens: 0, input: "1", output: "2", cacheRead: "0.1", cacheWrite5m: "1", cacheWrite1h: "1" }];
-  const mrow = (id: string, providerId: string, over: Partial<ModelRow> = {}): ModelRow => ({ id, providerId, upstreamId: id.split("/")[1]!, name: id, contextWindow: null, maxOutputTokens: null, prices, enabled: true, sort: 0, note: null, createdAt: new Date(), updatedAt: new Date(), ...over });
+  const mrow = (id: string, providerId: string, over: Partial<ModelRow> = {}): ModelRow => ({ id, providerId, upstreamId: id.split("/")[1]!, name: id, contextWindow: null, maxOutputTokens: null, prices, enabled: true, sort: 0, note: null, capabilities: {}, createdAt: new Date(), updatedAt: new Date(), ...over });
   const providers: ProviderRow[] = [
     { ...base, id: "anthropic", name: "Anthropic", kind: "anthropic", baseUrl: "https://a.test", keyCipher: null, enabled: true },
     { ...base, id: "openai", name: "OpenAI", kind: "openai", baseUrl: "https://o.test/v1", keyCipher: "enc:sk-o", enabled: true },

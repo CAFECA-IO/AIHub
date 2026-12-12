@@ -1,11 +1,15 @@
 /**
  * OpenAI 相容上游（OpenAI、Gemini、Grok、DeepSeek、Qwen、Kimi）：
- * /v1/chat/completions 的請求原樣轉給上游，只換模型代號、補上輸出上限與用量回報。
- * 工具呼叫、結構化輸出、圖片輸入等由上游決定是否支援。
+ * /v1/chat/completions 的請求大致原樣轉給上游，另外做這些調整：
+ * - 換模型代號、補上輸出上限與用量回報
+ * - 對話歷史整理成這家上游接受的格式（別家的工具呼叫 ID、思考簽章、思考內容，見 interop.ts）
+ * - 依模型能力調整 tool_choice、parallel_tool_calls、response_format
+ * - 舊版 functions 轉成 tools；OpenRouter 專屬欄位拿掉
  */
 import { ZERO_USAGE, type Usage } from "@aihub/billing";
 import { DEFAULT_MAX_TOKENS } from "./anthropic";
-import type { ModelInfo } from "./catalog";
+import { capsOf, type ModelInfo } from "./catalog";
+import { dropOpenRouterFields, inlineSchemaRefs, legacyFunctionsToTools, normalizeCompatMessages, planResponseFormat, planToolChoice } from "./interop";
 import { BadRequestError, type ChatCompletionRequest } from "./openai";
 
 /** 一張圖片的保守估計；實際依解析度而定 */
@@ -60,7 +64,40 @@ export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInf
   if (explicitParam && (!Number.isInteger(requested) || (requested as number) < 1)) throw new BadRequestError("`max_tokens` must be a positive integer.", explicitParam);
   const maxTokens = Math.min(explicitParam ? (requested as number) : DEFAULT_MAX_TOKENS, model.maxOutputTokens ?? Infinity);
 
+  const caps = capsOf(model);
+  const google = model.provider === "google";
   const body: Record<string, unknown> = { ...req, model: model.upstreamId };
+  legacyFunctionsToTools(body);
+  dropOpenRouterFields(body);
+  const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
+  if (hasTools && !caps.tools) throw new BadRequestError(`The model \`${model.id}\` does not support tool calling.`, "tools");
+  if (hasTools) {
+    const choice = planToolChoice(body.tool_choice, caps);
+    if (choice === undefined) delete body.tool_choice;
+    else body.tool_choice = choice;
+    if (!caps.parallelToolCalls) delete body.parallel_tool_calls;
+    if (google) {
+      body.tools = (body.tools as { function?: { parameters?: unknown } }[]).map((t, i) =>
+        t?.function?.parameters ? { ...t, function: { ...t.function, parameters: inlineSchemaRefs(t.function.parameters, `tools[${i}].function.parameters`) } } : t,
+      );
+    }
+  } else {
+    delete body.tools;
+    delete body.tool_choice;
+    delete body.parallel_tool_calls;
+  }
+  const messages = normalizeCompatMessages(body.messages as ChatCompletionRequest["messages"], model.provider);
+  const format = planResponseFormat(body.response_format, caps, true);
+  if (format.send) {
+    const send = format.send as { type: string; json_schema?: { schema?: unknown } };
+    body.response_format = google && send.type === "json_schema" && send.json_schema ? { ...send, json_schema: { ...send.json_schema, schema: inlineSchemaRefs(send.json_schema.schema, "response_format.json_schema.schema") } } : send;
+  } else delete body.response_format;
+  if (format.instruction) {
+    // 說明放在開頭的 system 訊息之後，不打斷對話歷史
+    const at = messages.findIndex((m) => m?.role !== "system" && m?.role !== "developer");
+    messages.splice(at === -1 ? messages.length : at, 0, { role: "system", content: format.instruction });
+  }
+  body.messages = messages;
   delete body.max_tokens;
   delete body.max_completion_tokens;
   delete body.service_tier;

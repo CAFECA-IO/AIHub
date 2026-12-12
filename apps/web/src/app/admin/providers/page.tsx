@@ -1,4 +1,5 @@
 import { listCatalogEvents, loadCatalog } from "@aihub/db";
+import { toCapabilities } from "@aihub/providers";
 import type { Metadata } from "next";
 import { AccountLink } from "@/components/admin";
 import { ProviderCard } from "@/components/ProvidersPanel";
@@ -60,7 +61,7 @@ export default async function AdminProviders() {
             }}
             models={models
               .filter((m) => m.providerId === p.id)
-              .map((m) => ({ id: m.id, upstreamId: m.upstreamId, name: m.name, contextWindow: m.contextWindow, maxOutputTokens: m.maxOutputTokens, prices: m.prices, enabled: m.enabled, note: m.note }))}
+              .map((m) => ({ id: m.id, upstreamId: m.upstreamId, name: m.name, contextWindow: m.contextWindow, maxOutputTokens: m.maxOutputTokens, prices: m.prices, enabled: m.enabled, note: m.note, capabilities: toCapabilities(m.capabilities) }))}
           />
         ))}
         <Section title="異動紀錄">

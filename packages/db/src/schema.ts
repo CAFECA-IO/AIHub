@@ -259,6 +259,11 @@ export const models = pgTable(
     sort: integer("sort").notNull().default(0),
     /** 給管理者看的備註（價格來源、促銷期限等） */
     note: text("note"),
+    /**
+     * 工具呼叫、結構化輸出等能力；只存與預設值不同的欄位（見 @aihub/providers 的 ModelCapabilities）。
+     * 閘道依此轉換 tool_choice、response_format，/v1/models 依此列出 supported_parameters。
+     */
+    capabilities: jsonb("capabilities").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

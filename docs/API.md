@@ -40,7 +40,7 @@ curl https://aihub.caloud.tw/v1/chat/completions \
 | 方法與路徑 | 用途 | 需要金鑰 | 計費 |
 | --- | --- | --- | --- |
 | `POST /v1/chat/completions` | OpenAI 相容的對話介面，所有模型都能用 | 是 | 是 |
-| `POST /v1/messages` | Anthropic 原生介面，只適用 Anthropic 的模型：工具呼叫、思考、提示快取 | 是 | 是 |
+| `POST /v1/messages` | Anthropic 原生介面，只適用 Anthropic 的模型：思考、提示快取等 Anthropic 專屬功能 | 是 | 是 |
 | `POST /v1/messages/count_tokens` | 計算一個請求的輸入 token 數 | 是 | 否 |
 | `GET /v1/models` | 可用的模型與價格 | 否 | 否 |
 | `GET /v1/key` | 金鑰資訊與帳號餘額 | 是 | 否 |
@@ -63,7 +63,7 @@ curl https://aihub.caloud.tw/v1/chat/completions \
 
 Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。上表僅供閱讀，實際價格以 `/v1/models` 的回應為準。這四個模型的上下文長度為 1,000,000 token，單次輸出上限為 128,000 token。
 
-其他供應商的模型也可能依提示長度分級：`pricing.tiers` 有多列時，提示長度達到 `min_prompt_tokens` 的那一列適用於整個請求。快取寫入只有部分供應商另外收費；`cache_write_5m` 與 `cache_write_1h` 在 Anthropic 是 5 分鐘與 1 小時，在 OpenAI 是 30 分鐘與 12 小時，其餘供應商與輸入同價。`context_length` 與 `max_output_tokens` 尚未登錄時為 `null`。
+其他供應商的模型也可能依提示長度分級：`pricing.tiers` 有多列時，提示長度達到 `min_prompt_tokens` 的那一列適用於整個請求。快取寫入只有部分供應商另外收費；`cache_write_5m` 與 `cache_write_1h` 在 Anthropic 是 5 分鐘與 1 小時，在 OpenAI 是 30 分鐘與 12 小時，其餘供應商與輸入同價。`context_length` 與 `max_output_tokens` 尚未登錄時為 `null`。`supported_parameters` 列出這個模型可用的參數（與 OpenRouter 的慣例相同）。
 
 回應範例（節錄）：
 
@@ -78,6 +78,7 @@ Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。�
       "name": "Claude Sonnet 5.5",
       "context_length": 1000000,
       "max_output_tokens": 128000,
+      "supported_parameters": ["max_tokens", "max_completion_tokens", "stop", "stream", "stream_options", "tools", "tool_choice", "parallel_tool_calls", "response_format", "structured_outputs", "reasoning", "include_reasoning"],
       "pricing": {
         "unit": "USD per 1M tokens",
         "tiers": [
@@ -102,11 +103,62 @@ Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。�
 | `stream_options` | `include_usage` 設為 `true` 時，串流結尾會多一筆用量 |
 | `stop` | 停止字串，可以是一個字串或字串陣列 |
 
-其餘參數的處理方式依模型的供應商而不同。
+| `tools`、`tool_choice`、`parallel_tool_calls` | 工具呼叫，所有支援工具的模型都能用，格式一律照 OpenAI。舊版的 `functions`、`function_call` 會自動轉成 `tools` |
+| `response_format` | `json_schema` 或 `json_object`。模型不支援時會降級，見下方「結構化輸出」 |
+
+### 工具呼叫
+
+工具一律由你的程式執行，AIHub 只轉交模型提出的呼叫。格式照 OpenAI：回應的 `message.tool_calls` 是要執行的呼叫，`finish_reason` 為 `tool_calls`；執行後以 `role: "tool"`、`tool_call_id` 把結果送回。串流時工具呼叫以 `delta.tool_calls` 分段送出，依 `index` 接起來。
+
+**同一段對話可以換模型。** 例如先用 Kimi 規劃、再用 Gemini 查資料、最後用 Claude 收尾。請把每一輪回應的 assistant 訊息**整則原樣**放回 `messages`（包含 `tool_calls`、`reasoning_details`、`reasoning_content` 與 `extra_content` 等欄位），AIHub 會在轉給下一家之前整理成它接受的格式：
+
+| 狀況 | AIHub 的處理 |
+| --- | --- |
+| 工具呼叫 ID 不合下一家的格式（例如 Kimi 的 `functions.get_time:0` 不合 Anthropic 的格式） | 換成 `call_` 加雜湊；工具結果的 `tool_call_id` 用同樣的規則換，兩邊仍然對得上 |
+| 工具名稱不合 Anthropic 的格式（例如 MCP 常見的 `server.tool`） | 送給上游時換成合格的名稱，回應裡換回你的原名 |
+| Gemini 要求帶回思考簽章（`tool_calls[].extra_content.google.thought_signature`） | 有簽章就原樣送；別家模型產生的工具呼叫沒有簽章，補上 Gemini 文件允許的略過值 |
+| Kimi、DeepSeek、Qwen 的思考模式要求帶回 `reasoning_content` | 缺少時用其他格式的思考文字補上；都沒有時給空字串 |
+| Claude 的思考區塊要求帶回簽章 | 回應的 `reasoning_details` 帶有簽章，原樣放回即可還原 |
+| 別家專屬的欄位 | 送給不認得的上游之前拿掉 |
+| 平行工具呼叫的多則 `role: "tool"` 結果 | 轉給 Anthropic 時合併成一則，工具結果排在最前面 |
+
+每個模型能不能強制呼叫工具不一樣。`tool_choice` 設成 `required` 或指定某個工具時，AIHub 依模型調整，不會讓請求失敗：
+
+| 模型 | `required` | 指定工具 |
+| --- | --- | --- |
+| Claude Opus／Sonnet／Fable 5.x | 改成 `auto` | 改成 `auto` |
+| Kimi K3 | 照送 | 改成 `required` |
+| 其他 | 照送 | 照送 |
+
+改成 `auto` 時模型仍然可能不呼叫工具，請檢查 `finish_reason`。`/v1/models` 的 `supported_parameters` 列出每個模型可用的參數。
+
+### 結構化輸出
+
+| 模型能力 | `json_schema` | `json_object` |
+| --- | --- | --- |
+| 支援 JSON Schema（OpenAI、Gemini、Grok、Kimi、Claude） | 照送（Claude 轉成 `output_config.format`） | 照送；Claude 沒有 JSON 模式，改在 system 訊息要求只輸出 JSON 物件 |
+| 只支援 JSON 模式（DeepSeek、Qwen） | 改用 `json_object`，並把 schema 寫進 system 訊息 | 照送 |
+
+用 system 訊息代替的部分是盡力而為，模型可能不完全照做，請自行驗證輸出。
+
+Schema 的差異：
+
+- **Claude**：每個 `type: "object"` 都必須是 `additionalProperties: false`。沒寫的 AIHub 會補上；寫成 `true` 或子 schema 的無法轉換，回 400。`tools` 裡 `strict: true` 的工具也照這個規則處理。
+- **Gemini**：只接受 OpenAPI schema 的子集。本地的 `$ref`（`#/$defs/…`）會先展開，`$schema`、`$id` 會拿掉；有循環參照的 schema 回 400。
+
+### 思考內容
+
+會思考的模型，回應的 assistant 訊息可能帶有：
+
+- `reasoning`：可讀的思考文字（Claude）。
+- `reasoning_content`：可讀的思考文字（Kimi、DeepSeek、Qwen，上游原樣回傳）。
+- `reasoning_details`：思考區塊與簽章，格式與 OpenRouter 相同（`format` 為 `anthropic-claude-v1` 等）。串流時以 `delta.reasoning_details` 分段送出，依 `index` 把文字與簽章接起來。
+
+這些欄位不需要理解，原樣帶回下一輪即可。Claude 5.x 的 Opus／Sonnet／Fable 預設會思考，思考 token 算在 `max_tokens` 內，`max_tokens` 太小時可能只輸出思考、沒有文字（`finish_reason` 為 `length`）。
 
 ### Anthropic 以外的模型
 
-請求原樣轉給上游，回應原樣轉回，只有 `model` 換成 AIHub 的名稱。工具呼叫（`tools`、`tool_choice`）、結構化輸出（`response_format`）、`temperature` 等取樣參數、圖片輸入都會轉發，由上游依模型決定是否接受；上游不接受時會回 400，訊息是上游的原文。
+請求大致原樣轉給上游，回應原樣轉回，`model` 換成 AIHub 的名稱。上述的工具呼叫與結構化輸出調整之外，`temperature` 等取樣參數、圖片輸入、`reasoning_effort` 都會轉發，由上游依模型決定是否接受；上游不接受時回 400，訊息是上游的原文。OpenRouter 的 `reasoning: {effort}` 會改成 `reasoning_effort`，`provider`、`transforms` 等 OpenRouter 專屬欄位會拿掉。
 
 會讓上游另外計價的選項不支援，帶上會回 400：
 
@@ -122,20 +174,19 @@ Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。�
 
 ### Anthropic 的模型
 
-請求會轉成 Anthropic 的 Messages 格式，支援的範圍較小：
+請求會轉成 Anthropic 的 Messages 格式：
 
-- 訊息的角色為 `system`、`user`、`assistant`；第一則非 system 訊息必須來自 user；system 與 assistant 訊息只能是文字。
-- 圖片以 `image_url` 傳入，接受 https 網址，或 base64 的 data URL（jpeg、png、gif、webp）。
+- 訊息的角色為 `system`、`developer`、`user`、`assistant`、`tool`；第一則非 system 訊息必須來自 user；system 與 assistant 訊息只能是文字。
+- 圖片以 `image_url` 傳入，接受 https 網址，或 base64 的 data URL（jpeg、png、gif、webp）。工具結果也可以帶圖片。
 - `temperature`、`top_p` 等取樣參數不會轉發給上游，因為這一代模型不接受；帶上不會出錯，但沒有作用。
 
 帶上會回 400：
 
 | 參數 | 說明 |
 | --- | --- |
-| `tools`、`tool_choice`、`functions`、`function_call` | 工具呼叫請改用 Messages 介面 |
-| `response_format`（`text` 以外） | 結構化輸出 |
+| `tools` 裡 `function` 以外的類型、`web_search_options` | 內建工具與搜尋另外計價 |
 | `n` 大於 1 | 一次只產生一個回應 |
-| `logprobs`、`top_logprobs`、`audio`、`prediction`、`web_search_options`、`modalities`（文字以外） | 不提供 |
+| `logprobs`、`top_logprobs`、`audio`、`prediction`、`modalities`（文字以外） | 不提供 |
 
 請求大小上限 20 MB。
 
@@ -162,6 +213,8 @@ message = client.messages.create(
 
 - 工具由你的程式執行。模型提出的呼叫會原樣交回，AIHub 不代為執行。
 - 多輪工具呼叫時，請把上一輪回應中的 thinking 區塊原樣帶回，否則上游會回 400。
+- 歷史訊息裡別家模型產生的工具呼叫 ID 不合 Anthropic 的格式時，AIHub 會換成合格的 ID（`tool_use` 與 `tool_result` 兩邊一起換）。
+- Claude 5.x 的 Opus／Sonnet／Fable 不接受 `tool_choice` 為 `any` 或指定工具，這個介面照 Anthropic 的行為回 400；需要自動調整請用 Chat Completions。
 
 不開放，帶上會回 400：
 

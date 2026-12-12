@@ -1,5 +1,5 @@
 import type { ModelRow, ProviderRow } from "@aihub/db";
-import { MODELS, toPriceTiers, type ModelInfo } from "@aihub/providers";
+import { MODELS, toCapabilities, toPriceTiers, type ModelInfo } from "@aihub/providers";
 
 /** 一個可呼叫的模型與它的上游設定 */
 export interface ResolvedModel {
@@ -63,7 +63,7 @@ export function createCatalog(o: CatalogOptions): Catalog {
         if (m.providerId !== p.id || !m.enabled) continue;
         try {
           entries.push({
-            model: { id: m.id, provider: p.id, upstreamId: m.upstreamId, name: m.name, contextWindow: m.contextWindow, maxOutputTokens: m.maxOutputTokens, prices: toPriceTiers(m.prices) },
+            model: { id: m.id, provider: p.id, upstreamId: m.upstreamId, name: m.name, contextWindow: m.contextWindow, maxOutputTokens: m.maxOutputTokens, prices: toPriceTiers(m.prices), capabilities: toCapabilities(m.capabilities) },
             kind: p.kind,
             baseUrl: env?.baseUrl || p.baseUrl,
             apiKey,

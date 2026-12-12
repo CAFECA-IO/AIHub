@@ -151,7 +151,7 @@ curl https://<專案網域>/v1/chat/completions \
 
 記憶與知識庫的匯出由保存它們的外部專案提供，不經過 AIHub。
 
-AIHub 這一側為此需要補上的只有兩項，都屬於模型集成的範圍：`/v1/chat/completions` 目前不支援工具呼叫（`/v1/messages` 已支援）；以及用量如何區分到終端使用者，讓外部專案能向自己的使用者分攤費用，做法待決。
+AIHub 這一側為此還需要補上一項，屬於模型集成的範圍：用量如何區分到終端使用者，讓外部專案能向自己的使用者分攤費用，做法待決。（工具呼叫已在兩個介面都支援，且同一段對話可以換模型。）
 
 ## 專案結構
 
@@ -275,8 +275,10 @@ curl https://<專案網域>/v1/chat/completions \
 
 - 上游有七家：Anthropic、OpenAI、Google Gemini、xAI Grok、DeepSeek、Qwen（QwenCloud，API 沿用 DashScope 的端點）、Moonshot Kimi。不接 OpenRouter 這類聚合服務。供應商由 migration 建立，後臺不能新增供應商或改上游網址。
 - 供應商、模型與價格存在資料庫（`providers`、`models`），由後臺「供應商與模型」頁管理；閘道每 15 秒重讀一次，異動不必重新部署。`GET /v1/models` 只列出可呼叫的模型：供應商與模型都啟用，且供應商有金鑰。
-- **Anthropic 的模型**：`/v1/chat/completions` 會把請求轉成 Messages 格式（`packages/providers/src/anthropic.ts`）。支援文字與圖片輸入、system 訊息、`stop`、`max_tokens`、串流；工具呼叫與結構化輸出回 400（請改用 `/v1/messages`）；`temperature` 等取樣參數不轉發，因為 Claude 5.5 系列不接受。
-- **其他六家**都提供 OpenAI 相容端點，請求原樣轉發（`packages/providers/src/compat.ts`、`apps/gateway/src/compat.ts`），只換模型代號、補上輸出上限，串流時一律向上游要用量。工具呼叫、結構化輸出、取樣參數由上游決定是否接受。
+- **Anthropic 的模型**：`/v1/chat/completions` 會把請求轉成 Messages 格式（`packages/providers/src/anthropic.ts`）。支援文字與圖片輸入、system 訊息、`stop`、`max_tokens`、串流、工具呼叫（含平行呼叫與舊版 functions）、`response_format`（`json_schema` 轉成 `output_config.format`）；思考內容以 `reasoning`／`reasoning_details` 對外提供，帶回後還原成帶簽章的 thinking 區塊。`temperature` 等取樣參數不轉發，因為 Claude 5.5 系列不接受。
+- **其他六家**都提供 OpenAI 相容端點，請求大致原樣轉發（`packages/providers/src/compat.ts`、`apps/gateway/src/compat.ts`），換模型代號、補上輸出上限，串流時一律向上游要用量。
+- **跨供應商互通**（`packages/providers/src/interop.ts`）：同一段對話換模型時，別家的工具呼叫 ID、工具名稱、思考簽章（Gemini 的 `thought_signature`、Claude 的 thinking 簽章）、`reasoning_content` 會整理成目標上游接受的格式；全部是無狀態、可重現的轉換。
+- **模型能力**（`models.capabilities`，後臺「供應商與模型」可編輯）：能不能呼叫工具、能不能強制呼叫（`any`／`required`／`auto`）、能不能平行呼叫、結構化輸出支援到哪（`json_schema`／`json_object`／`none`）、會不會思考。閘道依此降級 `tool_choice` 與 `response_format`，`/v1/models` 依此列出 `supported_parameters`。Anthropic 的設定以真實請求確認；其他供應商依官方文件預設，啟用前請以真實金鑰核對。
 - 會讓上游另外計價的選項一律回 400：`service_tier`、上游代為執行的搜尋與內建工具、語音輸出、`n > 1`。
 - 用量解析涵蓋各家的差異：快取命中的欄位（`prompt_tokens_details.cached_tokens` 或 DeepSeek 的 `prompt_cache_hit_tokens`）；有些上游的 `completion_tokens` 不含思考 token，這時以 `total_tokens` 補上。串流正常結束但上游沒回報用量時，以估算值入帳，請求紀錄的錯誤碼欄位記為 `usage_estimated`。
 - 沒指定 `max_tokens` 時預設 16,000。思考 token 算在輸出與上限內，設太小回應容易被截斷。
@@ -329,7 +331,7 @@ const client = new Anthropic({ apiKey: "sk-aihub-…", baseURL: "https://<專案
 - `model` 可寫 `claude-sonnet-5-5` 或 `anthropic/claude-sonnet-5-5`。
 - `anthropic-version` 與 `anthropic-beta` 標頭原樣轉發。
 - **不開放的項目**（回 400）：會另外計費而目前沒有計價的選項，包括伺服器端工具（網頁搜尋、程式執行等）、`speed`（fast mode）、`inference_geo`、`service_tier`、`container`、`mcp_servers`、`context_management`（伺服器端壓縮），以及任何未列入允許清單的頂層欄位。允許清單在 `packages/providers/src/native.ts`。
-- 需要工具呼叫時請用這個端點；`/v1/chat/completions` 尚未支援工具。
+- 歷史訊息裡別家模型的工具呼叫 ID 不合格式時會換成合格的 ID；其餘照 Anthropic 的行為（例如 Opus／Sonnet／Fable 不接受強制呼叫工具，會回 400）。
 - `count_tokens` 不計費。
 
 計費方式：

@@ -392,3 +392,26 @@ SinoBee（CAFECA 的開源 Agent）支援的供應商是 OpenAI、Anthropic、Ge
 - Ollama 是本機模型，不適用於 AIHub。
 - 各家的轉售條款，和先前 Anthropic 的問題一樣需要確認。
 
+### 15.2 跨供應商的工具呼叫與結構化輸出（2026-12-12 使用者要求，已實作）
+
+**起因**：正式站的 `/v1/chat/completions` 遇到 `tools` 與 `response_format` 一律回 400（Anthropic 路徑尚未實作），而目前開放的只有 Anthropic 模型，所以走 OpenAI SDK 的 agent 與工具全部失敗。使用者要求工具呼叫與 `response_format` 確保支援各家格式，並分析同時混用 Kimi K3、Gemini 4、Fable 5.2 時會出錯的狀況。
+
+**以真實請求確認的 Anthropic 行為（2026-12-12，暫時金鑰）**：
+
+- Opus／Sonnet／Fable 5.x 不接受 `tool_choice` 為 `any` 或指定工具（400）；Haiku 5.5 接受。
+- `tool_use.id` 必須符合 `^[a-zA-Z0-9_-]+$`，Kimi 的 `functions.get_time:0` 會被拒絕。
+- 歷史裡沒有思考簽章的工具呼叫（別家模型產生的）Fable 接受。
+- `output_config.format` 的 schema 每個 object 都必須明確寫 `additionalProperties: false`。
+- Fable 預設會思考，`max_tokens` 很小時只輸出思考（空內容、`finish_reason: length`）。
+
+**依官方文件（啟用前以真實金鑰核對）**：Gemini 3／4 的函式呼叫必須帶回 `thought_signature`（OpenAI 相容格式在 `tool_calls[].extra_content.google`），別家的呼叫可用略過值 `skip_thought_signature_validator`；Kimi K3 一律思考，多輪工具呼叫須帶回 `reasoning_content`，`tool_choice` 可用 `required`、不可指定工具。
+
+**做法**：
+
+- Anthropic 路徑補上工具呼叫（含平行呼叫、舊版 functions、工具結果合併與排序）、`response_format`（`json_schema` → `output_config.format`；`json_object` 以 system 說明）、思考內容以 OpenRouter 慣例的 `reasoning`／`reasoning_details` 對外提供並可還原。
+- 新增 `interop.ts`：無狀態、可重現的 ID 與名稱轉換，Gemini 簽章補值，`reasoning_content` 補值，別家欄位清除，schema 轉換（Anthropic 補 `additionalProperties: false`、Gemini 展開 `$ref`），OpenRouter 欄位相容。
+- 模型能力存在 `models.capabilities`（migration 0013），後臺可編輯；閘道依此降級 `tool_choice`、`response_format`，`/v1/models` 依此列出 `supported_parameters`。
+- 測試涵蓋 Kimi → Gemini → Fable → Kimi 的多輪工具對話。
+
+**仍待處理**：Kimi 在缺少 `reasoning_content` 時是否接受空字串、DeepSeek／Qwen 的 `json_schema` 支援程度、各家思考 token 的用量回報，都要在啟用這些供應商時以真實金鑰確認，再調整能力設定。
+

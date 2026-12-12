@@ -48,10 +48,10 @@ export default async function Models() {
             <h2 className="mb-2 text-[15px] font-[650]">兩種介面</h2>
             <ul className="m-0 flex list-disc flex-col gap-1.5 pl-5 text-mut">
               <li>
-                <Mono>/v1/chat/completions</Mono>：OpenAI 相容，所有模型都能用。
+                <Mono>/v1/chat/completions</Mono>：OpenAI 相容，所有模型都能用，支援工具呼叫與結構化輸出，同一段對話可以換模型。
               </li>
               <li>
-                <Mono>/v1/messages</Mono>：Anthropic 原生，只適用 Anthropic 的模型，支援工具呼叫與提示快取。
+                <Mono>/v1/messages</Mono>：Anthropic 原生，只適用 Anthropic 的模型，支援思考區塊與提示快取等原生功能。
               </li>
               <li>
                 參數與錯誤碼見 <Link href="/docs">API 文件</Link>。

@@ -21,7 +21,7 @@ export default async function Home() {
   const feePercent = Number(DEFAULT_DEPOSIT_POLICY.feeBps) / 100;
   const minUsd = Number(DEFAULT_DEPOSIT_POLICY.minDepositMicro / MICRO_PER_USD);
   const facts = [
-    ["一把金鑰", "OpenAI 相容的 API，也可以直接搭配 Anthropic SDK，支援工具呼叫與提示快取。"],
+    ["一把金鑰", "OpenAI 相容的 API，也可以直接搭配 Anthropic SDK。支援工具呼叫與結構化輸出，同一段對話可以換模型。"],
     ["原價計費", `模型用量照上游原價，不加成。只在儲值時收 ${feePercent}% 手續費。上游回錯誤不收費。`],
     ["USDC 儲值", `每個帳號有專屬的入金位址。轉入 Solana 上的 USDC，一到兩分鐘入帳，最低 ${minUsd} USD。`],
   ];

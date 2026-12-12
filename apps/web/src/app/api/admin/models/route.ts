@@ -1,5 +1,5 @@
 import { createModel, getModel, getProvider, setModelEnabled, updateModel, type PriceTierRow } from "@aihub/db";
-import { toPriceTiers } from "@aihub/providers";
+import { capabilityOverrides, toCapabilities, toPriceTiers } from "@aihub/providers";
 import { logAdminAction, requireAdminApi } from "@/server/admin";
 import { db } from "@/server/db";
 import { jsonError, requireSameOrigin } from "@/server/http";
@@ -59,7 +59,9 @@ export async function POST(req: Request) {
   const prices = parsePrices(b?.prices);
   if (typeof prices === "string") return jsonError(400, "invalid_prices", prices);
   const note = typeof b?.note === "string" && b.note.trim() ? b.note.trim().slice(0, 300) : null;
-  const fields = { name, contextWindow, maxOutputTokens, prices, note };
+  // 能力只存與預設值不同的欄位；不認得的欄位與值忽略
+  const capabilities = capabilityOverrides(toCapabilities(b?.capabilities));
+  const fields = { name, contextWindow, maxOutputTokens, prices, note, capabilities };
 
   if (action === "update") {
     if (typeof b?.id !== "string" || !(await getModel(db(), b.id))) return jsonError(404, "model_not_found", "找不到這個模型");

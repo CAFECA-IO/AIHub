@@ -19,7 +19,33 @@ export interface ChatCompletionRequest {
   [k: string]: unknown;
 }
 
-export type FinishReason = "stop" | "length" | "content_filter";
+export type FinishReason = "stop" | "length" | "content_filter" | "tool_calls";
+
+export interface ToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+/** 串流中的工具呼叫片段：同一個 index 的片段依序接起來 */
+export interface ToolCallDelta {
+  index: number;
+  id?: string;
+  type?: "function";
+  function?: { name?: string; arguments?: string };
+}
+
+/** 思考內容（OpenRouter 慣例），呼叫端在下一輪原樣帶回 */
+export type ReasoningDetailOut = { type: string; format: string; index?: number; [k: string]: unknown };
+
+export interface AssistantMessage {
+  role: "assistant";
+  content: string | null;
+  refusal: null;
+  tool_calls?: ToolCall[];
+  reasoning?: string;
+  reasoning_details?: ReasoningDetailOut[];
+}
 
 export interface ChatUsage {
   prompt_tokens: number;
@@ -33,7 +59,7 @@ export interface ChatCompletion {
   object: "chat.completion";
   created: number;
   model: string;
-  choices: [{ index: 0; message: { role: "assistant"; content: string; refusal: null }; finish_reason: FinishReason; logprobs: null }];
+  choices: [{ index: 0; message: AssistantMessage; finish_reason: FinishReason; logprobs: null }];
   usage: ChatUsage;
 }
 
@@ -42,7 +68,7 @@ export interface ChatCompletionChunk {
   object: "chat.completion.chunk";
   created: number;
   model: string;
-  choices: { index: 0; delta: { role?: "assistant"; content?: string }; finish_reason: FinishReason | null; logprobs: null }[];
+  choices: { index: 0; delta: { role?: "assistant"; content?: string; tool_calls?: ToolCallDelta[]; reasoning?: string; reasoning_details?: ReasoningDetailOut[] }; finish_reason: FinishReason | null; logprobs: null }[];
   usage?: ChatUsage | null;
 }
 

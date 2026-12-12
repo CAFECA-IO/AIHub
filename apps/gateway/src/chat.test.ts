@@ -87,9 +87,9 @@ describe("POST /v1/chat/completions：請求檢查", () => {
     const unknown = await h.post(ask({ model: "openai/gpt-x" }));
     expect([unknown.status, await errorCode(unknown)]).toEqual([404, "model_not_found"]);
     expect((await h.post("{not json")).status).toBe(400);
-    const tools = await h.post(ask({ tools: [{ type: "function", function: { name: "f" } }] }));
-    expect(tools.status).toBe(400);
-    expect(((await tools.json()) as { error: { param: string } }).error.param).toBe("tools");
+    const n = await h.post(ask({ n: 2 }));
+    expect(n.status).toBe(400);
+    expect(((await n.json()) as { error: { param: string } }).error.param).toBe("n");
     expect(h.begun).toHaveLength(0);
   });
 
@@ -218,5 +218,63 @@ describe("POST /v1/chat/completions：串流", () => {
     expect(JSON.parse(lines.at(-1)!).error.code).toBe("overloaded_error");
     // 輸入 1,000 token 已知；輸出以已送出的 6 位元組估為 3 個 token：1,000×2 + 3×10 = 2,030 pico → 進位
     expect(h.finished[0]).toMatchObject({ status: "error", errorCode: "overloaded_error", promptTokens: 1000, completionTokens: 3, costMicro: 2_030n });
+  });
+});
+
+describe("POST /v1/chat/completions：工具呼叫", () => {
+  const TOOLS = [{ type: "function", function: { name: "fs.read", parameters: { type: "object", properties: { path: { type: "string" } } } } }];
+  const TOOL_MESSAGE = {
+    id: "msg_t",
+    content: [
+      { type: "thinking", thinking: "", signature: "sig" },
+      { type: "tool_use", id: "toolu_1", name: "PLACEHOLDER", input: { path: "/a" } },
+    ],
+    stop_reason: "tool_use",
+    usage: { input_tokens: 100, output_tokens: 20 },
+  };
+
+  it("工具定義轉給上游；回應的工具呼叫換回原名，思考簽章放在 reasoning_details；Sonnet 的 required 降級為 auto", async () => {
+    let safe = "";
+    const h = harness({
+      upstream: async (r) => {
+        safe = ((await r.json()) as { tools: { name: string }[] }).tools[0]!.name;
+        return Response.json({ ...TOOL_MESSAGE, content: [TOOL_MESSAGE.content[0], { ...TOOL_MESSAGE.content[1], name: safe }] });
+      },
+    });
+    const res = await h.post(ask({ tools: TOOLS, tool_choice: "required" }));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(safe).toMatch(/^fs_read_[0-9a-f]{8}$/);
+    expect(h.upstreamCalls[0]!.body.tool_choice).toEqual({ type: "auto" });
+    expect(body.choices[0].finish_reason).toBe("tool_calls");
+    expect(body.choices[0].message).toMatchObject({
+      content: null,
+      tool_calls: [{ id: "toolu_1", type: "function", function: { name: "fs.read", arguments: '{"path":"/a"}' } }],
+      reasoning_details: [{ type: "reasoning.text", signature: "sig", format: "anthropic-claude-v1" }],
+    });
+    expect(h.finished[0]!.status).toBe("ok");
+  });
+
+  it("串流的工具呼叫：名稱換回原名，結束原因為 tool_calls", async () => {
+    const h = harness({
+      upstream: async (r) => {
+        const name = ((await r.json()) as { tools: { name: string }[] }).tools[0]!.name;
+        return sse([
+          { type: "message_start", message: { id: "m", usage: { input_tokens: 100 } } },
+          { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_s", name, input: {} } },
+          { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"path":"/b"}' } },
+          { type: "content_block_stop", index: 0 },
+          { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 10 } },
+          { type: "message_stop" },
+        ]);
+      },
+    });
+    const res = await h.post(ask({ tools: TOOLS, stream: true }));
+    const chunks = dataLines(await res.text()).filter((d) => d !== "[DONE]").map((d) => JSON.parse(d));
+    const calls = chunks.flatMap((c) => c.choices[0]?.delta.tool_calls ?? []);
+    expect(calls[0]).toEqual({ index: 0, id: "toolu_s", type: "function", function: { name: "fs.read", arguments: "" } });
+    expect(calls.map((c: any) => c.function.arguments).join("")).toBe('{"path":"/b"}');
+    expect(chunks.at(-1).choices[0].finish_reason).toBe("tool_calls");
+    expect(h.finished[0]!.status).toBe("ok");
   });
 });

@@ -64,6 +64,8 @@ export interface ModelInput {
   maxOutputTokens: number | null;
   prices: PriceTierRow[];
   note: string | null;
+  /** 與預設值不同的能力欄位 */
+  capabilities: Record<string, unknown>;
 }
 
 const priceSummary = (p: PriceTierRow[]) => p.map((t) => `${t.minPromptTokens > 0 ? `≥${t.minPromptTokens}: ` : ""}${t.input}/${t.output}/${t.cacheRead}/${t.cacheWrite5m}/${t.cacheWrite1h}`).join("；");
@@ -88,7 +90,9 @@ export async function updateModel(db: Db, actor: string, id: string, m: Omit<Mod
   await db.update(models).set({ ...m, updatedAt: sql`now()` }).where(eq(models.id, id));
   const was = priceSummary(before.prices);
   const now = priceSummary(m.prices);
-  await record(db, actor, id, "update_model", was === now ? "規格或備註" : `價格 ${was} → ${now}`);
+  const capsChanged = JSON.stringify(before.capabilities ?? {}) !== JSON.stringify(m.capabilities);
+  const detail = [was === now ? null : `價格 ${was} → ${now}`, capsChanged ? `能力 ${JSON.stringify(before.capabilities ?? {})} → ${JSON.stringify(m.capabilities)}` : null].filter(Boolean).join("；");
+  await record(db, actor, id, "update_model", detail || "規格或備註");
   return true;
 }
 

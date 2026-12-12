@@ -99,10 +99,10 @@ describe("toAnthropicRequest", () => {
   });
 
   it("尚未支援的功能明確拒絕", () => {
-    expect(bad(req({ tools: [{ type: "function", function: { name: "f" } }] }))).toBe("tools");
-    expect(bad(req({ response_format: { type: "json_object" } }))).toBe("response_format");
+    expect(bad(req({ tools: [{ type: "web_search" }] }))).toBe("tools[0].type");
+    expect(bad(req({ response_format: { type: "xml" } }))).toBe("response_format.type");
     expect(bad(req({ n: 2 }))).toBe("n");
-    expect(bad(req({ messages: [{ role: "user", content: "x" }, { role: "tool", content: "y" }] }))).toBe("messages[1]");
+    expect(bad(req({ messages: [{ role: "user", content: "x" }, { role: "tool", content: "y" }] }))).toBe("messages[1].tool_call_id");
     expect(bad(req({ messages: [{ role: "user", content: [{ type: "input_audio" }] }] }))).toBe("messages[0].content");
     expect(bad(req({ messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "http://insecure/a.png" } }] }] }))).toBe("messages[0].content");
   });
@@ -203,18 +203,25 @@ describe("串流轉換", () => {
     expect(a.chunks).toEqual(b.chunks);
   });
 
-  it("依序輸出角色、文字、結束原因與用量；思考內容不輸出", async () => {
+  it("依序輸出角色、思考簽章、文字、結束原因與用量", async () => {
     const { state, chunks } = await collect(STREAM, 13);
-    expect(chunks.map((c) => c.choices[0]?.delta)).toEqual([{ role: "assistant", content: "" }, { content: "哈" }, { content: "囉" }, {}, undefined]);
-    expect(chunks[3]!.choices[0]!.finish_reason).toBe("stop");
-    expect(chunks[4]!.usage).toEqual({ prompt_tokens: 25, completion_tokens: 42, total_tokens: 67, prompt_tokens_details: { cached_tokens: 0 } });
+    expect(chunks.map((c) => c.choices[0]?.delta)).toEqual([
+      { role: "assistant", content: "" },
+      { reasoning_details: [{ type: "reasoning.text", signature: "zzz", format: "anthropic-claude-v1", index: 0 }] },
+      { content: "哈" },
+      { content: "囉" },
+      {},
+      undefined,
+    ]);
+    expect(chunks[4]!.choices[0]!.finish_reason).toBe("stop");
+    expect(chunks[5]!.usage).toEqual({ prompt_tokens: 25, completion_tokens: 42, total_tokens: 67, prompt_tokens_details: { cached_tokens: 0 } });
     expect(state).toMatchObject({ complete: true, error: null, upstreamId: "msg_s", emittedBytes: 6 });
     expect(state.usage.outputTokens).toBe(42);
   });
 
   it("沒有要求用量時不送用量 chunk，其他 chunk 也沒有 usage 欄位", async () => {
     const { chunks } = await collect(STREAM, 50, false);
-    expect(chunks).toHaveLength(4);
+    expect(chunks).toHaveLength(5);
     expect(chunks.every((c) => !("usage" in c))).toBe(true);
   });
 

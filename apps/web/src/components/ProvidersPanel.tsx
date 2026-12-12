@@ -28,6 +28,34 @@ interface ProviderView {
   checkOk: boolean | null;
   checkMessage: string | null;
 }
+/** 與 @aihub/providers 的 ModelCapabilities 相同（client 元件不直接匯入伺服器端套件） */
+interface Capabilities {
+  tools: boolean;
+  toolChoice: "any" | "required" | "auto";
+  parallelToolCalls: boolean;
+  responseFormat: "json_schema" | "json_object" | "none";
+  reasoning: boolean;
+}
+const DEFAULT_CAPS: Capabilities = { tools: true, toolChoice: "any", parallelToolCalls: true, responseFormat: "json_schema", reasoning: false };
+const TOOL_CHOICE: [Capabilities["toolChoice"], string][] = [
+  ["any", "可以（required 與指定工具）"],
+  ["required", "只能 required（指定工具改成 required）"],
+  ["auto", "不能（改成 auto）"],
+];
+const RESPONSE_FORMAT: [Capabilities["responseFormat"], string][] = [
+  ["json_schema", "json_schema 與 json_object"],
+  ["json_object", "只有 json_object（json_schema 降級）"],
+  ["none", "不支援（以 system 說明代替）"],
+];
+const capsSummary = (c: Capabilities) =>
+  [
+    c.tools ? `工具呼叫${c.toolChoice === "any" ? "" : c.toolChoice === "required" ? "（強制只能 required）" : "（不能強制）"}${c.parallelToolCalls ? "" : "，不能平行"}` : "不支援工具呼叫",
+    c.responseFormat === "json_schema" ? "結構化輸出" : c.responseFormat === "json_object" ? "只有 JSON 模式" : "不支援 JSON 輸出",
+    c.reasoning ? "會思考" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
 interface ModelView {
   id: string;
   upstreamId: string;
@@ -37,6 +65,7 @@ interface ModelView {
   prices: Tier[];
   enabled: boolean;
   note: string | null;
+  capabilities: Capabilities;
 }
 
 async function post(path: string, body: unknown) {
@@ -190,6 +219,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
                   <div>
                     上下文 {tokens(m.contextWindow)} · 輸出上限 {tokens(m.maxOutputTokens)}
                   </div>
+                  <div>{capsSummary(m.capabilities)}</div>
                   {m.note && <div className="text-xs">{m.note}</div>}
                 </div>
               </div>
@@ -226,12 +256,14 @@ function ModelForm({ providerId, model, busy, onSubmit }: { providerId: string; 
   const [maxOutputTokens, setMaxOutputTokens] = useState(model?.maxOutputTokens?.toString() ?? "");
   const [note, setNote] = useState(model?.note ?? "");
   const [tiers, setTiers] = useState<Tier[]>(model?.prices.map((t) => ({ ...t })) ?? [{ ...EMPTY_TIER }]);
+  const [caps, setCaps] = useState<Capabilities>(model?.capabilities ?? DEFAULT_CAPS);
+  const setCap = (patch: Partial<Capabilities>) => setCaps((c) => ({ ...c, ...patch }));
   const uid = `${providerId}-${model?.upstreamId ?? "new"}`;
   const setTier = (i: number, patch: Partial<Tier>) => setTiers((ts) => ts.map((t, j) => (j === i ? { ...t, ...patch } : t)));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    onSubmit({ upstreamId, name, contextWindow, maxOutputTokens, note, prices: tiers });
+    onSubmit({ upstreamId, name, contextWindow, maxOutputTokens, note, prices: tiers, capabilities: caps });
   };
 
   return (
@@ -276,6 +308,44 @@ function ModelForm({ providerId, model, busy, onSubmit }: { providerId: string; 
           <button type="button" className="btn btn-ghost btn-sm" disabled={tiers.length >= 6} onClick={() => setTiers((ts) => [...ts, { ...EMPTY_TIER, minPromptTokens: 200_000 }])}>
             加一列長提示價格
           </button>
+        </div>
+      </fieldset>
+
+      <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">
+        <legend className="label mb-2 p-0">能力（決定工具呼叫與結構化輸出怎麼轉換）</legend>
+        <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={caps.tools} onChange={(e) => setCap({ tools: e.target.checked })} />
+            工具呼叫
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={caps.parallelToolCalls} disabled={!caps.tools} onChange={(e) => setCap({ parallelToolCalls: e.target.checked })} />
+            一次呼叫多個工具
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={caps.reasoning} onChange={(e) => setCap({ reasoning: e.target.checked })} />
+            會輸出思考內容
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <Field id={`tc-${uid}`} label="強制呼叫工具">
+            <select id={`tc-${uid}`} value={caps.toolChoice} disabled={!caps.tools} onChange={(e) => setCap({ toolChoice: e.target.value as Capabilities["toolChoice"] })} className="input w-full">
+              {TOOL_CHOICE.map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field id={`rf-${uid}`} label="結構化輸出（response_format）">
+            <select id={`rf-${uid}`} value={caps.responseFormat} onChange={(e) => setCap({ responseFormat: e.target.value as Capabilities["responseFormat"] })} className="input w-full">
+              {RESPONSE_FORMAT.map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </Field>
         </div>
       </fieldset>
 
