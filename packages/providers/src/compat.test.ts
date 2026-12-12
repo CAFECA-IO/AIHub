@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { tier } from "@aihub/billing";
 import type { ModelInfo } from "./catalog";
-import { estimateCompatUsage, newCompatStreamState, parseCompatUsage, prepareCompatRequest, relayCompatEvent } from "./compat";
+import { estimateCompatUsage, fixCompatFinishReason, newCompatStreamState, parseCompatUsage, prepareCompatRequest, relayCompatEvent } from "./compat";
 import { BadRequestError } from "./openai";
 
 const model: ModelInfo = { id: "openai/gpt-test", provider: "openai", upstreamId: "gpt-test", name: "GPT Test", contextWindow: null, maxOutputTokens: 32_000, prices: [tier({ input: "2", output: "10", cacheRead: "0.10", cacheWrite5m: "2.50", cacheWrite1h: "5" })] };
@@ -104,5 +104,22 @@ describe("relayCompatEvent", () => {
     const s = newCompatStreamState();
     relayCompatEvent(JSON.stringify({ choices: [{ delta: { content: "abcd", reasoning_content: "xy" } }] }), s, o);
     expect(estimateCompatUsage(s, 100)).toMatchObject({ inputTokens: 100, outputTokens: 3 });
+  });
+});
+
+describe("結束原因修正", () => {
+  it("串流有工具呼叫但結束原因是 stop（Gemini）時改成 tool_calls", () => {
+    const state = newCompatStreamState();
+    relayCompatEvent(JSON.stringify({ id: "x", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "c", function: { name: "f", arguments: "{}" } }] } }] }), state, { model: "m", includeUsage: false });
+    const out = JSON.parse(relayCompatEvent(JSON.stringify({ id: "x", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }), state, { model: "m", includeUsage: false })!);
+    expect(out.choices[0].finish_reason).toBe("tool_calls");
+    const plain = newCompatStreamState();
+    const o2 = JSON.parse(relayCompatEvent(JSON.stringify({ id: "y", choices: [{ index: 0, delta: { content: "hi" }, finish_reason: "stop" }] }), plain, { model: "m", includeUsage: false })!);
+    expect(o2.choices[0].finish_reason).toBe("stop");
+  });
+  it("非串流同樣修正", () => {
+    const body = { choices: [{ message: { tool_calls: [{ id: "c" }] }, finish_reason: "stop" }, { message: { content: "x" }, finish_reason: "stop" }] };
+    fixCompatFinishReason(body);
+    expect(body.choices.map((c) => c.finish_reason)).toEqual(["tool_calls", "stop"]);
   });
 });

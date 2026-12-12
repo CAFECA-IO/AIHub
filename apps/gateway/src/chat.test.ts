@@ -278,3 +278,17 @@ describe("POST /v1/chat/completions：工具呼叫", () => {
     expect(h.finished[0]!.status).toBe("ok");
   });
 });
+
+describe("上游錯誤的對應", () => {
+  it("上游帳戶額度用完回 503 upstream_quota_exhausted，不沿用 insufficient_quota", async () => {
+    const { mapUpstreamError } = await import("./chat");
+    expect(mapUpstreamError(429, { error: { type: "insufficient_quota", code: "insufficient_quota", message: "You exceeded your current quota" } })).toMatchObject({ status: 503, code: "upstream_quota_exhausted" });
+    expect(mapUpstreamError(429, { error: { type: "rate_limit_exceeded", message: "slow down" } })).toMatchObject({ status: 429, type: "rate_limit_error" });
+  });
+  it("上游 404 附上原文", async () => {
+    const { mapUpstreamError } = await import("./chat");
+    const m = mapUpstreamError(404, { error: { message: "models/gemini-x is not found" } });
+    expect(m).toMatchObject({ status: 502, code: "upstream_model_not_found" });
+    expect(m.message).toContain("models/gemini-x is not found");
+  });
+});

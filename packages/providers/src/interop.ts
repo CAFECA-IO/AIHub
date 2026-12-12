@@ -203,6 +203,8 @@ export function normalizeCompatMessages(messages: ChatMessage[], provider: strin
   return messages.map((orig) => {
     if (!isObj(orig)) return orig;
     const m: ChatMessage = { ...orig };
+    // 值為 null 的選填欄位（例如 OpenAI 回應裡的 refusal: null）有的上游不接受：Gemini 回「Value is not a string: null」
+    for (const [k, v] of Object.entries(m)) if (v === null && k !== "content") delete m[k];
     if (m.role === "tool" && typeof m.tool_call_id === "string") m.tool_call_id = toolCallIdFor("compat", m.tool_call_id);
     if (m.role !== "assistant") {
       for (const f of FOREIGN_MESSAGE_FIELDS) delete m[f];

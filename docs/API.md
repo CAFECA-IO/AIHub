@@ -340,7 +340,9 @@ Messages 介面使用 Anthropic 的格式：
 | 413 | `request_too_large` | `request_too_large` | 請求超過大小上限 | 縮小請求，例如壓縮圖片 |
 | 429 | 上游的錯誤類型 | `rate_limit_error` | 上游正在限流 | 稍後重試 |
 | 502 | `upstream_unreachable` 或上游的錯誤類型 | `api_error` | 連不上上游，或上游回錯誤 | 稍後重試；不收費 |
+| 502 | `upstream_model_not_found` | `upstream_error` | 上游找不到這個模型（訊息附上上游原文） | 換一個模型；不收費 |
 | 503 | `provider_unavailable` 或上游的錯誤類型 | `api_error` | 供應商未設定；Chat Completions 在上游過載時也回 503 | 稍後重試；不收費 |
+| 503 | `upstream_quota_exhausted` | `upstream_error` | AIHub 在上游的帳戶額度用完（不是你的餘額） | 換一個模型；不收費 |
 | 529 | 不適用 | `overloaded_error` | 上游過載（Messages 介面沿用 Anthropic 的狀態碼） | 稍後重試；不收費 |
 
 上游回的 400 類錯誤（例如訊息格式不合）會原樣轉述訊息；上游的認證錯誤屬於 AIHub 的設定問題，不會把細節轉給呼叫端。

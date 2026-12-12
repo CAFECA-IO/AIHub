@@ -501,3 +501,11 @@ describe("模型能力", () => {
     expect(s.$defs.D.additionalProperties).toBe(false);
   });
 });
+
+describe("正式站實測後的修正（2026-12-13）", () => {
+  it("值為 null 的選填欄位（refusal: null）拿掉，content: null 保留", () => {
+    const msgs = normalizeCompatMessages([{ role: "user", content: "x" }, { role: "assistant", content: null, refusal: null, tool_calls: [{ id: "c1", type: "function", function: { name: "f", arguments: "{}" } }] }], "google");
+    expect(msgs[1]).not.toHaveProperty("refusal");
+    expect(msgs[1]!.content).toBeNull();
+  });
+});

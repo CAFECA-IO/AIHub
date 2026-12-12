@@ -4,7 +4,7 @@
  */
 import { computeCostMicro, selectTier, type Usage } from "@aihub/billing";
 import type { FinishRequest } from "@aihub/db";
-import { BadRequestError, chatRecord, CompatCollector, estimateCompatUsage, previewOf, newCompatStreamState, parseCompatUsage, prepareCompatRequest, relayCompatEvent, sseData, type ChatCompletionRequest } from "@aihub/providers";
+import { BadRequestError, chatRecord, CompatCollector, estimateCompatUsage, fixCompatFinishReason, previewOf, newCompatStreamState, parseCompatUsage, prepareCompatRequest, relayCompatEvent, sseData, type ChatCompletionRequest } from "@aihub/providers";
 import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ApiKeyInfo } from "./app";
@@ -88,6 +88,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     // 有些上游把錯誤包在陣列裡
     const m = mapUpstreamError(res.status, Array.isArray(body) ? body[0] : body);
     if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", model.provider, res.status);
+    else if (m.code === "upstream_quota_exhausted" || m.code === "upstream_model_not_found") console.error(`upstream ${m.code}`, model.id, res.status, JSON.stringify(body)?.slice(0, 500));
     await fail(m.code);
     return c.json(err(m.message, m.type, m.code), m.status);
   }
@@ -99,6 +100,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
       const usage = parseCompatUsage(body.usage);
       if (!usage || !Array.isArray(body.choices)) throw new Error("no usage");
       body.model = model.id;
+      fixCompatFinishReason(body);
       await settle({ status: "ok", ...charge(usage), upstreamId: typeof body.id === "string" ? body.id : null });
       const msg = (body.choices as { message?: Record<string, unknown> }[])[0]?.message;
       if (msg) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, msg) });

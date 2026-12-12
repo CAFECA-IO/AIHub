@@ -162,10 +162,12 @@ export interface CompatStreamState {
   emittedBytes: number;
   /** 是否收到結束原因或 [DONE] */
   finished: boolean;
+  /** 是否送出過工具呼叫（用來修正結束原因） */
+  sawToolCalls: boolean;
   error: { type: string; message: string } | null;
 }
 
-export const newCompatStreamState = (): CompatStreamState => ({ usage: null, upstreamId: null, emittedBytes: 0, finished: false, error: null });
+export const newCompatStreamState = (): CompatStreamState => ({ usage: null, upstreamId: null, emittedBytes: 0, finished: false, sawToolCalls: false, error: null });
 
 /**
  * 處理上游串流的一筆 data：更新 state，回傳要轉給呼叫端的 data（null 表示不轉發）。
@@ -198,7 +200,12 @@ export function relayCompatEvent(data: string, state: CompatStreamState, o: { mo
     for (const k of ["content", "reasoning_content", "reasoning", "refusal"]) {
       if (typeof d[k] === "string") state.emittedBytes += Buffer.byteLength(d[k] as string);
     }
-    if (Array.isArray(d.tool_calls)) state.emittedBytes += Buffer.byteLength(JSON.stringify(d.tool_calls));
+    if (Array.isArray(d.tool_calls) && d.tool_calls.length) {
+      state.emittedBytes += Buffer.byteLength(JSON.stringify(d.tool_calls));
+      state.sawToolCalls = true;
+    }
+    // Gemini 的串流有工具呼叫時結束原因仍是 stop；統一成 tool_calls，呼叫端才會去執行工具
+    if (ch?.finish_reason === "stop" && state.sawToolCalls) ch.finish_reason = "tool_calls";
     if (ch?.finish_reason) state.finished = true;
   }
 
@@ -208,6 +215,14 @@ export function relayCompatEvent(data: string, state: CompatStreamState, o: { mo
     delete ev.usage;
   }
   return JSON.stringify(ev);
+}
+
+/** 非串流回應：有工具呼叫但結束原因是 stop 時改成 tool_calls（與串流一致） */
+export function fixCompatFinishReason(body: Record<string, unknown>): void {
+  if (!Array.isArray(body.choices)) return;
+  for (const ch of body.choices as { message?: { tool_calls?: unknown[] }; finish_reason?: unknown }[]) {
+    if (ch?.finish_reason === "stop" && Array.isArray(ch.message?.tool_calls) && ch.message.tool_calls.length) ch.finish_reason = "tool_calls";
+  }
 }
 
 /** 拿不到上游用量時的估算：輸入用請求的估計值，輸出每 2 個位元組算 1 個 token */

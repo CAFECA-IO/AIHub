@@ -73,12 +73,22 @@ export function limitMessage(reason: "key_limit_exceeded" | "budget_exceeded", a
     : `This API key has reached its spending limit (remaining ${usd(available)}, this request may cost up to ${usd(reserve)}).`;
 }
 
-/** 上游錯誤 → 回給呼叫端的狀態碼與訊息。上游的認證錯誤是 AIHub 的設定問題，不把細節外洩。 */
+/**
+ * 上游錯誤 → 回給呼叫端的狀態碼與訊息。上游的認證錯誤是 AIHub 的設定問題，不把細節外洩。
+ * - 上游帳戶額度用完（OpenAI 的 insufficient_quota 以 429 回報）是 AIHub 的問題，不是呼叫端該重試的限流：回 503，
+ *   且錯誤碼不用 insufficient_quota（那是 AIHub 自己「帳號餘額不足」的類型）
+ * - 上游回 404 多半是模型代號不對或這個介面不提供該模型：附上上游的原文，方便管理者排查
+ */
 export function mapUpstreamError(status: number, body: unknown): { status: ContentfulStatusCode; type: string; code: string; message: string } {
-  const e = (body as { error?: { type?: string; message?: string } } | null)?.error;
+  const e = (body as { error?: { type?: string; code?: string; message?: string } } | null)?.error;
   const message = typeof e?.message === "string" ? e.message : "Upstream provider error.";
   const upstreamType = typeof e?.type === "string" ? e.type : `http_${status}`;
+  const quota = [e?.type, e?.code].some((v) => v === "insufficient_quota" || v === "billing_hard_limit_reached" || v === "RESOURCE_EXHAUSTED_BILLING");
+  if (quota || status === 402) {
+    return { status: 503, type: "upstream_error", code: "upstream_quota_exhausted", message: "The upstream provider account for this model has run out of quota. Please try another model; the AIHub operators have been notified." };
+  }
   if (status === 400 || status === 413 || status === 422) return { status: status === 413 ? 413 : 400, type: "invalid_request_error", code: upstreamType, message };
+  if (status === 404) return { status: 502, type: "upstream_error", code: "upstream_model_not_found", message: `The upstream provider could not find this model: ${message.slice(0, 300)}` };
   if (status === 429) return { status: 429, type: "rate_limit_error", code: upstreamType, message: "The upstream provider is rate limiting requests. Please retry shortly." };
   if (status === 529 || status === 503) return { status: 503, type: "overloaded_error", code: upstreamType, message: "The upstream provider is overloaded. Please retry shortly." };
   return { status: 502, type: "upstream_error", code: upstreamType, message: "The upstream provider returned an error." };
@@ -180,6 +190,7 @@ export function createChatHandler(deps: ChatDeps) {
       clearTimeout(timeout);
       const m = mapUpstreamError(res.status, await res.json().catch(() => null));
       if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", res.status);
+      else if (m.code === "upstream_quota_exhausted" || m.code === "upstream_model_not_found") console.error(`upstream ${m.code}`, model.id, res.status);
       await fail(m.code);
       return c.json(err(m.message, m.type, m.code), m.status);
     }
