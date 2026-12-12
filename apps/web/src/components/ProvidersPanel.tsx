@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { useConfirm, type ConfirmOptions } from "./ConfirmDialog";
+import { Switch } from "./Switch";
 
 interface Tier {
   minPromptTokens: number;
@@ -126,16 +127,37 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
       return "金鑰已儲存。建議按「測試連線」確認。";
     });
   };
-  const toggleModel = async (m: ModelView) => {
-    if (!m.enabled && !(await confirm({ title: `開放 ${m.id}？`, body: "請先確認價格與上游目前的牌價一致：使用者會照這裡的價格被扣款。", confirmLabel: "開放" }))) return;
-    void run(async () => {
-      await post("/api/admin/models", { action: m.enabled ? "disable" : "enable", id: m.id });
-      return m.enabled ? `${m.id} 已停用。` : `${m.id} 已開放。`;
+  /** 開關切下去後先顯示新狀態（失敗時還原），不必等頁面重新整理 */
+  const [optimistic, setOptimistic] = useState<Record<string, boolean>>({});
+  const flip = async (id: string, next: boolean, send: () => Promise<unknown>, done: string) => {
+    if (busy) return; // 開關在儲存期間不變灰（變灰會像是關閉），改為忽略重複點擊
+    setOptimistic((o) => ({ ...o, [id]: next }));
+    await run(async () => {
+      try {
+        await send();
+      } catch (e) {
+        setOptimistic((o) => {
+          const { [id]: _, ...rest } = o;
+          return rest;
+        });
+        throw e;
+      }
+      return done;
     });
   };
+  const modelOn = (m: ModelView) => optimistic[m.id] ?? m.enabled;
+  const toggleModel = async (m: ModelView, next: boolean) => {
+    if (next && !(await confirm({ title: `開放 ${m.id}？`, body: "請先確認價格與上游目前的牌價一致：使用者會照這裡的價格被扣款。", confirmLabel: "開放" }))) return;
+    await flip(m.id, next, () => post("/api/admin/models", { action: next ? "enable" : "disable", id: m.id }), next ? `${m.id} 已開放。` : `${m.id} 已停用。`);
+  };
+  const providerOn = optimistic[`provider:${p.id}`] ?? p.enabled;
+  const toggleProvider = async (next: boolean) => {
+    if (!next && !(await confirm({ title: `停用 ${p.name}？`, body: "它的所有模型會立刻無法呼叫。", confirmLabel: "停用", danger: true }))) return;
+    await flip(`provider:${p.id}`, next, () => post(`/api/admin/providers/${p.id}`, { action: next ? "enable" : "disable" }), next ? `${p.name} 已啟用。` : `${p.name} 已停用。`);
+  };
 
-  const status = p.keyBroken ? <span className="chip chip-bad">金鑰無法解開</span> : !p.hasKey ? <span className="chip chip-mute">未設定金鑰</span> : p.enabled ? <span className="chip chip-ok">啟用中</span> : <span className="chip chip-warn">已停用</span>;
-  const open = models.filter((m) => m.enabled).length;
+  const status = p.keyBroken ? <span className="chip chip-bad">金鑰無法解開</span> : !p.hasKey ? <span className="chip chip-mute">未設定金鑰</span> : null;
+  const open = models.filter(modelOn).length;
 
   return (
     <section className="card flex flex-col gap-4 p-5" aria-label={p.name}>
@@ -163,15 +185,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
           <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !p.hasKey} onClick={() => act("test", "")}>
             測試連線
           </button>
-          {p.enabled ? (
-            <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => act("disable", `${p.name} 已停用。`, { title: `停用 ${p.name}？`, body: "它的所有模型會立刻無法呼叫。", confirmLabel: "停用", danger: true })}>
-              停用
-            </button>
-          ) : (
-            <button type="button" className="btn btn-sm" disabled={busy || !p.hasKey} onClick={() => act("enable", `${p.name} 已啟用。`)}>
-              啟用
-            </button>
-          )}
+          <Switch checked={providerOn} label="啟用" ariaLabel={`啟用 ${p.name}`} disabled={!providerOn && !p.hasKey} onChange={(next) => void toggleProvider(next)} />
         </div>
       </div>
 
@@ -208,7 +222,6 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
               <div className="min-w-0 flex-[1_1_300px]">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="break-all font-mono text-[13px]">{m.id}</span>
-                  {m.enabled ? <span className="chip chip-ok">開放</span> : <span className="chip chip-mute">未開放</span>}
                 </div>
                 <div className="mt-1 text-[13px] text-mut">
                   {m.prices.map((t) => (
@@ -223,13 +236,11 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
                   {m.note && <div className="text-xs">{m.note}</div>}
                 </div>
               </div>
-              <div className="flex gap-2">
+              <div className="flex items-center gap-3">
                 <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditing(editing === m.id ? null : m.id)}>
                   {editing === m.id ? "取消" : "編輯"}
                 </button>
-                <button type="button" className={`btn btn-sm ${m.enabled ? "btn-danger" : ""}`} disabled={busy} onClick={() => toggleModel(m)}>
-                  {m.enabled ? "停用" : "開放"}
-                </button>
+                <Switch checked={modelOn(m)} label="開放" ariaLabel={`開放 ${m.id}`} onChange={(next) => void toggleModel(m, next)} />
               </div>
             </div>
             {editing === m.id && <ModelForm providerId={p.id} model={m} busy={busy} onSubmit={(body) => run(async () => (await post("/api/admin/models", { action: "update", id: m.id, ...body }), setEditing(null), `${m.id} 已更新。`))} />}
