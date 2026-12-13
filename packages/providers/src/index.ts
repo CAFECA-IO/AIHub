@@ -7,3 +7,4 @@ export * from "./knowledge";
 export * from "./capabilities";
 export * from "./interop";
 export * from "./responses";
+export * from "./finish";

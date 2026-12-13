@@ -197,6 +197,11 @@ export const requests = pgTable(
     /** 上游回傳的訊息代號，供對帳與除錯 */
     upstreamId: text("upstream_id"),
     errorCode: text("error_code"),
+    /**
+     * 模型怎麼結束這次回應（只有完成的請求才有）：stop、length（輸出上限用完）、tool_calls、content_filter，
+     * 以及 empty（正常結束卻沒有任何文字或工具呼叫）、length_empty（上限被思考用完，沒有輸出任何內容）。
+     */
+    finishReason: text("finish_reason"),
     createdAt: createdAt(),
     completedAt: timestamp("completed_at", { withTimezone: true }),
   },

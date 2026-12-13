@@ -93,6 +93,11 @@ export default async function Usage({ searchParams }: { searchParams: Promise<Re
 
         <Section title="請求紀錄" right={<span className="text-xs text-mut">{summary.requests === 0 ? "沒有符合的請求" : `第 ${num(first)}–${num(first + rows.length - 1)} 筆，共 ${num(summary.requests)} 筆`}</span>}>
           <DataTable columns={REQUEST_COLUMNS} empty="這段期間沒有符合條件的請求。" rows={rows.map(requestRow)} />
+          {summary.abnormal > 0 && (
+            <p className="m-0 text-xs text-mut">
+              這段期間有 {num(summary.abnormal)} 筆請求完成但結束異常。「空回應」是模型正常結束卻沒有寫出內容，常發生在工具結果之後，可補一則 user 訊息請它繼續；「已截斷」「上限用完、沒有內容」是輸出達到 max_tokens，請提高上限或接續回應。這些請求照實際用量計費。
+            </p>
+          )}
           {totalPages > 1 && (
             <div className="flex justify-end gap-2">
               {page > 1 && (

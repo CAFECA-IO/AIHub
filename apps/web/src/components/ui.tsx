@@ -28,8 +28,12 @@ export function Kpi({ label, value, sub }: { label: string; value: ReactNode; su
   );
 }
 
-export function Chip({ kind = "mute", children }: { kind?: "ok" | "warn" | "bad" | "mute" | "acc"; children: ReactNode }) {
-  return <span className={`chip chip-${kind}`}>{children}</span>;
+export function Chip({ kind = "mute", title, children }: { kind?: "ok" | "warn" | "bad" | "mute" | "acc"; title?: string; children: ReactNode }) {
+  return (
+    <span className={`chip chip-${kind}`} title={title}>
+      {children}
+    </span>
+  );
 }
 
 export function Section({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {

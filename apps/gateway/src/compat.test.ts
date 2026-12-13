@@ -353,3 +353,19 @@ describe("OpenAI 的模型帶工具：改走 Responses API", () => {
     expect(h.calls[0]!.url).toBe("https://openai.test/v1/chat/completions");
   });
 });
+
+describe("結束原因（OpenAI 相容與 Responses）", () => {
+  it("非串流：Chat Completions 的空內容記為 empty；Responses 的工具呼叫記為 tool_calls", async () => {
+    const h = harness({ entry: GROK, upstream: () => Response.json({ ...COMPLETION, choices: [{ index: 0, message: { role: "assistant", content: "" }, finish_reason: "stop" }] }) });
+    await h.post(ask({ model: "xai/grok-test" }));
+    expect(h.finished[0]!.finishReason).toBe("empty");
+    const r = harness({ upstream: () => Response.json({ id: "r", status: "completed", output: [{ type: "function_call", call_id: "c", name: "f", arguments: "{}" }], usage: { input_tokens: 1, output_tokens: 1 } }) });
+    await r.post(ask({ tools: [{ type: "function", function: { name: "f" } }] }));
+    expect(r.finished[0]!.finishReason).toBe("tool_calls");
+  });
+  it("串流：被截斷記為 length", async () => {
+    const h = harness({ entry: GROK, upstream: () => sse([{ id: "c", choices: [{ index: 0, delta: { content: "he" } }] }, { id: "c", choices: [{ index: 0, delta: {}, finish_reason: "length" }], usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 } }]) });
+    await (await h.post(ask({ model: "xai/grok-test", stream: true }))).text();
+    expect(h.finished[0]!.finishReason).toBe("length");
+  });
+});

@@ -292,3 +292,14 @@ describe("上游錯誤的對應", () => {
     expect(m.message).toContain("models/gemini-x is not found");
   });
 });
+
+describe("結束原因（Chat Completions）", () => {
+  it("Anthropic 非串流的空回應記為 empty；串流的正常文字記為 stop", async () => {
+    const h = harness({ upstream: () => Response.json({ id: "m", content: [{ type: "thinking", thinking: "", signature: "S" }], stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 12 } }) });
+    await h.post(ask());
+    expect(h.finished[0]!.finishReason).toBe("empty");
+    const s = harness({ upstream: () => sse(STREAM) });
+    await (await s.post(ask({ stream: true }))).text();
+    expect(s.finished[0]!.finishReason).toBe("stop");
+  });
+});

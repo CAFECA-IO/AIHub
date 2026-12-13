@@ -8,7 +8,9 @@ import {
   newStreamState,
   sseData,
   toAnthropicRequest,
+  chatMessageFlags,
   chatRecord,
+  classifyFinish,
   CompatCollector,
   previewOf,
   supportedParameters,
@@ -202,7 +204,7 @@ export function createChatHandler(deps: ChatDeps) {
     if (!req.stream) {
       try {
         const done = fromAnthropicMessage((await res.json()) as Parameters<typeof fromAnthropicMessage>[0], model.id, id, created, t.toolNames);
-        await settle({ status: "ok", costMicro: computeCostMicro(model.prices, done.usage), ...usageFields(done.usage), upstreamId: done.upstreamId });
+        await settle({ status: "ok", costMicro: computeCostMicro(model.prices, done.usage), ...usageFields(done.usage), upstreamId: done.upstreamId, finishReason: classifyFinish(done.completion.choices[0].finish_reason, chatMessageFlags(done.completion.choices[0].message)) });
         captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(done.usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, knowledgeMessage(done.completion.choices[0].message)) });
         return c.json(done.completion);
       } catch {
@@ -258,7 +260,7 @@ export function createChatHandler(deps: ChatDeps) {
       }
 
       if (state.complete) {
-        await settle({ status: clientGone ? "aborted" : "ok", costMicro: computeCostMicro(model.prices, state.usage), ...usageFields(state.usage), upstreamId: state.upstreamId });
+        await settle({ status: clientGone ? "aborted" : "ok", costMicro: computeCostMicro(model.prices, state.usage), ...usageFields(state.usage), upstreamId: state.upstreamId, finishReason: classifyFinish(state.stopReason, { text: state.sawText, tools: state.sawTools }) });
         if (collector && !clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(state.usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, collector.message()) });
         await send("data: [DONE]\n\n");
         return;

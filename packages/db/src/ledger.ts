@@ -78,6 +78,8 @@ export interface FinishRequest {
   latencyMs: number;
   upstreamId?: string | null;
   errorCode?: string | null;
+  /** 見 requests.finishReason */
+  finishReason?: string | null;
 }
 
 /** 內部金鑰的請求：以金鑰為單位上鎖，檢查本月預算；不寫帳本 */
@@ -114,6 +116,7 @@ export async function finishRequest(db: Db, f: FinishRequest): Promise<boolean> 
         latencyMs: f.latencyMs,
         upstreamId: f.upstreamId ?? null,
         errorCode: f.errorCode ?? null,
+        finishReason: f.finishReason ?? null,
         completedAt: sql`now()`,
       })
       .where(and(eq(requests.id, f.requestId), eq(requests.status, "pending")))

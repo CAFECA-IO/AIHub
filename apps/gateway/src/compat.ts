@@ -6,7 +6,9 @@ import { computeCostMicro, selectTier, ZERO_USAGE, type Usage } from "@aihub/bil
 import type { FinishRequest } from "@aihub/db";
 import {
   BadRequestError,
+  chatMessageFlags,
   chatRecord,
+  classifyFinish,
   CompatCollector,
   estimateCompatUsage,
   estimateInput,
@@ -122,7 +124,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     try {
       const done = fromResponsesResult((await res.json()) as Parameters<typeof fromResponsesResult>[0], model.id, chatId, created);
       if (!done) throw new Error("no usage");
-      await settle({ status: "ok", ...charge(done.usage), upstreamId: done.upstreamId });
+      await settle({ status: "ok", ...charge(done.usage), upstreamId: done.upstreamId, finishReason: classifyFinish(done.completion.choices[0].finish_reason, chatMessageFlags(done.completion.choices[0].message)) });
       captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(done.usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, knowledgeMessage(done.completion.choices[0].message)) });
       return c.json(done.completion);
     } catch {
@@ -139,7 +141,8 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
       if (!usage || !Array.isArray(body.choices)) throw new Error("no usage");
       body.model = model.id;
       fixCompatFinishReason(body);
-      await settle({ status: "ok", ...charge(usage), upstreamId: typeof body.id === "string" ? body.id : null });
+      const first = (body.choices as { message?: Record<string, unknown>; finish_reason?: string }[])[0];
+      await settle({ status: "ok", ...charge(usage), upstreamId: typeof body.id === "string" ? body.id : null, finishReason: classifyFinish(first?.finish_reason, chatMessageFlags(first?.message)) });
       const msg = (body.choices as { message?: Record<string, unknown> }[])[0]?.message;
       if (msg) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, msg) });
       return c.json(body);
@@ -198,7 +201,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
       // 拿不到用量時：輸入用估計值，輸出以已送出的內容估算
       const usage = rs.usage ?? { ...ZERO_USAGE, inputTokens: t.estimatedInputTokens, outputTokens: Math.ceil(rs.emittedBytes / 2) };
       if (rs.finished && !rs.error && !interrupted) {
-        await settle({ status: clientGone ? "aborted" : "ok", ...charge(usage), upstreamId: rs.upstreamId, errorCode: rs.usage ? undefined : "usage_estimated" });
+        await settle({ status: clientGone ? "aborted" : "ok", ...charge(usage), upstreamId: rs.upstreamId, errorCode: rs.usage ? undefined : "usage_estimated", finishReason: classifyFinish(rs.finishReason, { text: rs.sawText, tools: rs.sawTools }) });
         if (collector && !clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, collector.message()) });
         await send("data: [DONE]\n\n");
         return;
@@ -232,7 +235,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     if (!state.error && !interrupted && state.finished) {
       // 正常結束。上游沒回報用量時（不支援 include_usage）以估算值入帳
       const usage = state.usage ?? estimateCompatUsage(state, t.estimatedInputTokens);
-      await settle({ status: clientGone ? "aborted" : "ok", ...charge(usage), upstreamId, errorCode: state.usage ? undefined : "usage_estimated" });
+      await settle({ status: clientGone ? "aborted" : "ok", ...charge(usage), upstreamId, errorCode: state.usage ? undefined : "usage_estimated", finishReason: classifyFinish(state.finishReason, { text: state.sawText, tools: state.sawToolCalls }) });
       if (collector && !clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, collector.message()) });
       await send("data: [DONE]\n\n");
       return;

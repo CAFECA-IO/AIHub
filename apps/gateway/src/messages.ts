@@ -4,7 +4,7 @@
  */
 import { computeCostMicro, promptTokens, selectTier, type Usage } from "@aihub/billing";
 import type { FinishRequest } from "@aihub/db";
-import { ANTHROPIC_VERSION, BadRequestError, estimateOutputTokens, mergeUsage, messagesRecord, NativeCollector, newStreamState, prepareNativeRequest, previewOf, sseData, trackNativeStream, webSearchRequests, type ModelInfo } from "@aihub/providers";
+import { anthropicContentFlags, ANTHROPIC_VERSION, BadRequestError, classifyFinish, estimateOutputTokens, mergeUsage, messagesRecord, NativeCollector, newStreamState, prepareNativeRequest, previewOf, sseData, trackNativeStream, webSearchRequests, type ModelInfo } from "@aihub/providers";
 import { captureKnowledge } from "./knowledge";
 import { ZERO_USAGE } from "@aihub/billing";
 import type { Context } from "hono";
@@ -134,10 +134,10 @@ export function createMessagesHandler(deps: ChatDeps) {
     if (!prepared.stream) {
       try {
         const text = await res.text();
-        const msg = JSON.parse(text) as { id?: string; usage?: Parameters<typeof mergeUsage>[1]; content?: unknown[] };
+        const msg = JSON.parse(text) as { id?: string; usage?: Parameters<typeof mergeUsage>[1]; content?: unknown[]; stop_reason?: string | null };
         if (!msg.usage) throw new Error("no usage");
         const usage = mergeUsage(ZERO_USAGE, msg.usage);
-        await settle({ status: "ok", costMicro: costOf(usage, webSearchRequests(msg.usage)), ...usageFields(usage), upstreamId: msg.id ?? null });
+        await settle({ status: "ok", costMicro: costOf(usage, webSearchRequests(msg.usage)), ...usageFields(usage), upstreamId: msg.id ?? null, finishReason: classifyFinish(msg.stop_reason, anthropicContentFlags(msg.content)) });
         captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "messages", ...usageFields(usage), preview: previewOf(prepared.body.messages), record: messagesRecord(prepared.body, model.id, Array.isArray(msg.content) ? msg.content : []) });
         return c.body(text, 200, { "content-type": "application/json" });
       } catch {
@@ -188,7 +188,7 @@ export function createMessagesHandler(deps: ChatDeps) {
       clearTimeout(timeout);
 
       if (state.complete) {
-        await settle({ status: clientGone ? "aborted" : "ok", costMicro: costOf(state.usage, state.webSearches ?? 0), ...usageFields(state.usage), upstreamId: state.upstreamId });
+        await settle({ status: clientGone ? "aborted" : "ok", costMicro: costOf(state.usage, state.webSearches ?? 0), ...usageFields(state.usage), upstreamId: state.upstreamId, finishReason: classifyFinish(state.stopReason, { text: state.sawText, tools: state.sawTools }) });
         if (collector && !clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "messages", ...usageFields(state.usage), preview: previewOf(prepared.body.messages), record: messagesRecord(prepared.body, model.id, collector.content()) });
         return;
       }

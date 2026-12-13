@@ -282,6 +282,7 @@ curl https://<專案網域>/v1/chat/completions \
 - **模型能力**（`models.capabilities`，後臺「供應商與模型」可編輯）：能不能呼叫工具、能不能強制呼叫（`any`／`required`／`auto`）、能不能平行呼叫、結構化輸出支援到哪（`json_schema`／`json_object`／`none`）、會不會思考。閘道依此降級 `tool_choice` 與 `response_format`，`/v1/models` 依此列出 `supported_parameters`。Anthropic 的設定以真實請求確認；其他供應商依官方文件預設，啟用前請以真實金鑰核對。
 - 會讓上游另外計價的選項一律回 400：`service_tier`、上游代為執行的搜尋與內建工具、語音輸出、`n > 1`。
 - 用量解析涵蓋各家的差異：快取命中的欄位（`prompt_tokens_details.cached_tokens` 或 DeepSeek 的 `prompt_cache_hit_tokens`）；有些上游的 `completion_tokens` 不含思考 token，這時以 `total_tokens` 補上。串流正常結束但上游沒回報用量時，以估算值入帳，請求紀錄的錯誤碼欄位記為 `usage_estimated`。
+- 結束原因（`requests.finish_reason`，migration 0014）：各家的 stop_reason／finish_reason／status 統一成 `stop`、`length`、`tool_calls`、`content_filter`，另外標出兩種異常：`empty`（正常結束卻沒有任何文字或工具呼叫，Claude 在工具結果之後偶爾會這樣）與 `length_empty`（輸出上限被思考用完）。請求紀錄以警告色標示「空回應」「已截斷」「上限用完、沒有內容」「拒絕回答」；後臺用量統計可篩選「完成但結束異常」並計數（`packages/providers/src/finish.ts`）。
 - 沒指定 `max_tokens` 時預設 16,000。思考 token 算在輸出與上限內，設太小回應容易被截斷。
 - 價格模型的限制：一個模型只有一張依提示長度分級的價目表。DeepSeek 分尖峰與離峰，目錄登錄的是尖峰價；Qwen 部分模型的思考模式輸出價不同，這類模型沒有放進初始目錄。
 

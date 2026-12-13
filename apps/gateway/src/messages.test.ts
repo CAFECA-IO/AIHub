@@ -216,3 +216,40 @@ describe("2026-12-13 異常回報的修正", () => {
     expect(r402.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
   });
 });
+
+describe("結束原因記到請求紀錄", () => {
+  it("非串流：只有思考、沒有文字的 end_turn 記為 empty", async () => {
+    const h = harness({ upstream: () => Response.json({ id: "m", content: [{ type: "thinking", thinking: "", signature: "S" }], stop_reason: "end_turn", usage: { input_tokens: 100, output_tokens: 12 } }) });
+    await h.post({ model: "claude-opus-5-5", max_tokens: 8000, messages: [{ role: "user", content: "x" }] });
+    expect(h.finished[0]).toMatchObject({ status: "ok", finishReason: "empty" });
+  });
+  it("非串流：正常文字記為 stop，被截斷記為 length", async () => {
+    const ok = harness({ upstream: () => Response.json({ id: "m", content: [{ type: "text", text: "hi" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }) });
+    await ok.post({ model: "claude-haiku-5-5", max_tokens: 10, messages: [{ role: "user", content: "x" }] });
+    expect(ok.finished[0]!.finishReason).toBe("stop");
+    const cut = harness({ upstream: () => Response.json({ id: "m", content: [{ type: "text", text: "hi" }], stop_reason: "max_tokens", usage: { input_tokens: 1, output_tokens: 10 } }) });
+    await cut.post({ model: "claude-haiku-5-5", max_tokens: 10, messages: [{ role: "user", content: "x" }] });
+    expect(cut.finished[0]!.finishReason).toBe("length");
+  });
+  it("串流：上限被思考用完記為 length_empty", async () => {
+    const ev = (o: unknown) => `event: x\ndata: ${JSON.stringify(o)}\n\n`;
+    const h = harness({
+      upstream: () =>
+        new Response(
+          [
+            { type: "message_start", message: { id: "m", usage: { input_tokens: 10 } } },
+            { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
+            { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "hmm" } },
+            { type: "message_delta", delta: { stop_reason: "max_tokens" }, usage: { output_tokens: 100 } },
+            { type: "message_stop" },
+          ]
+            .map(ev)
+            .join(""),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    });
+    const res = await h.post({ model: "claude-opus-5-5", max_tokens: 100, stream: true, messages: [{ role: "user", content: "x" }] });
+    await res.text();
+    expect(h.finished[0]).toMatchObject({ status: "ok", finishReason: "length_empty" });
+  });
+});

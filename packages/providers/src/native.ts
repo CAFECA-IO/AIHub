@@ -180,13 +180,19 @@ export async function trackNativeStream(events: AsyncIterable<string>, state: St
         state.usage = mergeUsage(state.usage, ev.message?.usage);
         state.webSearches = webSearchRequests(ev.message?.usage);
         break;
+      case "content_block_start":
+        if (ev.content_block?.type === "tool_use" || ev.content_block?.type === "server_tool_use") state.sawTools = true;
+        if (ev.content_block?.type === "text" && typeof ev.content_block.text === "string" && ev.content_block.text.trim() !== "") state.sawText = true;
+        break;
       case "content_block_delta": {
         const d = ev.delta ?? {};
         const piece = d.text ?? d.partial_json ?? d.thinking ?? d.signature;
         if (typeof piece === "string") state.emittedBytes += Buffer.byteLength(piece);
+        if (typeof d.text === "string" && d.text.trim() !== "") state.sawText = true;
         break;
       }
       case "message_delta":
+        if (ev.delta?.stop_reason) state.stopReason = ev.delta.stop_reason;
         state.usage = mergeUsage(state.usage, ev.usage);
         state.webSearches = Math.max(state.webSearches ?? 0, webSearchRequests(ev.usage));
         break;

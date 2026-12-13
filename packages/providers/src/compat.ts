@@ -177,10 +177,14 @@ export interface CompatStreamState {
   finished: boolean;
   /** 是否送出過工具呼叫（用來修正結束原因） */
   sawToolCalls: boolean;
+  /** 是否送出過非空白文字 */
+  sawText: boolean;
+  /** 上游的結束原因（修正後） */
+  finishReason: string | null;
   error: { type: string; message: string } | null;
 }
 
-export const newCompatStreamState = (): CompatStreamState => ({ usage: null, upstreamId: null, emittedBytes: 0, finished: false, sawToolCalls: false, error: null });
+export const newCompatStreamState = (): CompatStreamState => ({ usage: null, upstreamId: null, emittedBytes: 0, finished: false, sawToolCalls: false, sawText: false, finishReason: null, error: null });
 
 /**
  * 處理上游串流的一筆 data：更新 state，回傳要轉給呼叫端的 data（null 表示不轉發）。
@@ -218,8 +222,12 @@ export function relayCompatEvent(data: string, state: CompatStreamState, o: { mo
       state.sawToolCalls = true;
     }
     // Gemini 的串流有工具呼叫時結束原因仍是 stop；統一成 tool_calls，呼叫端才會去執行工具
+    if (typeof d.content === "string" && d.content.trim() !== "") state.sawText = true;
     if (ch?.finish_reason === "stop" && state.sawToolCalls) ch.finish_reason = "tool_calls";
-    if (ch?.finish_reason) state.finished = true;
+    if (ch?.finish_reason) {
+      state.finished = true;
+      state.finishReason = String(ch.finish_reason);
+    }
   }
 
   if ("model" in ev) ev.model = o.model;

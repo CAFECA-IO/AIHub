@@ -16,7 +16,13 @@ export interface UsageFilter {
   /** 請求來源：使用者、內部服務金鑰，或全部（預設）。指定 account 時自然只有使用者的請求。 */
   source?: "user" | "internal" | "all";
   internalKeyId?: string;
+  /** 只看「完成但結束得不正常」的請求：空回應、被截斷、被拒絕回答（見 ABNORMAL_FINISH） */
+  abnormalFinish?: boolean;
 }
+
+/** 完成但結束得不正常的結束原因；呼叫端常把這些當成「AI 沒有回答」 */
+export const ABNORMAL_FINISH = ["empty", "length_empty", "length", "content_filter"] as const;
+const abnormal = () => sql`${requests.status} in ('ok', 'aborted') and ${requests.finishReason} in (${sql.join(ABNORMAL_FINISH.map((f) => sql`${f}`), sql`, `)})`;
 
 function where(f: UsageFilter): SQL {
   const c: SQL[] = [gte(requests.createdAt, f.since)];
@@ -27,6 +33,7 @@ function where(f: UsageFilter): SQL {
   if (f.source === "user") c.push(isNotNull(requests.account));
   if (f.source === "internal") c.push(isNotNull(requests.internalKeyId));
   if (f.internalKeyId) c.push(eq(requests.internalKeyId, f.internalKeyId));
+  if (f.abnormalFinish) c.push(abnormal());
   return and(...c)!;
 }
 
@@ -34,6 +41,8 @@ export interface UsageSummary {
   costMicro: bigint;
   requests: number;
   failed: number;
+  /** 完成但結束得不正常（空回應、被截斷、被拒絕回答） */
+  abnormal: number;
   promptTokens: number;
   completionTokens: number;
   /** 成功請求的平均延遲（毫秒）；沒有成功的請求時為 null */
@@ -47,6 +56,7 @@ export async function usageSummary(db: Db, f: UsageFilter): Promise<UsageSummary
       cost: sql<string>`coalesce(sum(${requests.costMicro}), 0)::text`,
       n: sql<number>`count(*)::int`,
       failed: sql<number>`count(*) filter (where ${requests.status} = 'error')::int`,
+      abnormal: sql<number>`count(*) filter (where ${abnormal()})::int`,
       prompt: sql<string>`coalesce(sum(${requests.promptTokens}), 0)::text`,
       completion: sql<string>`coalesce(sum(${requests.completionTokens}), 0)::text`,
       latency: sql<number | null>`(avg(${requests.latencyMs}) filter (where ${requests.status} = 'ok'))::float8`,
@@ -57,6 +67,7 @@ export async function usageSummary(db: Db, f: UsageFilter): Promise<UsageSummary
     costMicro: BigInt(r?.cost ?? "0"),
     requests: r?.n ?? 0,
     failed: r?.failed ?? 0,
+    abnormal: r?.abnormal ?? 0,
     promptTokens: Number(r?.prompt ?? 0),
     completionTokens: Number(r?.completion ?? 0),
     avgLatencyMs: r?.latency === null || r?.latency === undefined ? null : Math.round(r.latency),
@@ -94,6 +105,7 @@ export async function listRequests(db: Db, f: UsageFilter, page: { limit: number
       costMicro: requests.costMicro,
       latencyMs: requests.latencyMs,
       errorCode: requests.errorCode,
+      finishReason: requests.finishReason,
     })
     .from(requests)
     .leftJoin(apiKeys, eq(apiKeys.id, requests.apiKeyId))

@@ -448,9 +448,14 @@ export interface StreamState {
   complete: boolean;
   /** 上游在串流中回報的錯誤 */
   error: { type: string; message: string } | null;
+  /** 上游的結束原因（stop_reason） */
+  stopReason: string | null;
+  /** 是否送出過非空白文字、工具呼叫（用來判斷空回應） */
+  sawText: boolean;
+  sawTools: boolean;
 }
 
-export const newStreamState = (): StreamState => ({ usage: ZERO_USAGE, upstreamId: null, emittedBytes: 0, complete: false, error: null });
+export const newStreamState = (): StreamState => ({ usage: ZERO_USAGE, upstreamId: null, emittedBytes: 0, complete: false, error: null, stopReason: null, sawText: false, sawTools: false });
 
 /**
  * Anthropic 串流事件 → OpenAI chunk。state 會隨事件更新，呼叫端在串流結束後讀取用量。
@@ -492,6 +497,7 @@ export async function* toChatChunks(
         const b = ev.content_block;
         const index = Number(ev.index);
         if (b?.type === "tool_use") {
+          state.sawTools = true;
           const n = tools.size;
           tools.set(index, { n, args: false });
           const name = String(b.name ?? "");
@@ -507,6 +513,7 @@ export async function* toChatChunks(
         const index = Number(ev.index);
         if (d?.type === "text_delta" && typeof d.text === "string" && d.text !== "") {
           state.emittedBytes += Buffer.byteLength(d.text);
+          if (d.text.trim() !== "") state.sawText = true;
           yield chunk({ content: d.text }, null);
         } else if (d?.type === "input_json_delta" && typeof d.partial_json === "string" && d.partial_json !== "") {
           const t = tools.get(index);
@@ -533,7 +540,7 @@ export async function* toChatChunks(
       }
       case "message_delta":
         state.usage = mergeUsage(state.usage, ev.usage);
-        if (ev.delta?.stop_reason) stopReason = ev.delta.stop_reason;
+        if (ev.delta?.stop_reason) stopReason = state.stopReason = ev.delta.stop_reason;
         break;
       case "message_stop":
         state.complete = true;

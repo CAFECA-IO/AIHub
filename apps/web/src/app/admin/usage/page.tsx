@@ -2,7 +2,7 @@ import { listRequests, usageByModel, usageDaily, usageSummary, usageTopAccounts,
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AccountLink, Pager, Select, one, pageOf } from "@/components/admin";
-import { STATUS } from "@/components/requests";
+import { StatusChip } from "@/components/requests";
 import { Bars, Chip, DataTable, Kpi, Mono, PageHeader, Section, compact, num, usd } from "@/components/ui";
 import { requireAdminPage } from "@/server/admin";
 import { daysAgoStart, fmtTime, monthStart } from "@/server/cluster";
@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "用量統計" };
 
 const PAGE_SIZE = 25;
 const RANGES = { "7d": "最近 7 天", "30d": "最近 30 天", month: "本月" } as const;
-const STATUSES = { ok: "完成", error: "失敗", aborted: "已中斷", pending: "進行中" } as const;
+const STATUSES = { ok: "完成", abnormal: "完成但結束異常（空回應、截斷）", error: "失敗", aborted: "已中斷", pending: "進行中" } as const;
 const SOURCES = { user: "使用者", internal: "內部服務", all: "全部" } as const;
 
 export default async function AdminUsage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -27,7 +27,7 @@ export default async function AdminUsage({ searchParams }: { searchParams: Promi
   if (modelIds.includes(one(sp, "model"))) filter.modelId = one(sp, "model");
   // 「進行中」只用來篩選下方的請求紀錄，統計數字不分狀態
   const status = one(sp, "status") in STATUSES ? (one(sp, "status") as keyof typeof STATUSES) : "";
-  const listFilter: UsageFilter = { ...filter, status: status || undefined };
+  const listFilter: UsageFilter = status === "abnormal" ? { ...filter, abnormalFinish: true } : { ...filter, status: status || undefined };
   const page = pageOf(sp.page);
 
   const [summary, daily, byModel, top, listed, rows] = await Promise.all([
@@ -64,7 +64,7 @@ export default async function AdminUsage({ searchParams }: { searchParams: Promi
         </form>
 
         <div className="flex flex-wrap gap-3">
-          <Kpi label="請求數" value={num(summary.requests)} sub={`失敗 ${num(summary.failed)} 筆`} />
+          <Kpi label="請求數" value={num(summary.requests)} sub={`失敗 ${num(summary.failed)} 筆 · 結束異常 ${num(summary.abnormal)} 筆`} />
           <Kpi label="上游成本" value={usd(summary.costMicro, 2)} sub={source === "internal" ? "由平臺負擔，不向使用者收費" : source === "all" ? "含內部服務的成本" : "與使用者的用量扣款相同"} />
           <Kpi label="輸入 token" value={compact(summary.promptTokens)} />
           <Kpi label="輸出 token" value={compact(summary.completionTokens)} />
@@ -113,10 +113,7 @@ export default async function AdminUsage({ searchParams }: { searchParams: Promi
               num(r.promptTokens),
               num(r.completionTokens),
               usd(r.costMicro),
-              <Chip key="s" kind={STATUS[r.status]?.kind ?? "mute"}>
-                {STATUS[r.status]?.label ?? r.status}
-                {r.errorCode ? ` · ${r.errorCode}` : ""}
-              </Chip>,
+              <StatusChip key="s" status={r.status} finishReason={r.finishReason} errorCode={r.errorCode} />,
             ])}
             empty="沒有符合條件的請求。"
           />

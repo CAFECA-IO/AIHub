@@ -249,9 +249,13 @@ export interface ResponsesStreamState {
   /** 收到 response.completed 或 response.incomplete */
   finished: boolean;
   error: { type: string; message: string } | null;
+  /** 轉成 Chat Completions 後的結束原因 */
+  finishReason: string | null;
+  sawText: boolean;
+  sawTools: boolean;
 }
 
-export const newResponsesStreamState = (): ResponsesStreamState => ({ usage: null, upstreamId: null, emittedBytes: 0, finished: false, error: null });
+export const newResponsesStreamState = (): ResponsesStreamState => ({ usage: null, upstreamId: null, emittedBytes: 0, finished: false, error: null, finishReason: null, sawText: false, sawTools: false });
 
 /** Responses API 的串流事件 → Chat Completions 的 chunk */
 export async function* responsesToChatChunks(
@@ -289,6 +293,7 @@ export async function* responsesToChatChunks(
       case "response.output_item.added": {
         const item = ev.item as ResponsesItem | undefined;
         if (item?.type === "function_call") {
+          state.sawTools = true;
           const n = tools.size;
           tools.set(Number(ev.output_index), n);
           state.emittedBytes += Buffer.byteLength(item.name ?? "");
@@ -306,6 +311,7 @@ export async function* responsesToChatChunks(
       case "response.output_text.delta":
         if (typeof ev.delta === "string" && ev.delta !== "") {
           state.emittedBytes += Buffer.byteLength(ev.delta);
+          if (ev.delta.trim() !== "") state.sawText = true;
           yield chunk({ content: ev.delta }, null);
         }
         break;
@@ -329,7 +335,8 @@ export async function* responsesToChatChunks(
         const r = (ev.response ?? {}) as ResponsesResult;
         state.usage = parseResponsesUsage(r.usage);
         state.finished = true;
-        yield chunk({}, finishOf(r, tools.size > 0));
+        state.finishReason = finishOf(r, tools.size > 0);
+        yield chunk({}, state.finishReason as FinishReason);
         if (o.includeUsage && state.usage) yield { id: o.id, object: "chat.completion.chunk", created: o.created, model: o.model, choices: [], usage: chatUsage(state.usage) };
         return;
       }
