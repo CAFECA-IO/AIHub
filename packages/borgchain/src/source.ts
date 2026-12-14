@@ -94,10 +94,16 @@ export class RpcDepositSource implements DepositSource {
 
   /** 一筆交易裡、由這個合約發出的入金事件（交易還沒上鏈時回傳 null） */
   async depositsInTransaction(txHash: Hex): Promise<DepositEvent[] | null> {
+    const r = await this.transaction(txHash);
+    return r === null ? null : r.events;
+  }
+
+  /** 交易的結果：還沒上鏈為 null；執行失敗（例如牌價過期、低於最低儲值）時 reverted 為真、沒有事件 */
+  async transaction(txHash: Hex): Promise<{ reverted: boolean; events: DepositEvent[] } | null> {
     try {
       const r = await this.client.getTransactionReceipt({ hash: txHash });
-      if (r.status !== "success") return [];
-      return toEvents(r.logs.filter((l) => l.address.toLowerCase() === this.contract.toLowerCase()));
+      if (r.status !== "success") return { reverted: true, events: [] };
+      return { reverted: false, events: toEvents(r.logs.filter((l) => l.address.toLowerCase() === this.contract.toLowerCase())) };
     } catch (e) {
       if ((e as { name?: string }).name === "TransactionReceiptNotFoundError") return null;
       throw e;
