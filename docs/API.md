@@ -603,28 +603,28 @@ Messages 介面使用 Anthropic 的格式：
 { "type": "error", "error": { "type": "billing_error", "message": "…" } }
 ```
 
-下表的「收費」指回應開始之前發生的錯誤；串流途中的中斷見「串流」一節。
+下表的錯誤都發生在回應開始之前，**都不收費**，預扣全數退回；串流途中的中斷另有規則，見「串流」一節。
 
-| 狀態碼 | Chat Completions 的 `code` | Chat Completions 的 `type` | Messages 的 `type` | 原因 | 收費 | 怎麼處理 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 400 | `invalid_json`、`invalid_request` | `invalid_request_error` | `invalid_request_error` | 請求不是合法的 JSON、參數錯誤，或使用了不支援的功能；`param` 指出是哪個欄位 | 否 | 依訊息修正請求 |
-| 400 | 上游的錯誤類型 | `invalid_request_error` | 上游的類型 | 上游拒絕這個請求（例如提示太長），訊息是上游的原文 | 否 | 依訊息修正請求 |
-| 401 | `invalid_api_key` | `authentication_error` | `authentication_error` | 金鑰無效、已停用，或帳號被停用 | 否 | 檢查金鑰，或建立新的 |
-| 402 | `insufficient_credits` | `insufficient_quota` | `billing_error` | 餘額不夠這次呼叫的成本上限 | 否 | 儲值（錯誤的 `deposit` 欄位指出端點），或調低 `max_tokens` |
-| 403 | `key_limit_exceeded` | `insufficient_quota` | `permission_error` | 這把金鑰達到花費上限 | 否 | 調高上限或改用其他金鑰 |
-| 403 | `budget_exceeded` | `insufficient_quota` | `permission_error` | 內部服務金鑰本月的預算不夠這次呼叫的成本上限 | 否 | 請管理者調高預算，或等下個月 |
-| 404 | `model_not_found` | `invalid_request_error` | `not_found_error` | 模型不存在或未開放 | 否 | 查看 `/v1/models` |
-| 404 | 不適用 | 不適用 | 上游的類型 | 上游找不到這個模型（Messages 介面原樣轉述） | 否 | 換一個模型 |
-| 413 | `request_too_large` | `invalid_request_error` | `request_too_large` | 請求超過大小上限：Chat Completions 20 MB、Messages 32 MB | 否 | 縮小請求，例如壓縮圖片 |
-| 429 | 上游的錯誤類型 | `rate_limit_error` | `rate_limit_error` | 上游正在限流 | 否 | 有 `Retry-After` 時等它指定的秒數，否則逐次拉長間隔重試 |
-| 502 | `upstream_unreachable` | `upstream_error` | `api_error` | 連不上上游，或上游在時限內沒有回應 | 否 | 稍後重試 |
-| 502 | `upstream_invalid_response` | `upstream_error` | `api_error` | 上游回了成功，但內容不完整 | 否 | 稍後重試 |
-| 502 | `upstream_model_not_found` | `upstream_error` | 不適用（回 404） | 上游找不到這個模型，訊息附上上游原文 | 否 | 換一個模型 |
-| 502 | 上游的錯誤類型 | `upstream_error` | `api_error` | 上游回了其他錯誤 | 否 | 稍後重試 |
-| 503 | `provider_unavailable` | `upstream_error` | `api_error` | 這個供應商在 AIHub 還沒有設定 | 否 | 換一個模型；重試沒有用 |
-| 503 | `upstream_quota_exhausted` | `upstream_error` | `api_error` | AIHub 在上游的帳戶額度用完（不是你的餘額），管理者已收到通知 | 否 | 換一個模型 |
-| 503 | 上游的錯誤類型 | `overloaded_error` | 不適用（回 529） | 上游過載 | 否 | 稍後重試 |
-| 529 | 不適用 | 不適用 | `overloaded_error` | 上游過載（Messages 介面沿用 Anthropic 的狀態碼） | 否 | 稍後重試 |
+| 狀態碼 | Chat Completions 的 `code` | Chat Completions 的 `type` | Messages 的 `type` | 原因 | 怎麼處理 |
+| --- | --- | --- | --- | --- | --- |
+| 400 | `invalid_json`、`invalid_request` | `invalid_request_error` | `invalid_request_error` | 請求不是合法的 JSON、參數錯誤，或使用了不支援的功能；`param` 指出是哪個欄位 | 依訊息修正請求 |
+| 400 | 上游的錯誤類型 | `invalid_request_error` | 上游的類型 | 上游拒絕這個請求（例如提示太長），訊息是上游的原文 | 依訊息修正請求 |
+| 401 | `invalid_api_key` | `authentication_error` | `authentication_error` | 金鑰無效、已停用，或帳號被停用 | 檢查金鑰，或建立新的 |
+| 402 | `insufficient_credits` | `insufficient_quota` | `billing_error` | 餘額不夠這次呼叫的成本上限 | 儲值（錯誤的 `deposit` 欄位指出端點），或調低 `max_tokens` |
+| 403 | `key_limit_exceeded` | `insufficient_quota` | `permission_error` | 這把金鑰達到花費上限 | 調高上限或改用其他金鑰 |
+| 403 | `budget_exceeded` | `insufficient_quota` | `permission_error` | 內部服務金鑰本月的預算不夠這次呼叫的成本上限 | 請管理者調高預算，或等下個月 |
+| 404 | `model_not_found` | `invalid_request_error` | `not_found_error` | 模型不存在或未開放 | 查看 `/v1/models` |
+| 404 | 不適用 | 不適用 | 上游的類型 | 上游找不到這個模型（Messages 介面原樣轉述） | 換一個模型 |
+| 413 | `request_too_large` | `invalid_request_error` | `request_too_large` | 請求超過大小上限：Chat Completions 20 MB、Messages 32 MB | 縮小請求，例如壓縮圖片 |
+| 429 | 上游的錯誤類型 | `rate_limit_error` | `rate_limit_error` | 上游正在限流 | 有 `Retry-After` 時等它指定的秒數，否則逐次拉長間隔重試 |
+| 502 | `upstream_unreachable` | `upstream_error` | `api_error` | 連不上上游，或上游在時限內沒有回應 | 稍後重試 |
+| 502 | `upstream_invalid_response` | `upstream_error` | `api_error` | 上游回了成功，但內容不完整 | 稍後重試 |
+| 502 | `upstream_model_not_found` | `upstream_error` | 不適用（回 404） | 上游找不到這個模型，訊息附上上游原文 | 換一個模型 |
+| 502 | 上游的錯誤類型 | `upstream_error` | `api_error` | 上游回了其他錯誤 | 稍後重試 |
+| 503 | `provider_unavailable` | `upstream_error` | `api_error` | 這個供應商在 AIHub 還沒有設定 | 換一個模型；重試沒有用 |
+| 503 | `upstream_quota_exhausted` | `upstream_error` | `api_error` | AIHub 在上游的帳戶額度用完（不是你的餘額），管理者已收到通知 | 換一個模型 |
+| 503 | 上游的錯誤類型 | `overloaded_error` | 不適用（回 529） | 上游過載 | 稍後重試 |
+| 529 | 不適用 | 不適用 | `overloaded_error` | 上游過載（Messages 介面沿用 Anthropic 的狀態碼） | 稍後重試 |
 
 - 判斷能不能重試：429、529，以及 `type` 為 `overloaded_error` 的 503 可以稍後重試；502 通常也可以。`provider_unavailable` 與 `upstream_quota_exhausted` 不會因為重試而好轉，請換模型。
 - 上游回限流或過載時，若帶有 `Retry-After` 標頭，AIHub 會原樣轉給你。AIHub 目前沒有另外設定速率限制，429 都來自上游。

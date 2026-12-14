@@ -97,9 +97,11 @@ export function renderMarkdown(md: string): { nodes: ReactNode[]; headings: Head
       i += 2;
       const rows: string[][] = [];
       while (i < lines.length && /^\|/.test(lines[i]!)) rows.push(cells(lines[i++]!));
+      // 四欄以上的表格在窄螢幕改成逐筆卡片：第一欄當標題，其餘欄以「表頭：內容」列出，不必橫向捲動
+      const stack = head.length >= 4;
       nodes.push(
-        <div key={key()} className="card overflow-x-auto">
-          <table className="tbl" style={{ minWidth: head.length > 3 ? 640 : undefined }}>
+        <div key={key()} className={`card overflow-x-auto ${stack ? "hidden md:block" : ""}`}>
+          <table className="tbl [&_th:first-child]:whitespace-nowrap" style={{ minWidth: head.length > 3 ? 640 : undefined }}>
             <thead>
               <tr>
                 {head.map((c, j) => (
@@ -121,6 +123,27 @@ export function renderMarkdown(md: string): { nodes: ReactNode[]; headings: Head
           </table>
         </div>,
       );
+      if (stack) {
+        nodes.push(
+          <ul key={key()} className="m-0 flex list-none flex-col gap-2 p-0 md:hidden">
+            {rows.map((r, ri) => (
+              <li key={ri} className="card px-3.5 py-3">
+                <p className="m-0 mb-1.5 text-xs text-mut">
+                  {inline(head[0]!)}：<span className="text-[15px] font-semibold text-ink">{inline(r[0] ?? "")}</span>
+                </p>
+                <dl className="m-0 flex flex-col gap-1.5">
+                  {head.slice(1).map((h, j) => (
+                    <div key={j} className="flex flex-col">
+                      <dt className="text-xs text-mut">{inline(h)}</dt>
+                      <dd className="m-0 break-words text-ink2">{inline(r[j + 1] ?? "")}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </li>
+            ))}
+          </ul>,
+        );
+      }
       continue;
     }
     if (/^>\s?/.test(line)) {
