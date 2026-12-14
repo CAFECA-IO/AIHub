@@ -77,6 +77,22 @@ export function limitMessage(reason: "key_limit_exceeded" | "budget_exceeded", a
 }
 
 /**
+ * 上游帳戶（AIHub 自己在上游的帳戶）額度用完。OpenAI 以 429 insufficient_quota、Gemini 以 RESOURCE_EXHAUSTED_BILLING 回報；
+ * Anthropic 以 400 invalid_request_error 加「credit balance is too low」的訊息回報，不認出來的話會被當成呼叫端的請求錯誤原樣轉述。
+ */
+export function isUpstreamQuota(status: number, kinds: readonly unknown[], message: string): boolean {
+  if (status === 402) return true;
+  if (kinds.some((v) => v === "insufficient_quota" || v === "billing_hard_limit_reached" || v === "RESOURCE_EXHAUSTED_BILLING" || v === "billing_error")) return true;
+  return /credit balance is too low/i.test(message);
+}
+
+/** 上游回限流或過載時，把它的 Retry-After 轉給呼叫端 */
+export function forwardRetryAfter(c: { header: (name: string, value: string) => void }, res: Response, status: number) {
+  const v = res.headers.get("retry-after");
+  if (v && (status === 429 || status === 503 || status === 529)) c.header("Retry-After", v);
+}
+
+/**
  * 上游錯誤 → 回給呼叫端的狀態碼與訊息。上游的認證錯誤是 AIHub 的設定問題，不把細節外洩。
  * - 上游帳戶額度用完（OpenAI 的 insufficient_quota 以 429 回報）是 AIHub 的問題，不是呼叫端該重試的限流：回 503，
  *   且錯誤碼不用 insufficient_quota（那是 AIHub 自己「帳號餘額不足」的類型）
@@ -86,8 +102,7 @@ export function mapUpstreamError(status: number, body: unknown): { status: Conte
   const e = (body as { error?: { type?: string; code?: string; message?: string } } | null)?.error;
   const message = typeof e?.message === "string" ? e.message : "Upstream provider error.";
   const upstreamType = typeof e?.type === "string" ? e.type : `http_${status}`;
-  const quota = [e?.type, e?.code].some((v) => v === "insufficient_quota" || v === "billing_hard_limit_reached" || v === "RESOURCE_EXHAUSTED_BILLING");
-  if (quota || status === 402) {
+  if (isUpstreamQuota(status, [e?.type, e?.code], message)) {
     return { status: 503, type: "upstream_error", code: "upstream_quota_exhausted", message: "The upstream provider account for this model has run out of quota. Please try another model; the AIHub operators have been notified." };
   }
   if (status === 400 || status === 413 || status === 422) return { status: status === 413 ? 413 : 400, type: "invalid_request_error", code: upstreamType, message };
@@ -136,6 +151,7 @@ export function createChatHandler(deps: ChatDeps) {
         if (affordable >= BigInt(MIN_AUTO_MAX_TOKENS)) {
           t.body.max_tokens = Number(affordable);
           reserve = reserveFor(model, t.estimatedInputTokens, t.body.max_tokens);
+          c.header("x-aihub-adjusted", "max_tokens");
         }
       }
     }
@@ -195,6 +211,7 @@ export function createChatHandler(deps: ChatDeps) {
       if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", res.status);
       else if (m.code === "upstream_quota_exhausted" || m.code === "upstream_model_not_found") console.error(`upstream ${m.code}`, model.id, res.status);
       await fail(m.code);
+      forwardRetryAfter(c, res, m.status);
       return c.json(err(m.message, m.type, m.code), m.status);
     }
 

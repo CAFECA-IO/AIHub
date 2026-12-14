@@ -1,6 +1,6 @@
 # AIHub API
 
-這份文件說明如何以 AIHub 金鑰呼叫模型，是 API 行為的單一來源：網站的「API 文件」頁由它產生，行為有變動時先改這裡。
+以一把 AIHub 金鑰呼叫七家供應商的模型。現有程式通常只要換掉 base URL 與 API key。
 
 - 服務網址：`https://aihub.caloud.tw`
 - OpenAI 相容介面的 base URL：`https://aihub.caloud.tw/v1`
@@ -28,7 +28,33 @@ curl https://aihub.caloud.tw/v1/chat/completions \
   }'
 ```
 
-金鑰只在建立時顯示一次。
+用 OpenAI SDK（Python）：
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="https://aihub.caloud.tw/v1", api_key="sk-aihub-…")
+completion = client.chat.completions.create(
+    model="anthropic/claude-sonnet-5-5",
+    messages=[{"role": "user", "content": "你好"}],
+)
+print(completion.choices[0].message.content)
+```
+
+用 OpenAI SDK（JavaScript）：
+
+```js
+import OpenAI from "openai";
+
+const client = new OpenAI({ baseURL: "https://aihub.caloud.tw/v1", apiKey: "sk-aihub-…" });
+const completion = await client.chat.completions.create({
+  model: "anthropic/claude-sonnet-5-5",
+  messages: [{ role: "user", content: "你好" }],
+});
+console.log(completion.choices[0].message.content);
+```
+
+Anthropic SDK 的用法見「Messages（Anthropic 原生）」。金鑰只在建立時顯示一次。
 
 ## 驗證
 
@@ -110,7 +136,7 @@ Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。�
 | --- | --- |
 | `model` | 必填。`/v1/models` 列出的名稱，例如 `anthropic/claude-sonnet-5-5`。不存在或未開放的模型回 404 |
 | `messages` | 必填。內容可以是字串，或文字與圖片的陣列 |
-| `max_tokens` | 輸出上限，也可以寫成 `max_completion_tokens`，兩者等同：AIHub 會改用該供應商接受的欄位名稱送出。未指定時預設 16,000；額度不夠預設值時，會自動調降到額度負擔得起的上限（低於 1,024 則回 402） |
+| `max_tokens` | 輸出上限，也可以寫成 `max_completion_tokens`，兩者等同：AIHub 會改用該供應商接受的欄位名稱送出。未指定時預設 16,000；額度不夠預設值時，會自動調降到額度負擔得起的上限，並在回應標頭加上 `x-aihub-adjusted: max_tokens`（低於 1,024 則回 402）。調降後回答可能被截斷，請檢查 `finish_reason` 是否為 `length` |
 | `stream` | 設為 `true` 以 SSE 串流回應 |
 | `stream_options` | `include_usage` 設為 `true` 時，串流結尾會多一筆用量 |
 | `stop` | 停止字串，可以是一個字串或字串陣列 |
@@ -282,8 +308,17 @@ message = client.messages.create(
 
 - 兩個介面都以 Server-Sent Events 串流。Chat Completions 以 `data: [DONE]` 結束。
 - 等待上游期間，每 15 秒會送出一行以冒號開頭的 keepalive 註解，標準的 SSE 用戶端會自動忽略。
-- **中途中斷連線仍以完整回應計費**。上游只在串流結尾回報用量，所以 AIHub 會把回應讀完再結算。
+- **你中途中斷連線，仍以完整回應計費**。上游只在串流結尾回報用量（包含看不到的思考 token），中途放棄就無從得知實際成本，所以 AIHub 會在背景把回應讀完，以確切用量結算。
+- **上游中途中斷**（連線斷掉、上游送出錯誤事件，或超過時限）時，收已知的輸入 token，加上依已送出內容估算的輸出 token。沒有收到 `data: [DONE]`（Chat Completions）或 `message_stop`（Messages），就表示回應不完整。
 - 單次呼叫的時限為 20 分鐘。
+
+上游中途中斷時，Chat Completions 會先送出一行錯誤，之後不送 `data: [DONE]`。`code` 是 `upstream_stream_interrupted`，或上游錯誤事件的類型：
+
+```
+data: {"error": {"message": "The upstream provider ended the stream unexpectedly.", "type": "upstream_error", "code": "upstream_stream_interrupted", "param": null}}
+```
+
+Messages 介面把上游的 `event: error` 原樣轉給你；連線直接斷掉時，串流會在沒有 `message_stop` 的情況下結束。
 
 每個 `/v1/*` 回應（包含錯誤回應）都帶有 `x-request-id` 標頭，回報問題時請附上。計費的請求用的是帳本裡的請求編號；在預扣前就結束的錯誤（金鑰無效、參數錯誤、額度不足等）另給一個編號，並記錄在 AIHub 的 log。
 
@@ -343,6 +378,8 @@ const { data } = await res.json(); // data.key 是 API 金鑰
 ```
 
 ## 儲值
+
+> **儲值前請先確認**：BorgChain 目前只有測試網，入金合約尚未經過外部審計；額度不可退款、不可提領。
 
 額度以 BorgChain 的原生幣 **BOLT** 儲值。入金是一筆 BorgChain 交易：呼叫入金合約的 `deposit(account, minUsdMicro)` 並附上 BOLT，合約依當下的牌價折算成美元，扣除 5% 手續費後成為額度。
 
@@ -515,7 +552,7 @@ for (;;) {
 - 用量照上游原價計費。輸出 token 包含模型的思考 token。
 - 呼叫前會以「估計的輸入加上 `max_tokens` 全部用完」預扣額度，結束後依實際用量結算、退回差額。`max_tokens` 設得很大時，餘額要夠付最壞的情況。
 - 使用提示快取時，預扣的輸入部分以最貴的快取寫入單價估算。
-- 上游回錯誤、或連不上上游時不收費。
+- 回應開始之前發生的錯誤（AIHub 拒絕請求、上游回錯誤、連不上上游）都不收費，預扣全數退回。串流開始之後的中斷照「串流」一節的規則計費。
 - 每把金鑰可以設定累計花費上限，超過後這把金鑰回 403，其他金鑰不受影響。
 - 可用額度包含兌換優惠券得到的點數（1 點等於 1 USD）。扣款時優先使用優惠點數，先到期的先用，用完才扣儲值額度；點數一過到期時間就不能再用。
 - 內部服務金鑰不扣任何帳號的額度，改以每月預算（台北時間的月份）預扣與檢查；當月用完後回 403，下個月自動恢復。其餘行為與一般金鑰相同。
@@ -566,20 +603,30 @@ Messages 介面使用 Anthropic 的格式：
 { "type": "error", "error": { "type": "billing_error", "message": "…" } }
 ```
 
-| 狀態碼 | Chat Completions 的 `code` | Messages 的 `type` | 原因 | 怎麼處理 |
-| --- | --- | --- | --- | --- |
-| 400 | `invalid_json`、`invalid_request` | `invalid_request_error` | 請求不是合法的 JSON、參數錯誤，或使用了不支援的功能 | 依訊息修正請求 |
-| 401 | `invalid_api_key` | `authentication_error` | 金鑰無效或已停用 | 檢查金鑰，或建立新的 |
-| 402 | `insufficient_credits` | `billing_error` | 餘額不夠這次呼叫的成本上限 | 儲值（錯誤的 `deposit` 欄位指出端點），或調低 `max_tokens` |
-| 403 | `key_limit_exceeded` | `permission_error` | 這把金鑰達到花費上限 | 調高上限或改用其他金鑰 |
-| 403 | `budget_exceeded` | `permission_error` | 內部服務金鑰本月的預算不夠這次呼叫的成本上限 | 請管理者調高預算，或等下個月 |
-| 404 | `model_not_found` | `not_found_error` | 模型不存在 | 查看 `/v1/models` |
-| 413 | `request_too_large` | `request_too_large` | 請求超過大小上限 | 縮小請求，例如壓縮圖片 |
-| 429 | 上游的錯誤類型 | `rate_limit_error` | 上游正在限流 | 稍後重試 |
-| 502 | `upstream_unreachable` 或上游的錯誤類型 | `api_error` | 連不上上游，或上游回錯誤 | 稍後重試；不收費 |
-| 502 | `upstream_model_not_found` | `upstream_error` | 上游找不到這個模型（訊息附上上游原文） | 換一個模型；不收費 |
-| 503 | `provider_unavailable` 或上游的錯誤類型 | `api_error` | 供應商未設定；Chat Completions 在上游過載時也回 503 | 稍後重試；不收費 |
-| 503 | `upstream_quota_exhausted` | `upstream_error` | AIHub 在上游的帳戶額度用完（不是你的餘額） | 換一個模型；不收費 |
-| 529 | 不適用 | `overloaded_error` | 上游過載（Messages 介面沿用 Anthropic 的狀態碼） | 稍後重試；不收費 |
+下表的「收費」指回應開始之前發生的錯誤；串流途中的中斷見「串流」一節。
 
-上游回的 400 類錯誤（例如訊息格式不合）會原樣轉述訊息；上游的認證錯誤屬於 AIHub 的設定問題，不會把細節轉給呼叫端。
+| 狀態碼 | Chat Completions 的 `code` | Chat Completions 的 `type` | Messages 的 `type` | 原因 | 收費 | 怎麼處理 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 400 | `invalid_json`、`invalid_request` | `invalid_request_error` | `invalid_request_error` | 請求不是合法的 JSON、參數錯誤，或使用了不支援的功能；`param` 指出是哪個欄位 | 否 | 依訊息修正請求 |
+| 400 | 上游的錯誤類型 | `invalid_request_error` | 上游的類型 | 上游拒絕這個請求（例如提示太長），訊息是上游的原文 | 否 | 依訊息修正請求 |
+| 401 | `invalid_api_key` | `authentication_error` | `authentication_error` | 金鑰無效、已停用，或帳號被停用 | 否 | 檢查金鑰，或建立新的 |
+| 402 | `insufficient_credits` | `insufficient_quota` | `billing_error` | 餘額不夠這次呼叫的成本上限 | 否 | 儲值（錯誤的 `deposit` 欄位指出端點），或調低 `max_tokens` |
+| 403 | `key_limit_exceeded` | `insufficient_quota` | `permission_error` | 這把金鑰達到花費上限 | 否 | 調高上限或改用其他金鑰 |
+| 403 | `budget_exceeded` | `insufficient_quota` | `permission_error` | 內部服務金鑰本月的預算不夠這次呼叫的成本上限 | 否 | 請管理者調高預算，或等下個月 |
+| 404 | `model_not_found` | `invalid_request_error` | `not_found_error` | 模型不存在或未開放 | 否 | 查看 `/v1/models` |
+| 404 | 不適用 | 不適用 | 上游的類型 | 上游找不到這個模型（Messages 介面原樣轉述） | 否 | 換一個模型 |
+| 413 | `request_too_large` | `invalid_request_error` | `request_too_large` | 請求超過大小上限：Chat Completions 20 MB、Messages 32 MB | 否 | 縮小請求，例如壓縮圖片 |
+| 429 | 上游的錯誤類型 | `rate_limit_error` | `rate_limit_error` | 上游正在限流 | 否 | 有 `Retry-After` 時等它指定的秒數，否則逐次拉長間隔重試 |
+| 502 | `upstream_unreachable` | `upstream_error` | `api_error` | 連不上上游，或上游在時限內沒有回應 | 否 | 稍後重試 |
+| 502 | `upstream_invalid_response` | `upstream_error` | `api_error` | 上游回了成功，但內容不完整 | 否 | 稍後重試 |
+| 502 | `upstream_model_not_found` | `upstream_error` | 不適用（回 404） | 上游找不到這個模型，訊息附上上游原文 | 否 | 換一個模型 |
+| 502 | 上游的錯誤類型 | `upstream_error` | `api_error` | 上游回了其他錯誤 | 否 | 稍後重試 |
+| 503 | `provider_unavailable` | `upstream_error` | `api_error` | 這個供應商在 AIHub 還沒有設定 | 否 | 換一個模型；重試沒有用 |
+| 503 | `upstream_quota_exhausted` | `upstream_error` | `api_error` | AIHub 在上游的帳戶額度用完（不是你的餘額），管理者已收到通知 | 否 | 換一個模型 |
+| 503 | 上游的錯誤類型 | `overloaded_error` | 不適用（回 529） | 上游過載 | 否 | 稍後重試 |
+| 529 | 不適用 | 不適用 | `overloaded_error` | 上游過載（Messages 介面沿用 Anthropic 的狀態碼） | 否 | 稍後重試 |
+
+- 判斷能不能重試：429、529，以及 `type` 為 `overloaded_error` 的 503 可以稍後重試；502 通常也可以。`provider_unavailable` 與 `upstream_quota_exhausted` 不會因為重試而好轉，請換模型。
+- 上游回限流或過載時，若帶有 `Retry-After` 標頭，AIHub 會原樣轉給你。AIHub 目前沒有另外設定速率限制，429 都來自上游。
+- 上游回的 400 類錯誤會原樣轉述訊息；上游的認證錯誤屬於 AIHub 的設定問題，不會把細節轉給呼叫端，而是回 502。
+- 開帳號與儲值端點的錯誤碼，見「代理自行開帳號」與「儲值」兩節。

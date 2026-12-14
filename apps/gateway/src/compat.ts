@@ -32,7 +32,7 @@ import type { ApiKeyInfo } from "./app";
 import type { ResolvedModel } from "./catalog";
 import { DEPOSIT_HINT } from "./accounts";
 import { captureKnowledge } from "./knowledge";
-import { err, knowledgeMessage, limitMessage, mapUpstreamError, NO_USAGE, UPSTREAM_TIMEOUT_MS, usageFields, usd, type ChatDeps } from "./chat";
+import { err, forwardRetryAfter, knowledgeMessage, limitMessage, mapUpstreamError, NO_USAGE, UPSTREAM_TIMEOUT_MS, usageFields, usd, type ChatDeps } from "./chat";
 
 const MIN_AUTO_MAX_TOKENS = 1024;
 const KEEPALIVE_MS = 15_000;
@@ -65,6 +65,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
         t.maxTokens = Number(affordable);
         t.body[t.maxTokensParam] = t.maxTokens;
         reserve = reserveFor(t.maxTokens);
+        c.header("x-aihub-adjusted", "max_tokens");
       }
     }
   }
@@ -114,6 +115,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", model.provider, res.status);
     else if (m.code === "upstream_quota_exhausted" || m.code === "upstream_model_not_found") console.error(`upstream ${m.code}`, model.id, res.status, JSON.stringify(body)?.slice(0, 500));
     await fail(m.code);
+    forwardRetryAfter(c, res, m.status);
     return c.json(err(m.message, m.type, m.code), m.status);
   }
 

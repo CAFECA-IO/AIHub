@@ -18,7 +18,7 @@ AIHub 是類似 OpenRouter 的 AI 聚合閘道：使用者以一把 AIHub API Ke
 | 收款方式 | BorgChain 上的入金合約 `AIHubDeposit`：付款時指明要入帳的 CAFECA `account`，BOLT 在同一筆交易轉入金庫；沒有每人的入金位址，後端不持有任何金鑰 |
 | 收費模式 | 仿 OpenRouter：token 照上游原價，儲值時收 5% 手續費 |
 | 儲值政策 | 依入金當下的 BOLT 牌價折算成美元額度；不可退款、不可提領；最低儲值折合 100 USD |
-| 上游 | 第一版接 OpenAI、Anthropic、Google |
+| 上游 | 七家：OpenAI、Google Gemini、DeepSeek、Qwen、Anthropic、Grok、Kimi，不接聚合服務（第一版只接 OpenAI、Anthropic、Google；擴充見 15.1） |
 | 技術棧 | TypeScript 全端（Next.js + Node 閘道 + PostgreSQL），加上 Solidity 的入金合約，單一 monorepo |
 | Git | `github.com/CAFECA-IO/AIHub`，私有 |
 | 部署 | Caloud（`CAFECA-IO/Caloud`） |
@@ -102,9 +102,10 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 
 已知限制與後續：
 
-- `/v1/chat/completions` 尚未支援工具呼叫。Claude 5.5 系列的思考恆為開啟，工具往返時必須把思考區塊原樣傳回上游，而 OpenAI 格式沒有欄位可帶；要支援需由閘道以工具呼叫代號為鍵暫存思考區塊（Redis）。需要工具時先使用原生端點。
+- `/v1/chat/completions` 的工具呼叫與結構化輸出已支援，思考簽章以 `reasoning_details` 往返（15.2）。
 - 伺服器端工具（網頁搜尋每 1,000 次 10 美元等）與伺服器端壓縮尚未計價，所以未開放。
-- `/v1/chat/completions` 不轉發取樣參數（`temperature`、`top_p`）：Claude 5.5 系列會拒絕。
+- `/v1/chat/completions` 對 Anthropic 的模型不轉發取樣參數（`temperature`、`top_p`）：Claude 5.5 系列會拒絕。其他供應商照轉。
+- 錯誤回應（2026-12-15）：上游的限流與過載轉發 `Retry-After`；上游帳戶額度用完（含 Anthropic 以 400 回報的「credit balance is too low」）兩個介面都回 503，不轉述上游原文；`/v1/chat/completions` 自動調降 `max_tokens` 時帶 `x-aihub-adjusted: max_tokens`。各狀態碼的對照以 `docs/API.md` 的「錯誤」為準。
 - 尚未做速率限制（Redis 已部署但未使用）。
 
 **待確認**：三家上游的商業條款是否允許轉售 API 存取，需逐家確認（可能要另簽協議或走雲端經銷管道）。

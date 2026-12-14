@@ -12,7 +12,7 @@ import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { ApiKeyInfo } from "./app";
-import { limitMessage, UPSTREAM_TIMEOUT_MS, type ChatDeps } from "./chat";
+import { forwardRetryAfter, isUpstreamQuota, limitMessage, UPSTREAM_TIMEOUT_MS, type ChatDeps } from "./chat";
 
 type Ctx = Context<{ Variables: { apiKey: ApiKeyInfo } }>;
 
@@ -44,6 +44,10 @@ function mapUpstreamError(status: number, body: unknown): { status: ContentfulSt
   const e = (body as { error?: { type?: string; message?: string } } | null)?.error;
   const type = typeof e?.type === "string" ? e.type : "api_error";
   const message = typeof e?.message === "string" ? e.message : "Upstream provider error.";
+  // AIHub 在上游的帳戶額度用完不是呼叫端的錯，不轉述上游原文（與 Chat Completions 一致）
+  if (isUpstreamQuota(status, [e?.type], message)) {
+    return { status: 503, type: "api_error", message: "The upstream provider account for this model has run out of quota. Please try another model; the AIHub operators have been notified." };
+  }
   if (status === 400 || status === 404 || status === 413 || status === 422) return { status, type, message };
   if (status === 429) return { status: 429, type: "rate_limit_error", message: "The upstream provider is rate limiting requests. Please retry shortly." };
   if (status === 529 || status === 503) return { status: 529 as ContentfulStatusCode, type: "overloaded_error", message: "The upstream provider is overloaded. Please retry shortly." };
@@ -127,7 +131,10 @@ export function createMessagesHandler(deps: ChatDeps) {
       const body = await res.json().catch(() => null);
       const m = mapUpstreamError(res.status, body);
       if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", res.status);
-      await fail((body as { error?: { type?: string } } | null)?.error?.type ?? `http_${res.status}`);
+      const quota = m.status === 503 && res.status !== 503;
+      if (quota) console.error("upstream upstream_quota_exhausted", model.id, res.status);
+      await fail(quota ? "upstream_quota_exhausted" : ((body as { error?: { type?: string } } | null)?.error?.type ?? `http_${res.status}`));
+      forwardRetryAfter(c, res, m.status);
       return c.json(anthropicError(m.type, m.message), m.status);
     }
 

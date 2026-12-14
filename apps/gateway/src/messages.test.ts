@@ -171,6 +171,38 @@ describe("POST /v1/messages", () => {
   });
 });
 
+describe("上游錯誤（Messages）", () => {
+  it("上游帳戶餘額不足回 503 api_error，不轉述原文，不收費", async () => {
+    for (const [status, error] of [
+      [400, { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." }],
+      [402, { type: "billing_error", message: "billing problem" }],
+    ] as const) {
+      const h = harness({ upstream: () => Response.json({ type: "error", error }, { status }) });
+      const res = await h.post(ask());
+      expect(res.status).toBe(503);
+      const body = (await res.json()) as { error: { type: string; message: string } };
+      expect(body.error.type).toBe("api_error");
+      expect(body.error.message).not.toContain(error.message);
+      expect(h.finished[0]!.costMicro).toBe(0n);
+      expect(h.finished[0]!.errorCode).toBe("upstream_quota_exhausted");
+    }
+  });
+
+  it("一般的 400 仍原樣轉述", async () => {
+    const h = harness({ upstream: () => Response.json({ type: "error", error: { type: "invalid_request_error", message: "prompt is too long" } }, { status: 400 }) });
+    const res = await h.post(ask());
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: { message: string } }).error.message).toBe("prompt is too long");
+  });
+
+  it("過載時回 529 並轉發 Retry-After", async () => {
+    const h = harness({ upstream: () => Response.json({ type: "error", error: { type: "overloaded_error", message: "busy" } }, { status: 529, headers: { "retry-after": "5" } }) });
+    const res = await h.post(ask());
+    expect(res.status).toBe(529);
+    expect(res.headers.get("retry-after")).toBe("5");
+  });
+});
+
 describe("POST /v1/messages/count_tokens", () => {
   it("只轉發與提示有關的欄位，不計費", async () => {
     const h = harness({ upstream: () => Response.json({ input_tokens: 42 }) });

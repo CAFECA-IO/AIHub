@@ -158,6 +158,29 @@ describe("POST /v1/chat/completions：非串流", () => {
     expect(sent).toBeGreaterThan(4_900);
     expect(sent).toBeLessThanOrEqual(5_000);
     expect(h.begun[0]!.reserveMicro).toBeLessThanOrEqual(50_000n);
+    expect(res.headers.get("x-aihub-adjusted")).toBe("max_tokens");
+  });
+
+  it("沒有調降時不帶 x-aihub-adjusted", async () => {
+    const res = await harness().post(ask());
+    expect(res.headers.get("x-aihub-adjusted")).toBeNull();
+  });
+
+  it("上游限流時轉發 Retry-After", async () => {
+    const h = harness({ upstream: () => Response.json({ type: "error", error: { type: "rate_limit_error", message: "slow" } }, { status: 429, headers: { "retry-after": "17" } }) });
+    const res = await h.post(ask());
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("17");
+  });
+
+  it("Anthropic 帳戶餘額不足（400 credit balance）改回 503 upstream_quota_exhausted，不轉述原文", async () => {
+    const h = harness({ upstream: () => Response.json({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }, { status: 400 }) });
+    const res = await h.post(ask());
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("upstream_quota_exhausted");
+    expect(body.error.message).not.toContain("credit balance");
+    expect(h.finished[0]!.costMicro).toBe(0n);
   });
 
   it("沒指定 max_tokens 且額度連下限都不夠時回 402", async () => {
