@@ -9,7 +9,7 @@
 ## 開始使用
 
 1. 以 CAFECA 登入主控台。
-2. 儲值：把 Solana 上的 USDC 轉到你的入金位址。
+2. 儲值。目前由管理者加值；改收 BorgChain 的 BOLT 之後的做法見「儲值」，程式可以全程以 API 完成。
 3. 建立 API 金鑰。金鑰只在建立時顯示一次。
 4. 把現有程式的 base URL 與 API key 換掉：
 
@@ -44,6 +44,9 @@ curl https://aihub.caloud.tw/v1/chat/completions \
 | `POST /v1/messages/count_tokens` | 計算一個請求的輸入 token 數 | 是 | 否 |
 | `GET /v1/models` | 可用的模型與價格 | 否 | 否 |
 | `GET /v1/key` | 金鑰資訊與帳號餘額 | 是 | 否 |
+| `GET /v1/deposit`（規劃中） | 入金資訊：鏈、合約、牌價 | 否 | 否 |
+| `POST /v1/deposit/quote`（規劃中） | 儲值報價與未簽署的交易 | 是 | 否 |
+| `GET /v1/deposits`、`GET /v1/deposits/{tx_hash}`（規劃中） | 入金紀錄與狀態 | 是 | 否 |
 
 ## 模型與價格
 
@@ -274,6 +277,163 @@ message = client.messages.create(
 - 單次呼叫的時限為 20 分鐘。
 
 每個 `/v1/*` 回應（包含錯誤回應）都帶有 `x-request-id` 標頭，回報問題時請附上。計費的請求用的是帳本裡的請求編號；在預扣前就結束的錯誤（金鑰無效、參數錯誤、額度不足等）另給一個編號，並記錄在 AIHub 的 log。
+
+## 儲值
+
+> **規劃中，尚未上線。** 目前正式站的額度由管理者手動加值。以下是改收 BorgChain 的 BOLT 之後的介面，合約位址在上線時公布於 `GET /v1/deposit`。
+
+額度以 BorgChain 的原生幣 **BOLT** 儲值。入金是一筆 BorgChain 交易：呼叫入金合約的 `deposit(account, minUsdMicro)` 並附上 BOLT，合約依當下的牌價折算成美元，扣除 5% 手續費後成為額度。
+
+- 最低儲值折合 100 USD，低於門檻的交易會失敗，BOLT 留在你的錢包。
+- 牌價（1 BOLT 折合多少美元）寫在合約裡，附有效期限；過期後入金會失敗，直到管理者更新。
+- 額度依交易裡的 `account` 入帳，不看付款的地址。任何地址都可以替任何帳號儲值。
+- 不要直接轉帳到合約位址：不帶資料的轉帳會被拒絕。
+- 額度不可退款、不可提領。
+
+整個流程不需要瀏覽器，AI 代理或程式可以自行完成。AIHub 不經手你的 BorgChain 金鑰：交易由你自己簽署、自己送到 BorgChain。
+
+| 方法與路徑 | 用途 | 需要金鑰 |
+| --- | --- | --- |
+| `GET /v1/deposit` | 入金所需的資訊：鏈、合約、牌價、最低儲值、手續費 | 否 |
+| `POST /v1/deposit/quote` | 報價，並回傳可直接簽署的交易 | 是 |
+| `GET /v1/deposits` | 這個帳號的入金紀錄 | 是 |
+| `GET /v1/deposits/{tx_hash}` | 單筆入金的狀態 | 是 |
+
+### 入金資訊
+
+`GET /v1/deposit`：
+
+```json
+{
+  "data": {
+    "asset": "BOLT",
+    "decimals": 18,
+    "chain_id": 28222,
+    "rpc_url": "https://borg-rpc.caloud.tw",
+    "explorer_url": "https://borg-explorer.caloud.tw",
+    "contract": "0x…",
+    "rate_usd_per_bolt": "2.500000",
+    "rate_valid_until": "2026-12-21T03:00:00Z",
+    "min_deposit_usd": 100,
+    "fee_percent": 5,
+    "paused": false,
+    "abi": [
+      {
+        "type": "function",
+        "name": "deposit",
+        "stateMutability": "payable",
+        "inputs": [
+          { "name": "account", "type": "address" },
+          { "name": "minUsdMicro", "type": "uint256" }
+        ],
+        "outputs": []
+      }
+    ]
+  }
+}
+```
+
+範例中的牌價是示意數字。
+
+### 報價
+
+`POST /v1/deposit/quote`，`amount_usd`（想儲值的美元金額，內扣手續費前）與 `amount_bolt`（想付的 BOLT 數量，十進位字串）擇一：
+
+```bash
+curl https://aihub.caloud.tw/v1/deposit/quote \
+  -H "Authorization: Bearer sk-aihub-…" \
+  -H "Content-Type: application/json" \
+  -d '{"amount_usd": 100}'
+```
+
+```json
+{
+  "data": {
+    "account": "0x64fdac51a74bec427e3024f8bd6cab20d3a37418",
+    "amount_bolt": "40",
+    "amount_wei": "40000000000000000000",
+    "gross_usd": 100,
+    "fee_usd": 5,
+    "credit_usd": 95,
+    "rate_usd_per_bolt": "2.500000",
+    "rate_valid_until": "2026-12-21T03:00:00Z",
+    "tx": {
+      "chainId": 28222,
+      "to": "0x…",
+      "value": "0x22b1c8c1227a00000",
+      "data": "0x…"
+    }
+  }
+}
+```
+
+- `account` 是這把金鑰所屬的帳號，已經填進 `tx.data`。
+- `tx.data` 裡的 `minUsdMicro` 依報價時的牌價填入：交易上鏈前牌價被調低時，交易會失敗而不是少拿額度。失敗後重新報價即可。
+- 報價不保留牌價，也不建立任何紀錄。實際入帳金額以交易上鏈時的牌價為準，不會低於 `gross_usd`。
+- 低於最低儲值、牌價已過期或入金暫停時回 400，`code` 分別是 `below_minimum_deposit`、`rate_expired`、`deposit_paused`。
+
+### 簽署並送出
+
+以 viem 為例（任何能簽署 EVM 交易的工具都可以）：
+
+```ts
+import { createWalletClient, defineChain, http } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+
+const AIHUB = "https://aihub.caloud.tw";
+const headers = { Authorization: `Bearer ${process.env.AIHUB_API_KEY}`, "Content-Type": "application/json" };
+
+const info = (await (await fetch(`${AIHUB}/v1/deposit`)).json()).data;
+const quote = (await (await fetch(`${AIHUB}/v1/deposit/quote`, { method: "POST", headers, body: JSON.stringify({ amount_usd: 100 }) })).json()).data;
+
+const chain = defineChain({
+  id: info.chain_id,
+  name: "BorgChain",
+  nativeCurrency: { name: "BOLT", symbol: "BOLT", decimals: 18 },
+  rpcUrls: { default: { http: [info.rpc_url] } },
+});
+const wallet = createWalletClient({ account: privateKeyToAccount(process.env.BORGCHAIN_KEY as `0x${string}`), chain, transport: http() });
+const hash = await wallet.sendTransaction({ to: quote.tx.to, value: BigInt(quote.tx.value), data: quote.tx.data });
+
+for (;;) {
+  const d = (await (await fetch(`${AIHUB}/v1/deposits/${hash}`, { headers })).json()).data;
+  if (d.status === "credited") break;
+  await new Promise((r) => setTimeout(r, 5000));
+}
+```
+
+不使用報價端點也可以：自己呼叫合約的 `deposit(account, minUsdMicro)`，`account` 填 `GET /v1/key` 回傳的 `account`，`minUsdMicro` 填你能接受的最低折算金額（micro-USD，1 USD = 1,000,000；填 0 表示不設下限）。
+
+### 入金狀態
+
+`GET /v1/deposits/{tx_hash}`：
+
+```json
+{
+  "data": {
+    "tx_hash": "0x…",
+    "status": "credited",
+    "payer": "0x…",
+    "amount_bolt": "40",
+    "rate_usd_per_bolt": "2.500000",
+    "gross_usd": 100,
+    "fee_usd": 5,
+    "credit_usd": 95,
+    "block_number": 123456,
+    "credited_at": "2026-12-14T03:21:07Z"
+  }
+}
+```
+
+| `status` | 意義 |
+| --- | --- |
+| `pending` | 交易已上鏈，等待區塊定案；額度還不能用 |
+| `credited` | 已入帳 |
+| `not_found` | 找不到這筆交易的入金事件：交易還沒上鏈、已失敗，或入帳的是別的帳號 |
+
+`GET /v1/deposits` 回傳同樣格式的清單，新的在前，支援 `limit`（預設 20，最多 100）。入帳通常在交易上鏈後一分鐘內完成。
+
+額度不足時，模型呼叫回 402，回應的 `error.deposit` 帶有目前的牌價、最低儲值與 `GET /v1/deposit` 的網址，程式可以據此自行儲值後重試。
 
 ## 計費與額度
 

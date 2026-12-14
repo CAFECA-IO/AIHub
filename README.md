@@ -4,6 +4,8 @@
 
 以單一 API Key 使用多家 AI 模型的聚合閘道（參考 OpenRouter）。以 CAFECA 數位身分登入，並以 Solana 上的 USDC 儲值使用額度。
 
+> 2026-12-14：付費方式改為 BorgChain 的原生幣 BOLT，取消 Solana 上的 USDC；AI 代理可以用純 API 自行儲值。設計已定案、尚未實作，見下方「以 BOLT 付費與 AI 代理自行儲值」與 [docs/PLAN.md](docs/PLAN.md) 第 7、16 節。本文件其餘關於 USDC 與 Solana 入金的說明是目前程式的狀態。
+
 目前進度：登入、API 金鑰、七家上游（Anthropic、OpenAI、Gemini、Grok、DeepSeek、Qwen、Kimi）的模型呼叫與計量扣款、優惠券、內部服務金鑰、管理後臺已實作；Solana 入金（只接受 USDC）已部署到 devnet。自動選擇模型是規劃中的設計；記憶、知識庫、技能、工具不在本專案的範圍，由外部專案提供。見下方「設計總覽」。完整規劃與待決事項見 [docs/PLAN.md](docs/PLAN.md)。 API 的用法見 [docs/API.md](docs/API.md)。
 
 ## 設計總覽
@@ -14,7 +16,8 @@
 | --- | --- |
 | CAFECA 登入、API 金鑰 | 已實作 |
 | 指定模型呼叫（Anthropic），OpenAI 相容與 Anthropic 原生兩種介面 | 已實作 |
-| 以 Solana 上的 USDC 付費 | 已實作（devnet） |
+| 以 Solana 上的 USDC 付費 | 已實作（devnet）；2026-12-14 決定取消 |
+| 以 BorgChain 的 BOLT 付費，AI 代理可用純 API 自行儲值 | 規劃中 |
 | 預付額度、依用量扣款 | 已實作 |
 | 不指定模型，由 AIHub 選擇 | 規劃中 |
 | 月費方案與加值服務（知識經驗：每次呼叫累積成可下載的訓練資料） | 已實作 |
@@ -73,6 +76,25 @@ curl https://<專案網域>/v1/chat/completions \
 3. chain-worker 把它歸集到金庫錢包。交易在鏈上最終確認後入帳，通常一到兩分鐘。
 
 入帳金額扣除 5% 手續費後成為可用額度。最低儲值 100 USDC，未達門檻的金額會保留在入金位址上，累積足額後一併入帳。額度不可退款、不可提領。細節見下方「Solana 入金」。
+
+### 以 BOLT 付費與 AI 代理自行儲值（規劃中）
+
+> 2026-12-14 決定：取消 USDC 與 Solana，改收 BorgChain 的原生幣 **BOLT**。這一節是定案的設計，尚未實作；上面的「付費方式」與下方的「Solana 入金」描述的是目前的程式，實作後會一併改寫。完整設計見 [docs/PLAN.md](docs/PLAN.md) 第 7 節，介面見 [docs/API.md](docs/API.md) 的「儲值」。
+
+- **一筆交易完成入金。** 呼叫 BorgChain 上的入金合約 `deposit(account, minUsdMicro)` 並附上 BOLT；合約依牌價折算成美元，BOLT 在同一筆交易轉入金庫。沒有每人的入金位址，也沒有歸集。
+- **牌價寫在合約裡。** 由管理者更新，有效期限 7 天，單次調幅上限 ±20%。入帳額度 = BOLT 數量 × 牌價 ×（1 − 5%）。
+- **規則不變。** 手續費 5%、最低儲值折合 100 USD、額度不可退款與提領；額度仍以美元計，BOLT 之後的漲跌不影響已入帳的額度。入金沒有上限，也不限帳號。
+- **後端不持有鏈上金鑰。** chain-worker 只讀取合約事件並入帳。金庫與管理者使用 CAFECA 的多人共同控制帳戶。
+
+AI 代理不需要瀏覽器就能自己儲值並使用：
+
+1. 人以 CAFECA 登入主控台，建立一把 AIHub 金鑰交給代理（只需要一次）。
+2. 代理呼叫 `POST /v1/deposit/quote` 取得報價與未簽署的交易。
+3. 代理以自己的 BorgChain 金鑰簽署，直接送到 BorgChain 的 RPC。AIHub 不經手這把金鑰。
+4. 代理以 `GET /v1/deposits/{tx_hash}` 等到 `credited`，就可以呼叫模型。
+5. 之後額度不足時，模型呼叫回 402 並附上儲值資訊，代理重複第 2 至 4 步。
+
+瀏覽器錢包（MetaMask 等）走同一個合約，由儲值頁代為組交易。
 
 ### 計費方式
 

@@ -1,24 +1,25 @@
-# AIHub 規劃草案 v0.4
+# AIHub 規劃草案 v0.5
 
-> 狀態：討論中（2026-12-11）。標示「待決」的項目尚未定案。
+> 狀態：討論中（2026-12-14）。標示「待決」的項目尚未定案。
+> v0.5 變更：取消收取 USDC、USDT 等穩定幣與 Solana 入金，改收 BorgChain 的原生幣 BOLT（第 7 節重寫：入金合約、牌價、純 API 的入金讓 AI 代理自行儲值、金庫與管理者使用 CAFECA 的帳戶機制；新增第 16 節實作批次；第 1、2、3、6、8、9、10、11、12、13 節連帶修改）。入金合約與後端尚未實作，repo 內現有的入金程式仍是 Solana 版。
 > v0.4 變更：只接受 USDC；新增第 14 節設計提案（自動選擇模型）；計費維持預付額度（保證金加每 30 日結算已取消，見 14.1）；AIHub 只保留模型集成與計費，記憶、知識庫、技能、工具切割為外部專案（14.3）。
 > v0.3 變更：不要求實名、排除 AI 子錢包、手續費 5%、多簽建議、repo 定案、部署於 Caloud。
 
 ## 1. 產品定位
 
-AIHub 是類似 OpenRouter 的 AI 聚合閘道：使用者以一把 AIHub API Key 呼叫多家 AI 模型，以 CAFECA 數位身分登入，並以 Solana 鏈上的 USDC 儲值使用額度，按實際用量扣款。
+AIHub 是類似 OpenRouter 的 AI 聚合閘道：使用者以一把 AIHub API Key 呼叫多家 AI 模型，以 CAFECA 數位身分登入，並以 BorgChain 的原生幣 BOLT 儲值使用額度，按實際用量扣款。
 
 ## 2. 已確認的決策
 
 | 項目 | 決策 |
 | --- | --- |
 | 登入 | Sign in with CAFECA（EIP-712 `SignIn` + ERC-1271 驗證），帳號主鍵為身分合約地址 `account`；不要求實名；AI 子錢包不可登入 |
-| 儲值幣別／鏈 | 只接受 USDC；Solana（第一版僅此一條）。原規劃含 USDT，2026-11-24 決定不支援 |
-| 收款方式 | 每位使用者專屬入金位址，由自寫 Solana 程式的 PDA 衍生，無每人私鑰 |
+| 儲值幣別／鏈 | 只接受 BorgChain 的原生幣 BOLT（18 位小數）。2026-12-14 決定取消 USDC、USDT 等穩定幣與 Solana |
+| 收款方式 | BorgChain 上的入金合約 `AIHubDeposit`：付款時指明要入帳的 CAFECA `account`，BOLT 在同一筆交易轉入金庫；沒有每人的入金位址，後端不持有任何金鑰 |
 | 收費模式 | 仿 OpenRouter：token 照上游原價，儲值時收 5% 手續費 |
-| 儲值政策 | 穩定幣 1:1 美元入帳；不可退款、不可提領；最低儲值 100 USD |
+| 儲值政策 | 依入金當下的 BOLT 牌價折算成美元額度；不可退款、不可提領；最低儲值折合 100 USD |
 | 上游 | 第一版接 OpenAI、Anthropic、Google |
-| 技術棧 | TypeScript 全端（Next.js + Node 閘道 + PostgreSQL），加上 Rust／Anchor 的入金程式，單一 monorepo |
+| 技術棧 | TypeScript 全端（Next.js + Node 閘道 + PostgreSQL），加上 Solidity 的入金合約，單一 monorepo |
 | Git | `github.com/CAFECA-IO/AIHub`，私有 |
 | 部署 | Caloud（`CAFECA-IO/Caloud`） |
 
@@ -31,7 +32,7 @@ AIHub 是類似 OpenRouter 的 AI 聚合閘道：使用者以一把 AIHub API Ke
                                         ▼
                                    PostgreSQL + Redis
                                         ▲
-                chain-worker ──(監聽、送出 sweep)──▶ Solana：aihub-deposit 程式 ──▶ 金庫（多簽）
+                chain-worker ──(讀取 Deposited 事件)──▶ BorgChain：AIHubDeposit 合約 ──▶ 金庫（多簽）
 ```
 
 Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：Node 24、Next.js 16、React 19、Tailwind 4、viem。
@@ -40,8 +41,8 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 | --- | --- |
 | `apps/web` | Next.js 主控台：登入、API Key 管理、儲值頁、用量與帳單 |
 | `apps/gateway` | 對外 API：驗 Key、路由、串流轉發、計量扣款 |
-| `apps/chain-worker` | Solana 入金監聽、送出歸集交易、依事件入帳 |
-| `programs/aihub-deposit` | Solana 鏈上程式（Anchor）：入金金庫 PDA 與歸集 |
+| `apps/chain-worker` | BorgChain 入金：讀取入金合約的事件並入帳，不送交易 |
+| `contracts/` | BorgChain 上的入金合約 `AIHubDeposit`（Solidity）。取代 `programs/aihub-deposit`（Solana，待移除） |
 | `packages/db` | Schema 與 migration（Drizzle） |
 | `packages/providers` | 三家上游的轉接器與模型／價格表 |
 | `packages/billing` | 帳本、預扣／結算邏輯 |
@@ -61,7 +62,7 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 - 帳號主鍵用 `account`（身分合約地址），換裝置或恢復後不變。`handle` 只用於顯示，不作主鍵。
 - 一律呼叫 `isValidSignature`，不自行解析簽章（CAFECA 上線前會加上 ERC-7739 包裝，格式會變）。
 - `recoveryPending` 為真時，暫停建立 API Key 等敏感操作。
-- CAFECA 身分是 Boltchain 上的 EVM 智能帳戶，與 Solana 無關。儲值時使用者可從任何 Solana 錢包或交易所轉入，額度依入金位址入帳，不看付款人。
+- CAFECA 身分是 Boltchain（chain id 8018）上的 EVM 智能帳戶；BorgChain（測試網 chain id 28222）是另一條鏈，同一個地址在 BorgChain 上不一定有合約。儲值時由付款交易指明要入帳的 `account`，額度依它入帳，不看付款人。
 
 - 不要求實名等級：登入與儲值都不檢查 `kyc_level`，也不請求任何實名資料，`claims` 只要求 `handle`。
 - AI 子錢包不可登入。因為不檢查實名，改用鏈上檢查排除：(1) 簽章前 20 bytes 的 validator 必須是 KeyringValidator（AI 子錢包的簽章來自 ChannelValidator）；(2) 帳戶必須安裝 KeyringValidator（`isModuleInstalled`，不依賴簽章格式）；(3) 有提供 ChannelManager 位址時，`parentOf(account)` 必須為零位址。前兩項所需的位址都來自錢包的 `/.well-known/cafeca-configuration`；該設定檔目前沒有公布 ChannelManager，所以第三項預設不啟用，需以 `CAFECA_CHANNEL_MANAGER` 另外提供。
@@ -93,7 +94,7 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 
 ## 6. 額度與計費
 
-- 記帳單位為 micro-USD 整數（1 USD = 1,000,000）。Solana 上的 USDC 是 6 位小數，鏈上最小單位 1:1 對應。
+- 記帳單位為 micro-USD 整數（1 USD = 1,000,000），不因改收 BOLT 而改變：上游成本、模型價格、優惠點數與月費都以美元計。BOLT 只在入金時依牌價折算一次（7.3），之後 BOLT 的漲跌不影響已入帳的額度。
 - Token 價格照上游原價，不加成。營收來自儲值手續費：入帳額度 = 入金金額 ×（1 − 費率），手續費另記一筆分錄。
 - 帳本採只增不改的分錄（deposit / fee / reserve / settle / adjust），餘額由分錄彙總，可隨時與鏈上事件對帳。
 - 請求流程：依「估計輸入 + `max_tokens`」預扣上限 → 轉發 → 依實際用量結算、退回差額。餘額不足回 402。同一帳號的並發請求以資料庫鎖排隊檢查餘額，不會超支。
@@ -103,80 +104,146 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 - 入金功能部署前，額度由管理者在主控台手動調整（`AIHUB_ADMIN_ACCOUNTS`），每次調整寫入帳本並記下操作者。
 - 額度不可退款、不可提領，需在服務條款與儲值頁明示。
 
-手續費 5%，由入金內扣：轉入 100 USD 入帳 95 USD 額度。100 USD 門檻以內扣前的入金金額計算。費率存在後端設定中，調整時只影響之後的入金。
+手續費 5%，由入金內扣：轉入折合 100 USD 的 BOLT，入帳 95 USD 額度。100 USD 門檻以內扣前的折算金額計算。費率存在後端設定中，調整時只影響之後的入金。
 
-## 7. Solana 入金程式（`aihub-deposit`）
+## 7. BorgChain 入金合約（`AIHubDeposit`）
 
-以 Anchor 1.2 撰寫，已實作並有 15 個 Rust 測試（在 LiteSVM 執行編譯後的程式）；**尚未審計**。
+> 2026-12-14 使用者決定：取消收取 USDC、USDT 等穩定幣的規劃，改收 BorgChain 的原生幣 BOLT。本節取代原本的「Solana 入金程式」。Solana 版的設計與 devnet 部署紀錄留在 git 歷史（`ec7d3a9` 的本節）；程式的移除列在第 16 節。
+> 狀態：收款方式、牌價規則、金庫與管理者的做法已於 2026-12-14 定案；尚未實作。
 
-後端不使用任何第三方 Solana JS 套件：base58、PDA 衍生、交易序列化與簽署、JSON-RPC 都在 `packages/solana` 以 Node 內建模組實作。
+### 7.1 BorgChain 與 BOLT
 
-### 帳戶
+| 項目 | 值（測試網，取自 `CAFECA-IO/Borg` 的 README 與 `docs/TESTNET.md`） |
+| --- | --- |
+| 鏈 | BorgChain：相容 EVM（Osaka），HotStuff 共識，約 6 秒一塊 |
+| chain id | 28222 |
+| 原生幣 | BOLT，18 位小數（1 BOLT = 10^18 wei）；程式與合約介面裡的名稱仍是 nanite |
+| JSON-RPC | `https://borg-rpc.caloud.tw`（只放行 `eth_*`、`net_*`、`web3_*` 等讀取方法與已簽好的交易） |
+| 區塊鏈瀏覽器 | `https://borg-explorer.caloud.tw` |
+| 狀態 | **只有測試網，主網尚未上線**。測試網的 BOLT 沒有價值，12 月已換過三次創世，隨時可能再換 |
 
-| 帳戶 | 種子 | 內容 |
+與 Solana 版相比，三件事不同，設計跟著改：
+
+1. **BOLT 不是穩定幣。** 上游帳單以美元支付，所以入金時要把 BOLT 折算成美元額度，需要一個牌價（7.3）。
+2. **BOLT 目前沒有市場價格，也不在交易所。** 使用者不會從交易所提幣，不需要「每人一個可直接轉帳的入金位址」；付款者是能送出 EVM 交易的錢包、程式或 drone。
+3. **BorgChain 是 EVM。** 入金合約以 Solidity 撰寫，後端以既有的 viem 讀取事件，不再需要自行實作的 Solana 用戶端。
+
+### 7.2 入金合約
+
+一個不可升級的合約，不替每位使用者建立任何帳戶：
+
+| 函式 | 權限 | 行為 |
 | --- | --- | --- |
-| Config | `["config"]` | 管理者、待接受的管理者、金庫錢包、待生效的金庫錢包與生效時間、唯一接受的代幣（USDC）的 mint、最低歸集金額、暫停旗標 |
-| 金庫 PDA | `["vault", account(20 bytes)]` | 沒有資料也不需要建立；只作為使用者 USDC 代幣帳戶（ATA）的擁有者 |
+| `deposit(address account, uint256 minUsdMicro) payable` | 任何人 | 以目前牌價把附帶的 BOLT 折算成 micro-USD；未暫停、牌價未過期、折算金額不低於最低儲值與 `minUsdMicro` 才成功；BOLT 在同一筆交易轉入金庫；發出 `Deposited` |
+| `setRate(uint256 usdMicroPerBolt, uint64 validUntil)` | 牌價管理者 | 更新牌價與有效期限；單次調整幅度有上限（預設 ±20%），超過要由管理者執行 |
+| `setMinDepositUsdMicro`、`setPaused`、`setRateSetter` | 管理者 | 調整最低儲值、暫停入金、指定牌價管理者 |
+| `proposeTreasury`、`applyTreasury` | 管理者 | 變更金庫位址，提出後 48 小時才能生效；可取消 |
+| `proposeAdmin`、`acceptAdmin` | 管理者／被提名者 | 兩段式移交管理權 |
 
-金庫位址由 CAFECA `account` 決定性衍生，任何人都能重算並驗證，沒有每人私鑰。
+事件：`Deposited(address indexed account, address indexed payer, uint256 amountWei, uint256 usdMicro, uint256 rate, uint256 seq)`。
 
-### 指令
+設計要點：
 
-| 指令 | 權限 | 行為 |
+- **額度依 `account` 入帳，不看付款人。** CAFECA 身分是 Boltchain（chain id 8018）上的合約帳戶，在 BorgChain 上同一個地址不一定存在，所以由付款交易指明要入帳的帳號。任何人都能替任何帳號儲值。
+- **合約不持有資金。** BOLT 在 `deposit` 內直接轉給金庫，轉帳失敗則整筆交易還原。沒有歸集（sweep）這一步。
+- **沒有 `receive()`。** 不帶資料的直接轉帳會被拒絕、BOLT 留在付款者手上，不會出現「錢進來了卻不知道記給誰」的情況。
+- **低於最低儲值的交易直接失敗。** 不再有「已到帳、待入帳」的累積狀態。
+- **入帳金額由鏈上決定。** 牌價與折算結果都寫在事件裡，後端只照事件入帳；`minUsdMicro` 讓付款者鎖定自己看到的牌價，送出後牌價被調低時交易失敗而不是少拿額度。
+- **後端沒有熱金鑰。** chain-worker 只讀事件，不送交易；原本付交易費與租金的操作金鑰取消。
+- 合約不可升級；要改規則就部署新合約，後端以「合約位址 + 起始區塊」的清單同時讀新舊合約。
+
+### 7.3 牌價（BOLT 折算美元）
+
+記帳單位維持 micro-USD（第 6 節）。折算公式：`usdMicro = amountWei × usdMicroPerBolt ÷ 10^18`（無條件捨去）；入帳額度 = `usdMicro` ×（1 − 5%）。
+
+2026-12-14 定案：
+
+- 牌價放在合約裡，由牌價管理者人工更新，每次更新都有鏈上紀錄；主控台、`/models` 頁與 `GET /v1/deposit` 顯示目前牌價與有效期限。
+- 牌價的有效期限是 7 天。過期後 `deposit` 一律失敗，所以至少每週要更新一次。
+- 單次調幅上限 ±20%，超過要由管理者執行。
+- 初始值在部署時由管理者設定。有市場價格之後，再決定是否依價格來源自動更新。
+- **入金沒有上限，也不設名單**：任何帳號、任何金額（不低於最低儲值）都照牌價入帳，測試網的 BOLT 也一樣。
+
+**牌價訂得比 BOLT 的實際價值高，就是平台在補貼。** 額度雖然不可提領，但可以拿去呼叫上游模型，那是平台要付的美元。沒有入金上限之後，牌價是唯一的控制手段；發現訂錯時由管理者暫停入金。
+
+### 7.4 付款方式
+
+入金只需要一筆 BorgChain 交易，不需要瀏覽器，也不需要 AIHub 經手金鑰。三種付款者走同一個合約：
+
+| 方式 | 做法 | 狀態 |
 | --- | --- | --- |
-| `initialize` | 程式的升級權限持有者 | 設定金庫錢包、接受的代幣（須為 6 位小數，之後不可改）、最低歸集金額；呼叫者成為管理者 |
-| `sweep(account)` | 任何人 | 餘額達門檻時，把金庫的 USDC 全額轉入金庫錢包的代幣帳戶，並以自我 CPI 發出 `Deposited { account, mint, amount }`；其他代幣一律拒絕 |
-| `close_vault_token(account)` | 管理者 | 關閉餘額為零的金庫代幣帳戶、收回租金 |
-| `set_paused`、`set_min_sweep_amount` | 管理者 | 暫停歸集、調整門檻 |
-| `propose_treasury`、`apply_treasury` | 管理者 | 變更金庫錢包，提出後 48 小時才能生效；可取消 |
-| `propose_admin`、`accept_admin` | 管理者／被提名者 | 兩段式移交管理權 |
+| AI 代理與程式（純 API） | 以 AIHub 金鑰取得報價與未簽署的交易 → 自己簽署並送到 BorgChain → 以 API 查詢入帳 → 開始呼叫模型。見下方「純 API 的入金」 | 第一版 |
+| 瀏覽器錢包（MetaMask 等，EIP-1193） | 儲值頁輸入金額 → 顯示牌價、手續費與入帳額度 → 加入 BorgChain 網路（`wallet_addEthereumChain`）→ 錢包簽署 | 第一版 |
+| CAFECA 錢包 | 使用者已經以 CAFECA 登入，在同一個錢包付款 | 取決於 CAFECA（需求已提出，見 7.6） |
 
-與原規劃的差異：
+#### 純 API 的入金
 
-- 沒有 `open_vault` 指令。金庫代幣帳戶直接用 SPL 的關聯代幣帳戶程式建立，鏈上程式少一個指令、少一塊要審計的範圍。
-- 事件改用自我 CPI（`emit_cpi!`）而不是日誌：不會被截斷，且需要只有本程式簽得出的位址，後端只要確認「交易成功、內部指令的程式是本程式」就能信任事件。
-- 主控台顯示的是 USDC 代幣帳戶的位址，而不是金庫 PDA。直接轉到代幣帳戶在各種錢包與交易所都可行；轉錯代幣會直接失敗，不會卡住資產。
-- 只接受 USDC。程式設定裡只有一個 mint，USDT 等其他代幣無法歸集。
-- 入金位址由程式 ID 衍生；換程式時 chain-worker 會自動重設金庫與事件游標。
+目標：AI 代理拿到一把 AIHub 金鑰與一把有 BOLT 的 BorgChain 金鑰後，不需要人介入就能儲值並使用。
 
-### 入帳流程
-
-1. 使用者在主控台要求入金位址 → chain-worker 在鏈上建立 USDC 代幣帳戶（操作金鑰付租金）→ 主控台顯示位址。
-2. chain-worker 每 20 秒讀取所有金庫的餘額，未達門檻的顯示為「已到帳、待入帳」。
-3. 餘額達門檻時送出 `sweep`。
-4. chain-worker 以 `getSignaturesForAddress(程式)` 取得 finalized 的交易，從內部指令解出 `Deposited` 事件後入帳（入金全額與手續費各一筆分錄），以（交易簽章, 事件位置）為唯一鍵。游標存在資料庫；遺失時會重掃全部歷史，不會重複入帳。
-5. 事件中的帳號若從未登入過，會先建立使用者，額度在對方登入後即可使用。
-
-### 尚待驗證與處理
-
-- 主流錢包與交易所是否都能直接轉到代幣帳戶位址（devnet 部署後實測）。
-- 公用 RPC 有流量限制，金庫數量多時要改用付費 RPC 或改以 webhook／Geyser 取得事件。
-- 官方 mint 位址在主網初始化時由發行方文件核對。
-- 程式上主網前需外部審計；升級權限與管理權交給多簽。
-
-### 多簽與金庫（建議）
-
-| 角色 | 建議 | 說明 |
+| 端點 | 驗證 | 用途 |
 | --- | --- | --- |
-| 金庫 | Squads 多簽，起步 2-of-3 | 三位簽署人各持一支硬體錢包，分屬不同人；團隊擴大後升為 3-of-5 |
-| 程式升級權限 | 同一個多簽，加 48 小時時間鎖 | 審計並穩定運行後考慮凍結升級 |
-| Config 管理者 | 同一個多簽 | 變更金庫位址同樣受時間鎖限制，給監控留反應時間 |
-| 操作金鑰 | chain-worker 持有的熱金鑰 | 只付交易費與租金，餘額維持少量 SOL，無資金控制權 |
+| `GET /v1/deposit` | 不需要 | 入金所需的全部資訊：chain id、RPC、合約位址、`deposit` 的 ABI、目前牌價與有效期限、最低儲值、手續費率 |
+| `POST /v1/deposit/quote` | AIHub 金鑰 | 輸入 `amount_usd` 或 `amount_bolt`，回傳 BOLT 數量、折算金額、手續費、入帳額度，以及可直接簽署的交易（`chainId`、`to`、`value`、`data`）。`account` 取自金鑰所屬的帳號，`minUsdMicro` 依目前牌價填入 |
+| `GET /v1/deposits`、`GET /v1/deposits/{tx_hash}` | AIHub 金鑰 | 這個帳號的入金紀錄與單筆狀態：`pending`（已上鏈、等待定案）、`credited`、`not_found` |
+| `GET /v1/key` | AIHub 金鑰 | 既有端點，查餘額 |
 
-金庫的穩定幣需定期換成法幣支付上游帳單，出金流程（由誰發起、經哪個交易所、帳務如何認列）需與財務另訂。
+- AIHub 不代簽也不代送：代理自己以 `eth_sendRawTransaction` 把交易送到 BorgChain 的 RPC。AIHub 金鑰外洩也動不到代理的 BOLT。
+- 不使用報價端點也能入金：直接呼叫合約的 `deposit(account, minUsdMicro)`，`account` 填 `GET /v1/key` 回傳的帳號。報價端點只是省去自己組交易。
+- 額度不足的 402 回應加上 `deposit` 欄位（目前牌價、最低儲值、`GET /v1/deposit` 的網址），代理遇到 402 時知道下一步。
+- 這些端點不呼叫上游、不扣額度；`GET /v1/deposit` 可快取，報價與查詢依金鑰限流。
+- 文件：`docs/API.md` 的「儲值」一節（含 curl 與 viem 的完整範例）與 README 的「付費方式」。
 
-**待決**：三位簽署人名單。
+**待決：代理能否自己開帳號。** 目前帳號只能由人以 CAFECA 登入建立，金鑰也要在主控台建立一次，之後代理才能全程自理。若要讓代理連這一步都不需要人，得新增「以 BorgChain 金鑰簽章登入、帳號就是該地址」的途徑，這會改動第 4 節「只接受 CAFECA 身分、AI 子錢包不可登入」的決定。
+
+### 7.5 入帳流程
+
+1. chain-worker 以 `eth_getLogs` 依區塊範圍讀取入金合約的 `Deposited` 事件，只處理已定案的區塊。
+2. 每筆事件入帳一次：帳本記一筆入金（事件的 `usdMicro`）與一筆 5% 手續費；入金紀錄另存 BOLT 數量、牌價、付款者、交易雜湊與區塊高度。以（chain id, 合約位址, 交易雜湊, log 位置）為唯一鍵，重掃不會重複入帳。
+3. 事件中的帳號若從未登入過，先建立使用者，額度在對方登入後即可使用。
+4. 游標存在資料庫，並記下游標所在區塊的雜湊。每輪先比對雜湊；不一致代表鏈換了創世或重組，chain-worker 停止入帳並通知管理者，不自動處理。已入帳的額度不受影響。
+5. 尚未定案的事件先記為 `pending`，供主控台與 `GET /v1/deposits` 顯示，不計入額度。
+
+### 7.6 金庫與管理權
+
+2026-12-14 定案：**金庫與管理者使用 CAFECA 的帳戶機制**，AIHub 不自己撰寫或部署多簽合約。
+
+| 角色 | 做法 | 說明 |
+| --- | --- | --- |
+| 金庫 | CAFECA 在 BorgChain 上的多人共同控制帳戶，3 選 2 | 接收所有入金的 BOLT |
+| 管理者 | 同一個帳戶（或另一個同樣 3 選 2 的帳戶） | 變更金庫位址受 48 小時時間鎖限制 |
+| 牌價管理者 | 營運人員的單人 CAFECA 身分；CAFECA 能提供限定函式的工作階段金鑰時改用它 | 只能在 ±20% 內調整牌價，管理者可隨時撤換 |
+
+對 CAFECA 的需求已整理成文件「AIHub 對 CAFECA 的需求：BorgChain 上的金庫與管理者」（<https://claude.ai/artifact/VBMQXpKGhjdDnPjNZMJUji>），由使用者向 CAFECA 提出。CAFECA 回覆之前，測試網上的金庫與管理者先用使用者自己保管的單一金鑰（keystore，不放在 Caloud），之後以合約的變更流程移交。
+
+金庫的 BOLT 如何使用或變現與 AIHub 系統無關，系統不提供出金功能，成本與收入頁也不追蹤變現。
+
+### 7.7 風險與上線前提
+
+- **BorgChain 主網尚未上線。** 在那之前只有測試網；主網上線後重新部署合約。
+- **測試網的 BOLT 也會照牌價換成真實的上游用量**（使用者決定不設上限與名單）。平台的損失上限由牌價與「誰拿得到測試網的 BOLT」決定。
+- **使用者要先有 BOLT。** 目前取得 BOLT 的方式只有在 Borg 生態裡賺取（驗證者、Locutus、drone 的委託與雇用）。
+- **牌價要每週更新。** 忘記更新時入金全部失敗，需要監控與提醒（到期前 48 小時通知管理者）。
+- **測試網會換創世。** 每次換創世都要重新部署合約、更新後端設定，CAFECA 的帳戶也要重建。
+- **金庫與管理者取決於 CAFECA** 是否能在 BorgChain 上提供多人共同控制的帳戶。
+- **合約上主網前需要外部審計。**
+
+### 7.8 尚待驗證
+
+- 公開 RPC 是否支援 `finalized` 區塊標籤；不支援時改用「落後最新區塊 N 塊」，N 依 HotStuff 的定案方式決定。
+- 公開 RPC 的 `eth_getLogs` 區塊範圍上限與流量限制，以及是否放行 `eth_sendRawTransaction`、`eth_estimateGas`（代理與瀏覽器錢包都需要）。
+- 合約轉 BOLT 給 CAFECA 帳戶時的 gas 用量。
+- MetaMask 加入 BorgChain 後送出合約呼叫的實際流程（手續費估算、顯示的單位）。
 
 ## 8. 資料模型（初稿）
 
-`users`（主鍵為 CAFECA `account`）、`sessions`、`auth_nonces`、`api_keys`、`vaults`（入金位址與待入帳餘額）、`deposits`、`chain_state`（事件游標與鏈上設定快照）、`ledger_entries`、`requests`（每次呼叫的模型、token 數、預扣額、成本、延遲、狀態）。
+`users`（主鍵為 CAFECA `account`）、`sessions`、`auth_nonces`、`api_keys`、`deposits`（每筆入金的 BOLT 數量、牌價、折算金額、付款者與交易）、`chain_state`（各入金合約的事件游標、游標區塊的雜湊與合約設定快照）；`vaults` 是 Solana 版的入金位址，改收 BOLT 後停用、`ledger_entries`、`requests`（每次呼叫的模型、token 數、預扣額、成本、延遲、狀態）。
 
 ## 9. 安全與法遵
 
-- 上游金鑰以主金鑰加密保存；chain-worker 的操作金鑰只有付費用途，資金控制權在多簽。
+- 上游金鑰以主金鑰加密保存；入金合約把 BOLT 直接轉入多簽金庫，後端不持有任何鏈上金鑰。
 - 濫用防護：每 Key／每帳號速率限制、單次請求成本上限、異常用量告警。
 - 目前不保存請求與回應內容，只存計量中繼資料。使用者訂閱月費方案並開啟知識經驗後，會保存其成功呼叫的輸入與輸出（14.5），需要靜態加密、刪除保證並納入備份。
-- 法遵：收取穩定幣作為服務對價，可能涉及台灣虛擬資產服務相關規範、洗錢防制與稅務認列，需由法務／會計確認（本文件不構成法律意見）。目前決定不要求實名，法務若認定需要客戶審查，可改為儲值時要求 CAFECA 鏈上實名等級，登入流程不必重做。
+- 法遵：收取自家生態的原生幣 BOLT 作為服務對價，並以平台訂定的牌價折算，可能涉及台灣虛擬資產服務相關規範、洗錢防制與稅務認列（收入認列的時點與金額、持有 BOLT 的評價），需由法務／會計確認（本文件不構成法律意見）。目前決定不要求實名，法務若認定需要客戶審查，可改為儲值時要求 CAFECA 鏈上實名等級，登入流程不必重做。
 
 ## 10. 里程碑
 
@@ -185,13 +252,15 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 | M0 | Monorepo 骨架、CI、Dockerfile、`.caloud/` 設定、DB schema、在 Caloud 部署出一個空殼服務 |
 | M1 | Sign in with CAFECA（Boltchain 測試網）、API Key 管理 |
 | M2 | 閘道：一家上游的 chat completions + 串流、計量與扣款（先以手動加值測試） |
-| M3 | `aihub-deposit` 程式與 chain-worker（已完成）；只接受 USDC 的版本已部署到 devnet，並以測試帳號跑通配址、入金、歸集、入帳；主控台與真實錢包的實測待辦 |
+| M3 | 入金。Solana 版（`aihub-deposit` 程式與 chain-worker，只接受 USDC）已完成並在 devnet 驗證，2026-12-14 決定取消；改為 BorgChain 的 BOLT 入金，分批實作見第 16 節 |
 | M4 | 主控台：餘額、儲值頁、用量報表；補齊另外兩家上游 |
-| M5 | 程式審計、主網部署、監控、對帳報表、壓測 |
+| M5 | 入金合約審計、BorgChain 主網部署（取決於主網時程）、監控、對帳報表、壓測 |
 
 ## 11. 未來可評估
 
-CAFECA 已有支出通道（ChannelValidator）與 x402 商家購買流程。日後可評估讓使用者或 AI 代理直接以 CAFECA 支出通道支付 AIHub 用量，作為 Solana 儲值以外的第二條付款路徑。
+CAFECA 已有支出通道（ChannelValidator）與 x402 商家購買流程。日後可評估讓使用者或 AI 代理直接以 CAFECA 支出通道支付 AIHub 用量，作為 BOLT 儲值以外的第二條付款路徑。
+
+改收 BOLT 之後，AI 代理與 Borg 的 drone 可以用純 API 自行儲值（7.4）。更進一步的做法：drone 以 BOLT 向 Locutus 買推論時用的是鏈上的付款通道。日後可評估讓 drone 以同樣的付款通道按次支付 AIHub，不必先儲值。
 
 ## 12. 部署（Caloud）
 
@@ -203,13 +272,13 @@ AIHub 以 Caloud「專案」的方式部署：Caloud 經 GitHub App 取得儲存
 | 允許 `build`（限儲存庫內路徑）；`ports` 會被移除 | 三個服務以同一份 `Dockerfile` 的不同 `target` 建置，以 `expose` 標示 port |
 | 每個專案只有一個對外服務 | 對外服務為 `web:3000`；`/v1/*` 由 web 以串流方式轉發到 gateway |
 | 附加資料庫密碼以 `${CALOUD_DB_PASSWORD}` 由平臺產生 | Postgres 與 gateway 的連線字串都引用它 |
-| 用戶秘密變數只注入從儲存庫建置的服務 | 上游金鑰主金鑰、Solana 操作金鑰設為專案秘密變數 |
+| 用戶秘密變數只注入從儲存庫建置的服務 | 上游金鑰的主金鑰由平臺產生；改收 BOLT 後 chain-worker 沒有金鑰，入金合約位址等設定是一般變數 |
 | 驗證可用 `.caloud/verify.yml` 覆寫（會整個取代偵測結果） | 明列測試指令與煙霧測試路徑（`/`、`/api/healthz`、`/v1/models`、`/readyz`） |
 
 已知事項：
 
 - API 經 web 轉發是因應單一對外服務的暫行做法，多一層轉發。待決：Caloud 是否能讓 API 網域直達 gateway，或把 gateway 拆成另一個 Caloud 專案。
-- 備份：AIHub 自行排程備份。compose 內加一個備份 service，定期 `pg_dump`、加密後上傳到主機以外的物件儲存；每日一次、保留 30 天為起點，並定期演練還原。入金紀錄可由鏈上 `Deposited` 事件重建，但用量扣款紀錄只存在資料庫。
+- 備份：AIHub 自行排程備份。compose 內加一個備份 service，定期 `pg_dump`、加密後上傳到主機以外的物件儲存；每日一次、保留 30 天為起點，並定期演練還原。入金紀錄可由 BorgChain 上的 `Deposited` 事件重建（測試網換創世後，舊鏈的事件無法再讀取），但用量扣款紀錄只存在資料庫。
 - 串流：本機已驗證 SSE 經 web 轉發後仍逐筆送達；Caloud Edge 是否緩衝仍待部署後以 `/debug/sse` 實測。
 - 可用性：目前為單一主機，閘道停機即全站停機，上線前需評估可接受的停機時間。
 
@@ -217,21 +286,37 @@ AIHub 以 Caloud「專案」的方式部署：Caloud 經 GitHub App 取得儲存
 
 2026-12-11 定案（上線前執行，不擋目前的開發）：
 
-- 多簽：金庫、程式升級權限、管理權都用 3 選 2。
-- 主網前換成使用者保管金鑰的正式程式 ID，並完成外部審計。
-- RPC：devnet 維持公用節點，主網改用付費供應商。
+- 多簽：金庫與入金合約的管理權都用 3 選 2，使用 CAFECA 的帳戶機制（7.6）。
+- BorgChain 主網上線後重新部署入金合約，部署前完成外部審計。
+- RPC：測試網使用公開的 `https://borg-rpc.caloud.tw`；主網上線後改用自架的跟隨節點或專用 RPC。
 - 備份：每日一次，加密後存到 Caloud 主機以外的物件儲存，保留 30 天，每季演練還原。
 - API 維持經 web 轉發，流量成為瓶頸再拆。
 - 可用性：單一主機，先明訂不保證可用性，有付費使用者後再評估第二台。
 
 待使用者提供或執行：
 
-- 多簽三位簽署人名單，以及金庫出金流程
+- 多簽三位簽署人名單（各自要有 CAFECA 身分）
 - 備份的存放位置
-- 以 `accept-admin.ts` 接手入金程式的管理權
 - 記憶、技能、工具專案的名稱、repo 與負責人
 - 向三家上游確認是否允許轉售 API（公開上線前）
 - CAFECA 主網時程（取決於 CAFECA）
+
+改收 BOLT（2026-12-14 定案，細節在第 7 節）：
+
+- 收款方式照 7.2 的入金合約；必須支援純 API 的入金，讓 AI 代理自行儲值與使用，並寫進 API 文件與 README。
+- 牌價由管理者人工訂定與更新，有效期限 7 天，單次調幅上限 ±20%。
+- 入金沒有上限，也不設名單。
+- 金庫與管理者使用 CAFECA 的帳戶機制。
+- BOLT 如何變現與系統無關。
+- 關閉 devnet 上的兩個 Solana 程式。
+
+改收 BOLT 仍待處理：
+
+- 牌價的初始數值（部署合約時需要）
+- 代理能否不經 CAFECA 登入、以 BorgChain 金鑰自己開帳號（7.4）
+- 向 CAFECA 提出金庫與管理者的需求並取得回覆（7.6）
+- 使用者執行 `solana program close` 關閉兩個 devnet 程式
+- 向 Borg 確認：主網時程；公開 RPC 的 `finalized`、`eth_getLogs`、`eth_sendRawTransaction`（7.8）
 
 ## 14. 設計提案（v0.4，尚未實作）
 
@@ -241,7 +326,7 @@ AIHub 以 Caloud「專案」的方式部署：Caloud 經 GitHub App 取得儲存
 
 2026-12-11 曾實作保證金加每 30 日結算（等級上限、出帳、逾期扣抵），同日使用者決定取消：制度太複雜。該提交未推送、未部署，已還原。**計費維持第 6 節的預付額度**：儲值時收 5% 手續費，最低儲值 100 USD，額度不可退款、不可提領。
 
-連帶失效的事項：每期上限與等級、帳單與繳費期限、保證金退還、鏈上最低歸集金額調低（維持 100）、帳單通知。
+連帶失效的事項：每期上限與等級、帳單與繳費期限、保證金退還、鏈上最低歸集金額調低（維持 100；Solana 版的設定，已隨改收 BOLT 取消）、帳單通知。
 
 ### 14.2 自動選擇模型
 
@@ -415,3 +500,24 @@ SinoBee（CAFECA 的開源 Agent）支援的供應商是 OpenAI、Anthropic、Ge
 
 **仍待處理**：Kimi 在缺少 `reasoning_content` 時是否接受空字串、DeepSeek／Qwen 的 `json_schema` 支援程度、各家思考 token 的用量回報，都要在啟用這些供應商時以真實金鑰確認，再調整能力設定。
 
+## 16. 改收 BOLT 的實作批次（2026-12-14 規劃，尚未實作）
+
+每一批都可以單獨合併；第 1 至 3 批完成前，額度仍由管理者手動調整。
+
+| 批次 | 內容 | 驗收 |
+| --- | --- | --- |
+| 1 | 入金合約 `contracts/AIHubDeposit.sol`（solc 0.8.30，與 BorgChain 的合約同版）與測試：折算與捨去、最低儲值、`minUsdMicro`、牌價過期與調幅上限、暫停、金庫時間鎖、兩段式移交、拒絕直接轉帳、金庫拒收時還原 | 測試全過；在 BorgChain 開發鏈上部署並走完一次入金 |
+| 2 | `packages/borgchain`（以 viem 實作：ABI、事件解碼、報價計算）；chain-worker 改為只讀事件的版本（游標、區塊雜湊比對、`pending` 狀態） | 對開發鏈的整合測試：入帳、重掃不重複、換創世時停止 |
+| 3 | 資料庫 migration：`deposits` 改為通用欄位（鏈、合約、資產、原始數量、牌價、付款者、交易雜湊、log 位置、區塊高度、狀態），舊的 USDC 測試紀錄保留；`vaults` 停用；`chain_state` 的鍵改為每個合約一組 | 新舊資料庫都能套用；既有入金紀錄與帳本總額不變 |
+| 4 | 純 API 的入金：`GET /v1/deposit`、`POST /v1/deposit/quote`、`GET /v1/deposits`、`GET /v1/deposits/{tx_hash}`；402 回應加上 `deposit` 欄位；`docs/API.md` 的範例改為可實際執行 | 以一支只有 AIHub 金鑰與 BorgChain 金鑰的腳本，從報價、簽署、送出、等待入帳到呼叫模型全程走完，不開瀏覽器 |
+| 5 | 主控台：儲值頁改為「輸入金額 → 報價 → 以錢包付款 → 等待入帳」，顯示牌價與有效期限；入金紀錄顯示 BOLT 數量與牌價。後臺：入金與帳本頁顯示合約設定、牌價紀錄、牌價到期提醒與鏈上對帳；成本與收入頁的入金改列 BOLT 數量與折算金額 | 以測試網的錢包實測；手機版與深淺色都檢查 |
+| 6 | 移除 Solana：`programs/aihub-deposit`、`programs/aihub-deposit-tests`、`packages/solana`、chain-worker 的 Solana 指令碼、CI 與 Dockerfile 的相關步驟、環境變數 `AIHUB_DEPOSIT_PROGRAM`／`SOLANA_*`；README 的「Solana 入金」一節與三張示意圖改寫 | repo 內不再出現 Solana 與 USDC（歷史紀錄除外）；CI 通過 |
+| 7 | 部署到 BorgChain 測試網，Caloud 設定 `BORGCHAIN_RPC_URL`、`AIHUB_DEPOSIT_CONTRACT`、`AIHUB_DEPOSIT_START_BLOCK`；金庫與管理者先用使用者保管的金鑰，CAFECA 的帳戶就緒後移交 | 正式站以瀏覽器錢包與純 API 各入金一次並入帳 |
+
+devnet 上的兩個 Solana 程式（`7QT13oKn…QmAs`、`5ZespQcc…eMAw`）不再使用，2026-12-14 使用者決定關閉。升級權限在使用者的錢包 `8rr2…N3pq`，要由使用者執行 `solana program close`，各收回約 1.2 SOL。
+
+與既有功能的關係：
+
+- 優惠券、月費方案、內部服務金鑰、用量扣款都以美元額度計算，不受影響。
+- 儲值政策不變：手續費 5%、最低儲值折合 100 USD、不可退款、不可提領。
+- 管理者手動調整額度保留，作為入金功能上線前與異常處理的手段。
