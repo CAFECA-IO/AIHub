@@ -13,6 +13,7 @@
     "build": "pnpm -r build",
     "db:generate": "pnpm --filter @aihub/db generate",
     "db:migrate": "pnpm --filter @aihub/db migrate",
+    "contracts:build": "pnpm --filter @aihub/contracts build:contracts",
     "program:build": "cd programs/aihub-deposit && cargo-build-sbf",
     "program:test": "pnpm program:build && cd programs/aihub-deposit-tests && cargo test"
   },

@@ -42,7 +42,7 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 | `apps/web` | Next.js 主控台：登入、API Key 管理、儲值頁、用量與帳單 |
 | `apps/gateway` | 對外 API：驗 Key、路由、串流轉發、計量扣款 |
 | `apps/chain-worker` | BorgChain 入金：讀取入金合約的事件並入帳，不送交易 |
-| `contracts/` | BorgChain 上的入金合約 `AIHubDeposit`（Solidity）。取代 `programs/aihub-deposit`（Solana，待移除） |
+| `contracts/` | BorgChain 上的入金合約 `AIHubDeposit`（Solidity）、建置腳本、編譯產物與測試。取代 `programs/aihub-deposit`（Solana，待移除） |
 | `packages/db` | Schema 與 migration（Drizzle） |
 | `packages/providers` | 三家上游的轉接器與模型／價格表 |
 | `packages/billing` | 帳本、預扣／結算邏輯 |
@@ -135,8 +135,10 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 | 函式 | 權限 | 行為 |
 | --- | --- | --- |
 | `deposit(address account, uint256 minUsdMicro) payable` | 任何人 | 以目前牌價把附帶的 BOLT 折算成 micro-USD；未暫停、牌價未過期、折算金額不低於最低儲值與 `minUsdMicro` 才成功；BOLT 在同一筆交易轉入金庫；發出 `Deposited` |
-| `setRate(uint256 usdMicroPerBolt, uint64 validUntil)` | 牌價管理者 | 更新牌價與有效期限；單次調整幅度有上限（預設 ±20%），超過要由管理者執行 |
+| `setRate(uint256 usdMicroPerBolt, uint64 validUntil)` | 管理者、牌價管理者 | 更新牌價與有效期限（最長 7 天）。牌價管理者單次最多調整 ±20%，兩次改動至少相隔一天；牌價不變、只延長有效期限不受間隔限制。管理者不受這兩項限制，第一個牌價也只能由管理者設定 |
 | `setMinDepositUsdMicro`、`setPaused`、`setRateSetter` | 管理者 | 調整最低儲值、暫停入金、指定牌價管理者 |
+| `quote(amountWei)`、`depositable(amountWei)` | 任何人（唯讀） | 依目前牌價折算；現在入金是否會被接受 |
+| `forwardStray()` | 任何人 | 把被強制送進合約的 BOLT（例如自毀合約的餘額）轉給金庫，不入帳給任何帳號 |
 | `proposeTreasury`、`applyTreasury` | 管理者 | 變更金庫位址，提出後 48 小時才能生效；可取消 |
 | `proposeAdmin`、`acceptAdmin` | 管理者／被提名者 | 兩段式移交管理權 |
 
@@ -150,6 +152,9 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 - **低於最低儲值的交易直接失敗。** 不再有「已到帳、待入帳」的累積狀態。
 - **入帳金額由鏈上決定。** 牌價與折算結果都寫在事件裡，後端只照事件入帳；`minUsdMicro` 讓付款者鎖定自己看到的牌價，送出後牌價被調低時交易失敗而不是少拿額度。
 - **後端沒有熱金鑰。** chain-worker 只讀事件，不送交易；原本付交易費與租金的操作金鑰取消。
+- **牌價管理者有調整間隔。** 只限制單次幅度的話，連續呼叫就能繞過；所以兩次改動至少相隔一天（實作時加入）。牌價管理者的金鑰外洩時，每天最多把牌價推動 20%。
+- 有效期限 7 天、調幅 ±20%、間隔 1 天、金庫時間鎖 48 小時都是合約裡的常數，要改就部署新合約。
+- 建構子指定管理者、金庫、牌價管理者與最低儲值；部署者沒有任何權限。牌價在部署後由管理者設定。
 - 合約不可升級；要改規則就部署新合約，後端以「合約位址 + 起始區塊」的清單同時讀新舊合約。
 
 ### 7.3 牌價（BOLT 折算美元）
@@ -227,11 +232,24 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 - **金庫與管理者取決於 CAFECA** 是否能在 BorgChain 上提供多人共同控制的帳戶。
 - **合約上主網前需要外部審計。**
 
-### 7.8 尚待驗證
+### 7.8 驗證紀錄與尚待驗證
 
-- 公開 RPC 是否支援 `finalized` 區塊標籤；不支援時改用「落後最新區塊 N 塊」，N 依 HotStuff 的定案方式決定。
-- 公開 RPC 的 `eth_getLogs` 區塊範圍上限與流量限制，以及是否放行 `eth_sendRawTransaction`、`eth_estimateGas`（代理與瀏覽器錢包都需要）。
-- 合約轉 BOLT 給 CAFECA 帳戶時的 gas 用量。
+2026-12-14 對公開 RPC `https://borg-rpc.caloud.tw` 實測：
+
+| 項目 | 結果 |
+| --- | --- |
+| `eth_chainId` | `0x6e3e`（28222） |
+| `finalized`、`safe` 區塊標籤 | 都支援 |
+| `eth_getLogs` | 支援；單次查詢的區塊範圍上限 10,000，chain-worker 要分段讀取 |
+| `eth_estimateGas`、`eth_gasPrice` | 支援；`eth_gasPrice` 回 0.02 gwei，基本費用 0.01 gwei |
+| `eth_sendRawTransaction` | 放行（送格式錯誤的交易得到解碼錯誤，不是「方法不允許」） |
+| 跨來源請求 | `access-control-allow-origin: *`，瀏覽器可以直接呼叫 |
+
+尚待驗證：
+
+- 在 BorgChain 的開發鏈或測試網上實際部署合約並入金（合約測試目前在行程內的 EVM 執行，見 16 節第 1 批）。
+- 公開 RPC 的流量限制。
+- 合約轉 BOLT 給 CAFECA 帳戶時的 gas 用量（等 CAFECA 提供帳戶）。
 - MetaMask 加入 BorgChain 後送出合約呼叫的實際流程（手續費估算、顯示的單位）。
 
 ## 8. 資料模型（初稿）
@@ -506,7 +524,7 @@ SinoBee（CAFECA 的開源 Agent）支援的供應商是 OpenAI、Anthropic、Ge
 
 | 批次 | 內容 | 驗收 |
 | --- | --- | --- |
-| 1 | 入金合約 `contracts/AIHubDeposit.sol`（solc 0.8.30，與 BorgChain 的合約同版）與測試：折算與捨去、最低儲值、`minUsdMicro`、牌價過期與調幅上限、暫停、金庫時間鎖、兩段式移交、拒絕直接轉帳、金庫拒收時還原 | 測試全過；在 BorgChain 開發鏈上部署並走完一次入金 |
+| 1 | 入金合約 `contracts/src/AIHubDeposit.sol`（solc 0.8.30，與 BorgChain 的合約同版）與測試。**已完成（2026-12-14）**：`contracts/` 是工作區套件 `@aihub/contracts`，`build.mjs` 產生 `out/AIHubDeposit.json`（ABI 與位元組碼）與 `out/AIHubDeposit.ts`；36 個測試在行程內的 EVM（`@ethereumjs/evm`，Prague）執行，涵蓋折算與捨去、最低儲值、`minUsdMicro`、牌價過期、調幅與間隔、暫停、金庫時間鎖、兩段式移交、拒絕直接轉帳、金庫拒收時還原、合約金庫與合約管理者 | 測試全過。**尚未做**：在 BorgChain 開發鏈上部署並走完一次入金（這裡沒有 borg-chain 的執行檔），併入第 7 批 |
 | 2 | `packages/borgchain`（以 viem 實作：ABI、事件解碼、報價計算）；chain-worker 改為只讀事件的版本（游標、區塊雜湊比對、`pending` 狀態） | 對開發鏈的整合測試：入帳、重掃不重複、換創世時停止 |
 | 3 | 資料庫 migration：`deposits` 改為通用欄位（鏈、合約、資產、原始數量、牌價、付款者、交易雜湊、log 位置、區塊高度、狀態），舊的 USDC 測試紀錄保留；`vaults` 停用；`chain_state` 的鍵改為每個合約一組 | 新舊資料庫都能套用；既有入金紀錄與帳本總額不變 |
 | 4 | 純 API 的入金：`GET /v1/deposit`、`POST /v1/deposit/quote`、`GET /v1/deposits`、`GET /v1/deposits/{tx_hash}`；402 回應加上 `deposit` 欄位；`docs/API.md` 的範例改為可實際執行 | 以一支只有 AIHub 金鑰與 BorgChain 金鑰的腳本，從報價、簽署、送出、等待入帳到呼叫模型全程走完，不開瀏覽器 |

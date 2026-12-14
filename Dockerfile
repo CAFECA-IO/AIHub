@@ -14,6 +14,7 @@ COPY packages/billing/package.json packages/billing/
 COPY packages/auth/package.json packages/auth/
 COPY packages/providers/package.json packages/providers/
 COPY packages/solana/package.json packages/solana/
+COPY contracts/package.json contracts/
 RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build

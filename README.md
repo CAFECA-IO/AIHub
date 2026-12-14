@@ -186,6 +186,7 @@ AIHub 這一側為此還需要補上一項，屬於模型集成的範圍：用�
 | `programs/aihub-deposit` | Solana 鏈上程式（Anchor）：金庫 PDA 與歸集 | 已實作，未審計 |
 | `programs/aihub-deposit-tests` | 程式測試（Rust，在 LiteSVM 執行編譯後的程式） | 15 個測試 |
 | `packages/solana` | 自行實作的 Solana 用戶端（base58、PDA 衍生、交易簽署、JSON-RPC）與入金程式的指令、事件解碼；不依賴第三方 Solana 套件 | 已實作 |
+| `contracts/` | BorgChain 上的入金合約 `AIHubDeposit`（Solidity）、編譯產物（`out/`）與測試 | 已實作，未審計、未部署 |
 | `packages/db` | Drizzle schema 與 migration | 初版 schema |
 | `packages/billing` | 儲值手續費與門檻、依價格級距計算成本 | 已實作 |
 | `packages/providers` | 上游轉接：OpenAI ↔ Anthropic 轉換、Anthropic 原生直通、OpenAI 相容上游的直通與用量解析 | 已實作 |
@@ -211,6 +212,7 @@ pnpm dev              # gateway :8080、web :3000、chain-worker
 | `pnpm typecheck` | 型別檢查 |
 | `pnpm test` | 單元測試 |
 | `pnpm build` | 建置所有服務 |
+| `pnpm contracts:build` | 修改 `contracts/src/AIHubDeposit.sol` 後重新產生 `contracts/out/` |
 | `pnpm db:generate` | 修改 `packages/db/src/schema.ts` 後產生 migration |
 | `pnpm db:migrate` | 套用 migration（需要 `DATABASE_URL`） |
 
@@ -367,6 +369,22 @@ const client = new Anthropic({ apiKey: "sk-aihub-…", baseURL: "https://<專案
 5. gateway 異常中止而停在「進行中」的請求，30 分鐘後自動全額退回預扣。
 
 每筆呼叫在帳本留下兩筆分錄（預扣、結算），餘額一律由帳本加總而來。目前只記錄模型、token 數、成本與延遲。
+
+## BorgChain 入金合約
+
+改收 BOLT 的第一步（[docs/PLAN.md](docs/PLAN.md) 第 7、16 節）。合約已實作並有測試，**尚未審計、尚未部署**；後端、API 與主控台還沒有接上，目前的入金流程仍是下一節的 Solana 版。
+
+- 原始碼 `contracts/src/AIHubDeposit.sol`，以 solc 0.8.30 編譯（與 BorgChain 的合約同版），不依賴任何合約函式庫。
+- 編譯產物放在版本控管裡：`contracts/out/AIHubDeposit.json`（ABI 與位元組碼）與 `contracts/out/AIHubDeposit.ts`（TypeScript 用的 ABI）。改了合約之後執行 `pnpm contracts:build`；產物與原始碼不一致時 `pnpm test` 會失敗。
+- 測試 `contracts/test/AIHubDeposit.test.ts`（36 個）在行程內的 EVM 執行，不需要節點：`pnpm --filter @aihub/contracts test`。
+
+| 規則 | 值 |
+| --- | --- |
+| 入金 | `deposit(account, minUsdMicro)` 並附上 BOLT；折算金額 = BOLT × 牌價，無條件捨去到 micro-USD；BOLT 在同一筆交易轉給金庫 |
+| 拒絕的情況 | 暫停、牌價過期或尚未設定、低於最低儲值、低於 `minUsdMicro`、金庫拒收、不帶資料的直接轉帳 |
+| 牌價 | 有效期限最長 7 天。牌價管理者單次最多調整 ±20%，兩次改動至少相隔一天；管理者不受限 |
+| 金庫 | 變更位址要等 48 小時，可取消 |
+| 管理權 | 兩段式移交，被提名者接受後才生效 |
 
 ## Solana 入金
 
