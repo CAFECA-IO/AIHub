@@ -30,6 +30,7 @@ import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ApiKeyInfo } from "./app";
 import type { ResolvedModel } from "./catalog";
+import { DEPOSIT_HINT } from "./accounts";
 import { captureKnowledge } from "./knowledge";
 import { err, knowledgeMessage, limitMessage, mapUpstreamError, NO_USAGE, UPSTREAM_TIMEOUT_MS, usageFields, usd, type ChatDeps } from "./chat";
 
@@ -71,7 +72,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   const begun = await deps.begin({ account: key.account, apiKeyId: key.id, keyLimitMicro: key.limitMicro, modelId: model.id, provider: model.provider, stream: t.stream, reserveMicro: reserve, internal: key.internal });
   if (!begun.ok) {
     if (begun.reason !== "insufficient_balance") return c.json(err(limitMessage(begun.reason, begun.availableMicro, reserve), "insufficient_quota", begun.reason), 403);
-    return c.json(err(`Insufficient credits: this request may cost up to ${usd(reserve)} but the balance is ${usd(begun.availableMicro)}. Add credits or lower max_tokens.`, "insufficient_quota", "insufficient_credits"), 402);
+    return c.json(err(`Insufficient credits: this request may cost up to ${usd(reserve)} but the balance is ${usd(begun.availableMicro)}. Add credits or lower max_tokens.`, "insufficient_quota", "insufficient_credits", undefined, { deposit: DEPOSIT_HINT }), 402);
   }
   const requestId = begun.requestId;
   c.header("x-request-id", requestId);

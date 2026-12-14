@@ -4,14 +4,14 @@
 #     AIHUB_PUBLIC_ORIGIN   必填。對外網址；沒設定無法登入
 #     ANTHROPIC_API_KEY     選填。後臺沒有設定 Anthropic 的金鑰時沿用這個變數
 #     AIHUB_ADMIN_ACCOUNTS  選填。可手動調整額度的管理者帳號（CAFECA 身分地址，逗號分隔）
-#   入金（BorgChain 的 BOLT；前兩項都設定後 chain-worker 才會開始讀取入金，否則只待命）：
-#     AIHUB_DEPOSIT_CONTRACT     入金合約 AIHubDeposit 的位址
-#     AIHUB_DEPOSIT_START_BLOCK  合約部署所在的區塊高度；從這裡開始讀事件
-#     BORGCHAIN_RPC_URL          選填。預設 https://borg-rpc.caloud.tw（測試網）
-#     BORGCHAIN_CHAIN_ID         選填。預設 28222；RPC 回報的不同時不入帳
-#     BORGCHAIN_NETWORK          選填。testnet（預設）或 mainnet；不是 mainnet 時主控台標示為測試環境
-#     BORGCHAIN_PUBLIC_RPC_URL、BORGCHAIN_EXPLORER_URL  選填。顯示給使用者的 RPC 與區塊鏈瀏覽器
-#   chain-worker 只讀取鏈上事件，不持有任何金鑰。Solana 版留下的 AIHUB_DEPOSIT_PROGRAM、SOLANA_* 變數已不使用，可以刪除。
+#   入金（BorgChain 的 BOLT）：不需要另外設定。系統金鑰由 AIHUB_SECRET_KEY 導出，入金合約在後臺的「入金與帳本」部署。
+#   以下都是選填（web、gateway、chain-worker 共用）：
+#     BORGCHAIN_RPC_URL          預設 https://borg-rpc.caloud.tw（測試網）
+#     BORGCHAIN_CHAIN_ID         預設 28222；RPC 回報的不同時不入帳、不部署
+#     BORGCHAIN_NETWORK          testnet（預設）或 mainnet；不是 mainnet 時主控台標示為測試環境
+#     BORGCHAIN_PUBLIC_RPC_URL、BORGCHAIN_EXPLORER_URL  顯示給使用者的 RPC 與區塊鏈瀏覽器
+#     AIHUB_DEPOSIT_CONTRACT、AIHUB_DEPOSIT_START_BLOCK  兩項都設定時 chain-worker 改讀這個合約（平常不需要）
+#   Solana 版留下的 AIHUB_DEPOSIT_PROGRAM、SOLANA_* 變數已不使用，可以刪除。
 # - ${CALOUD_DB_PASSWORD} 由 Caloud 在第一次部署時產生並注入
 # - ${CALOUD_GEN_JWT_SECRET} 同樣由 Caloud 自動產生，作為 AIHUB_SECRET_KEY（上游金鑰的主金鑰）注入 web 與 gateway。
 #   後臺「供應商與模型」儲存的上游 API Key 以它加密，資料庫裡只有密文。它若改變，已存的上游金鑰會解不開，

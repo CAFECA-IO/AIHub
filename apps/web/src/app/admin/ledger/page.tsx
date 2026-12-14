@@ -2,6 +2,7 @@ import { DEPOSIT_SNAPSHOT_KEY, parseSnapshot } from "@aihub/borgchain";
 import { countLedger, depositReconciliation, listAllDeposits, listChainState, listLedger, type LedgerFilter, type LedgerType } from "@aihub/db";
 import type { Metadata } from "next";
 import { AccountLink, Dl, Pager, Select, one, pageOf } from "@/components/admin";
+import { DepositContractAdmin } from "@/components/DepositContractAdmin";
 import { depositAmount, depositTxUrl, rateUsd } from "@/components/deposit-format";
 import { LEDGER_TYPE, signedUsd } from "@/components/ledger";
 import { Chip, DataTable, Kpi, Mono, PageHeader, Section, num, usd } from "@/components/ui";
@@ -48,10 +49,11 @@ export default async function AdminLedger({ searchParams }: { searchParams: Prom
     <>
       <PageHeader title="入金與帳本" sub="鏈上入金的狀態，以及只增不改的帳本分錄。" />
       <div className="flex flex-col gap-[18px]">
+        <DepositContractAdmin />
         <div className="flex flex-wrap gap-4">
           <div className="card min-w-0 flex-[1_1_340px] p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
-              <h2 className="m-0 text-[15px] font-[650]">入金合約</h2>
+              <h2 className="m-0 text-[15px] font-[650]">入帳狀態（chain-worker）</h2>
               {!cfg ? <Chip>未設定</Chip> : cfg.halted ? <Chip kind="bad">入帳已停止</Chip> : cfg.paused ? <Chip kind="warn">已暫停</Chip> : rateExpired ? <Chip kind="bad">牌價已過期</Chip> : <Chip kind="ok">運作中</Chip>}
             </div>
             {cfg ? (
@@ -78,9 +80,9 @@ export default async function AdminLedger({ searchParams }: { searchParams: Prom
                 />
               </>
             ) : (
-              <p className="m-0 text-mut">chain-worker 尚未寫入入金合約的狀態。請確認 AIHUB_DEPOSIT_CONTRACT、AIHUB_DEPOSIT_START_BLOCK 已設定，且 RPC 連得上。</p>
+              <p className="m-0 text-mut">chain-worker 還沒有在讀取入金：先在上方部署入金合約；已部署的話，確認 chain-worker 正在執行、連得上 BorgChain 的 RPC。</p>
             )}
-            <p className="mb-0 mt-4 text-xs text-mut">更新牌價、暫停、變更金庫等操作不在後臺進行，由管理者的帳戶直接對合約送出交易。</p>
+            <p className="mb-0 mt-4 text-xs text-mut">這裡是 chain-worker 最近一輪讀到的狀態，最多落後 20 秒。</p>
           </div>
           <div className="flex min-w-0 flex-[2_1_460px] flex-col gap-4">
             <div className="flex flex-wrap gap-3">

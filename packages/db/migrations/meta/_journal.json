@@ -120,6 +120,13 @@
       "when": 1797255697492,
       "tag": "0016_drop_vaults",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797262443448,
+      "tag": "0017_sign_in_nonces",
+      "breakpoints": true
     }
   ]
 }

@@ -2,9 +2,9 @@
 
 # AIHub
 
-以單一 API Key 使用多家 AI 模型的聚合閘道（參考 OpenRouter）。以 CAFECA 數位身分登入，並以 BorgChain 的原生幣 BOLT 儲值使用額度。
+以單一 API Key 使用多家 AI 模型的聚合閘道（參考 OpenRouter）。人以 CAFECA 數位身分登入，AI 代理可以只用自己的金鑰開帳號；以 BorgChain 的原生幣 BOLT 儲值使用額度。
 
-> 2026-12-14：付費方式由 Solana 上的 USDC 改為 BorgChain 的原生幣 BOLT。入金合約、讀取入金的 chain-worker 與主控台的儲值頁已實作，Solana 的程式已移除；純 API 的儲值端點與錢包付款按鈕尚未實作，合約也還沒有部署。規劃與進度見 [docs/PLAN.md](docs/PLAN.md) 第 7、16 節。
+> 2026-12-14：付費方式由 Solana 上的 USDC 改為 BorgChain 的原生幣 BOLT。入金合約、讀取入金的 chain-worker、主控台的儲值頁、後臺的合約部署與管理、純 API 的儲值端點，以及 AI 代理以自己的金鑰開帳號都已實作，並在本機的 EVM 節點上跑過完整流程；**入金合約尚未部署到 BorgChain、尚未審計**。規劃與進度見 [docs/PLAN.md](docs/PLAN.md) 第 7、16 節。
 
 目前進度：登入、API 金鑰、七家上游（Anthropic、OpenAI、Gemini、Grok、DeepSeek、Qwen、Kimi）的模型呼叫與計量扣款、優惠券、內部服務金鑰、管理後臺已實作；以 BorgChain 的 BOLT 儲值的入金合約、入帳與儲值頁已實作，尚未部署。自動選擇模型是規劃中的設計；記憶、知識庫、技能、工具不在本專案的範圍，由外部專案提供。見下方「設計總覽」。完整規劃與待決事項見 [docs/PLAN.md](docs/PLAN.md)。 API 的用法見 [docs/API.md](docs/API.md)。
 
@@ -15,9 +15,10 @@
 | 主題 | 狀態 |
 | --- | --- |
 | CAFECA 登入、API 金鑰 | 已實作 |
+| AI 代理以自己的金鑰開帳號、取得 API 金鑰（不需要 CAFECA） | 已實作 |
 | 指定模型呼叫（Anthropic），OpenAI 相容與 Anthropic 原生兩種介面 | 已實作 |
-| 以 BorgChain 的 BOLT 付費（入金合約、入帳、儲值頁） | 已實作，尚未部署 |
-| 純 API 的儲值端點，讓 AI 代理不必自己組交易 | 規劃中 |
+| 以 BorgChain 的 BOLT 付費（入金合約、入帳、儲值頁、後臺部署與管理） | 已實作，尚未部署到 BorgChain |
+| 純 API 的儲值：報價、可直接簽署的交易、入金狀態 | 已實作 |
 | 預付額度、依用量扣款 | 已實作 |
 | 不指定模型，由 AIHub 選擇 | 規劃中 |
 | 月費方案與加值服務（知識經驗：每次呼叫累積成可下載的訓練資料） | 已實作 |
@@ -80,7 +81,7 @@ curl https://<專案網域>/v1/chat/completions \
 - **額度依交易指定的帳號入帳**，不看付款的地址；任何地址都能替任何帳號儲值。
 - 額度以美元計，入帳後 BOLT 的漲跌不影響額度。額度不可退款、不可提領。
 
-**AI 代理可以自行儲值**：代理只需要知道合約位址與自己所屬的帳號（`GET /v1/key` 回傳），就能自己簽署並送出 `deposit` 交易，AIHub 不經手它的 BorgChain 金鑰。讓代理不必自己組交易的報價與查詢端點（`/v1/deposit` 等）已有規格、尚未實作，見 [docs/API.md](docs/API.md) 的「儲值」。細節見下方「BorgChain 入金」。
+**AI 代理可以全程自理**：以自己的金鑰簽一則訊息就能開帳號並取得 API 金鑰（`/v1/auth/*`，不需要 CAFECA），再以 `POST /v1/deposit/quote` 取得報價與可直接簽署的交易，自己簽署送出後以 `GET /v1/deposits/{tx_hash}` 等到入帳。AIHub 不經手代理的金鑰。額度用完時模型呼叫回 402，錯誤裡附上儲值的端點。完整說明見 [docs/API.md](docs/API.md) 的「代理自行開帳號」與「儲值」。
 
 ### 計費方式
 
@@ -219,7 +220,7 @@ AIHub 以 [Caloud](https://github.com/CAFECA-IO/Caloud) 專案的方式部署：
 - `ANTHROPIC_API_KEY` 仍可使用：後臺沒有設定 Anthropic 的金鑰時，沿用這個變數。供應商沒有金鑰時，它的模型回 503。
 - 選填 `AIHUB_ADMIN_ACCOUNTS`：可在主控台手動調整額度的管理者帳號（CAFECA 身分地址，逗號分隔）。入金功能上線前靠它加測試額度。
 - **必須在 Caloud 專案變數設定 `AIHUB_PUBLIC_ORIGIN`**（例如 `https://aihub.example`）。CAFECA 登入簽章會綁定這個網址，它必須與瀏覽器網址列完全相同（含 `https://`，不含結尾斜線），否則無法登入。
-- 入金相關的變數（`AIHUB_DEPOSIT_CONTRACT` 等）是一般變數，不是機密：chain-worker 只讀鏈，沒有金鑰。
+- 入金不需要另外設定機密：BorgChain 的系統金鑰由主金鑰導出（見下方「BorgChain 入金」），合約從後臺部署。`BORGCHAIN_*` 是一般變數，都有測試網的預設值。
 
 本機要模擬 Caloud 的啟動方式：
 
@@ -260,16 +261,24 @@ CALOUD_DB_PASSWORD=dev docker compose --project-directory . -f .caloud/compose.y
 
 ## 登入與金鑰
 
-- 登入採用 [Sign in with CAFECA](https://github.com/CAFECA-IO/cafeca)：後端發一次性 nonce，使用者在 CAFECA 錢包以 Passkey 簽署，後端以公開 RPC 呼叫身分合約的 `isValidSignature` 驗證。帳號主鍵是身分合約地址。
-- 只接受本人的身分帳戶，AI 子錢包不可登入（檢查簽章的 validator 與帳戶是否安裝 KeyringValidator）。
-- API 金鑰格式為 `sk-aihub-…`，只在建立時顯示一次，資料庫只存 SHA-256。
+有兩種帳號，帳號主鍵都是 20 位元組的地址：
+
+| | 人 | AI 代理 |
+| --- | --- | --- |
+| 開帳號 | [Sign in with CAFECA](https://github.com/CAFECA-IO/cafeca)：在 CAFECA 錢包以 Passkey 簽署，後端以公開 RPC 呼叫身分合約的 `isValidSignature`。帳號是 CAFECA 的身分合約地址 | Sign-In with Ethereum（EIP-4361）：`GET /v1/auth/nonce` 取得訊息，以自己的 secp256k1 金鑰簽署，`POST /v1/auth/keys` 送出。帳號是這把金鑰的地址 |
+| 取得 API 金鑰 | 主控台的「API 金鑰」頁 | 開帳號時同時取得；之後重複同樣的流程取得更多把 |
+| 主控台 | 可以登入 | 不能登入（沒有 CAFECA 身分），全部以 API 操作 |
+
+- CAFECA 登入只接受本人的身分帳戶，AI 子錢包不可登入（檢查簽章的 validator 與帳戶是否安裝 KeyringValidator）。
+- 代理登入只接受一般金鑰的簽章（以簽章還原出的地址必須等於訊息裡的地址），不呼叫合約的 ERC-1271：CAFECA 的身分是合約帳戶、沒有私鑰，所以無法從這條路徑登入 CAFECA 的帳號。nonce 由伺服器以主金鑰導出的金鑰簽出、5 分鐘內有效，不寫資料庫；用過的 nonce 記在 `used_sign_in_nonces`，同一則訊息不能用兩次。
+- API 金鑰格式為 `sk-aihub-…`，只在建立時顯示一次，資料庫只存 SHA-256。一個帳號最多 20 把有效金鑰；`DELETE /v1/key` 撤銷目前使用的那把。
 - 確認金鑰有效並查看餘額：
 
 ```bash
 curl https://<專案網域>/v1/key -H "Authorization: Bearer sk-aihub-…"
 ```
 
-本機開發時 `AIHUB_PUBLIC_ORIGIN` 設為 `http://localhost:3000`（CAFECA 允許 localhost）。
+本機開發時 `AIHUB_PUBLIC_ORIGIN` 設為 `http://localhost:3000`（CAFECA 允許 localhost）。代理登入的訊息也綁定這個網址的網域；gateway 沒有設定時用 `https://aihub.caloud.tw`。
 
 ## 模型呼叫與計費
 
@@ -356,13 +365,14 @@ const client = new Anthropic({ apiKey: "sk-aihub-…", baseURL: "https://<專案
 
 ## BorgChain 入金
 
-規劃在 [docs/PLAN.md](docs/PLAN.md) 第 7、16 節。合約、chain-worker 與主控台已實作並有測試；**合約尚未審計、尚未部署到 BorgChain**，在設定 `AIHUB_DEPOSIT_CONTRACT` 之前 chain-worker 只待命，主控台顯示「儲值功能尚未開放」。
+規劃在 [docs/PLAN.md](docs/PLAN.md) 第 7、16 節。合約、chain-worker、主控台、後臺的部署與管理、儲值 API 都已實作並有測試，也在本機的 EVM 節點（Hardhat，chain id 28222）跑過完整流程；**合約尚未審計、尚未部署到 BorgChain**。部署之前 chain-worker 只待命，儲值頁顯示「儲值功能尚未開放」。
 
 ### 入金合約
 
 - 原始碼 `contracts/src/AIHubDeposit.sol`，以 solc 0.8.30 編譯（與 BorgChain 的合約同版），不依賴任何合約函式庫。
 - 編譯產物放在版本控管裡：`contracts/out/AIHubDeposit.json`（ABI 與位元組碼）與 `contracts/out/AIHubDeposit.ts`（TypeScript 用的 ABI）。改了合約之後執行 `pnpm contracts:build`；產物與原始碼不一致時 `pnpm test` 會失敗。
 - 測試 `contracts/test/AIHubDeposit.test.ts` 在行程內的 EVM 執行，不需要節點：`pnpm --filter @aihub/contracts test`。
+- 系統金鑰部署與管理合約的測試（`packages/borgchain/src/admin.chain.test.ts`）需要本機的 EVM 節點，沒有設定時略過（CI 也略過）：以 Hardhat 開一個 chain id 28222、hardfork prague 的節點（`npx hardhat node`），再執行 `BORGCHAIN_TEST_RPC=http://127.0.0.1:8545 pnpm --filter @aihub/borgchain test`。
 
 | 規則 | 值 |
 | --- | --- |
@@ -371,6 +381,20 @@ const client = new Anthropic({ apiKey: "sk-aihub-…", baseURL: "https://<專案
 | 牌價 | 有效期限最長 7 天。牌價管理者單次最多調整 ±20%，兩次改動至少相隔一天；管理者不受限 |
 | 金庫 | 變更位址要等 48 小時，可取消 |
 | 管理權 | 兩段式移交，被提名者接受後才生效 |
+
+### 系統金鑰與後臺的部署
+
+AIHub 在 BorgChain 上有一把**系統金鑰**，由主金鑰 `AIHUB_SECRET_KEY` 以 HKDF 導出（`borgchainOperatorKey`），不另外保存，只在 web 程序的記憶體裡。
+
+1. 管理者在後臺的「入金與帳本」看到系統金鑰的地址與 BOLT 餘額，先轉一些 BOLT 給它付手續費（部署約需 100 萬 gas）。
+2. 按「部署入金合約」：系統金鑰部署合約，同時擔任**管理者、金庫與牌價管理者**；最低儲值 100 USD，牌價 1 BOLT = 0.1 USD、有效 7 天。合約位址與部署的區塊存在 `settings` 的 `bolt_deposit_contract`，chain-worker 下一輪就開始讀取。
+3. 之後在同一頁：更新牌價並延長 7 天（單次最多 ±20%）、暫停與恢復入金、變更金庫（48 小時後生效，先確認對方收得下 BOLT）、移交管理權（對方呼叫 `acceptAdmin()` 後生效）、把系統金鑰累積的 BOLT 轉到金庫（只能轉到合約目前的金庫）、測試網換創世後重新部署。
+
+金庫預設是系統金鑰本身，入金的 BOLT 都進到這把金鑰。之後可以把金庫換成 CAFECA 的帳戶，再按「轉到金庫」把之前累積的移過去；管理權也可以移交給 CAFECA，移交後系統金鑰只剩牌價管理者的權限（單次 ±20%、兩次改動相隔一天）。
+
+**主金鑰換了，系統金鑰就變成另一把**：舊金鑰裡的 BOLT 與合約的管理權都無法再由系統操作。換主金鑰前，先把金庫與管理權移交出去，或在 Caloud 之外備份主金鑰的值。
+
+所有操作都記在 web 的日誌（`admin_action`，`deposit_contract_*`）。
 
 ### 入帳（chain-worker）
 
@@ -385,21 +409,22 @@ chain-worker 每 20 秒跑一輪，只讀鏈：
 
 | 情況 | 處理方式 |
 | --- | --- |
-| 鏈換了創世（創世區塊的雜湊改變） | 重新部署合約，更新 `AIHUB_DEPOSIT_CONTRACT` 與 `AIHUB_DEPOSIT_START_BLOCK` |
-| 游標所在區塊的雜湊與先前不同（重組） | 確認鏈的狀態；把 `AIHUB_DEPOSIT_START_BLOCK` 改成另一個值會讓進度重來，已入帳的事件不會重複 |
-| 事件的序號不連續，或第一筆不是 1 | `AIHUB_DEPOSIT_START_BLOCK` 晚於合約部署的區塊；改成部署的區塊 |
+| 鏈換了創世（創世區塊的雜湊改變） | 在後臺按「重新部署合約」 |
+| 游標所在區塊的雜湊與先前不同（重組） | 確認鏈的狀態後重新部署合約，或以 `AIHUB_DEPOSIT_START_BLOCK` 指定起始區塊讓進度重來（已入帳的事件不會重複） |
+| 事件的序號不連續，或第一筆不是 1 | 起始區塊晚於合約部署的區塊（只會發生在以 `AIHUB_DEPOSIT_START_BLOCK` 手動指定時）；改成部署的區塊 |
 | 事件的折算金額與牌價不符 | 合約不是預期的版本；確認合約位址 |
 
 RPC 回報的 chain id 與設定不同，或讀不到合約時，chain-worker 會撤掉快照（主控台顯示「儲值功能尚未開放」），恢復後自動繼續。牌價剩下不到 48 小時、已過期或尚未設定時，日誌會記錄 `rate_expiring`、`rate_expired`、`rate_not_set`，後臺的營運總覽也會提醒。
 
+環境變數都是選填（web、gateway、chain-worker 共用）：
+
 | 環境變數 | 說明 |
 | --- | --- |
-| `AIHUB_DEPOSIT_CONTRACT` | 入金合約的位址。與下一項都設定後才開始讀取入金 |
-| `AIHUB_DEPOSIT_START_BLOCK` | 合約部署所在的區塊高度 |
-| `BORGCHAIN_RPC_URL` | 選填，預設 `https://borg-rpc.caloud.tw`（測試網） |
-| `BORGCHAIN_CHAIN_ID` | 選填，預設 28222 |
-| `BORGCHAIN_NETWORK` | 選填，`testnet`（預設）或 `mainnet`；不是 `mainnet` 時主控台標示為測試環境 |
-| `BORGCHAIN_PUBLIC_RPC_URL`、`BORGCHAIN_EXPLORER_URL` | 選填，顯示給使用者的 RPC 與區塊鏈瀏覽器 |
+| `BORGCHAIN_RPC_URL` | 預設 `https://borg-rpc.caloud.tw`（測試網） |
+| `BORGCHAIN_CHAIN_ID` | 預設 28222 |
+| `BORGCHAIN_NETWORK` | `testnet`（預設）或 `mainnet`；不是 `mainnet` 時主控台標示為測試環境 |
+| `BORGCHAIN_PUBLIC_RPC_URL`、`BORGCHAIN_EXPLORER_URL` | 顯示給使用者的 RPC 與區塊鏈瀏覽器 |
+| `AIHUB_DEPOSIT_CONTRACT`、`AIHUB_DEPOSIT_START_BLOCK` | 兩項都設定時，chain-worker 改讀這個合約、從這個區塊開始，不用後臺部署的合約。用於指定在別處部署的合約；平常不需要 |
 
 ### Solana 版（已移除）
 

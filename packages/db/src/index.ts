@@ -40,3 +40,4 @@ export * from "./coupons";
 export * from "./finance";
 export * from "./plans";
 export * from "./knowledge";
+export * from "./agents";

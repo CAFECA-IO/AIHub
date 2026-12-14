@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import { streamSSE } from "hono/streaming";
+import { type AgentDeps, type DepositDeps, registerAgentRoutes, registerDepositRoutes } from "./accounts";
 import { createChatHandler, listModels, type ChatDeps } from "./chat";
 import { anthropicError, createCountTokensHandler, createMessagesHandler } from "./messages";
 
@@ -31,6 +32,10 @@ export interface AppDeps {
   getBalanceMicro?: (key: ApiKeyInfo) => Promise<bigint | null>;
   /** 聊天端點所需的上游與計費相依；未提供時不註冊 /v1/chat/completions */
   chat?: Omit<ChatDeps, "getBalanceMicro">;
+  /** 代理以自己的金鑰開帳號（/v1/auth/*、DELETE /v1/key）；未提供時不註冊 */
+  agents?: AgentDeps;
+  /** 純 API 的儲值（/v1/deposit*）；未提供時不註冊 */
+  deposit?: DepositDeps;
 }
 
 type Env = { Variables: { apiKey: ApiKeyInfo } };
@@ -155,6 +160,9 @@ export function createApp(deps: AppDeps = {}) {
       },
     });
   });
+
+  if (deps.agents) registerAgentRoutes(app, deps.agents, requireApiKey);
+  if (deps.deposit) registerDepositRoutes(app, deps.deposit, requireApiKey);
 
   if (deps.enableDebugSse) {
     // 串流測試：每隔 interval 毫秒送一筆事件，共 count 筆。

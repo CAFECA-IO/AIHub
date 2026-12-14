@@ -1,7 +1,9 @@
 import { serve } from "@hono/node-server";
 import { randomUUID } from "node:crypto";
-import { decryptSecret, knowledgeKey, parseSecretKey, sealJson } from "@aihub/auth";
-import { beginRequest, createDb, expireCouponGrants, insertKnowledge, runPlanJobs, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey } from "@aihub/db";
+import { decryptSecret, knowledgeKey, parseSecretKey, sealJson, signInNonceKey } from "@aihub/auth";
+import { DEFAULT_DEPOSIT_POLICY } from "@aihub/billing";
+import { DEPOSIT_SNAPSHOT_KEY, RpcDepositSource, borgchainConfig, parseSnapshot } from "@aihub/borgchain";
+import { beginRequest, createDb, expireCouponGrants, insertKnowledge, runPlanJobs, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey, createAgentApiKey, findDepositsByTx, getChainState, listRecentDeposits, revokeApiKey } from "@aihub/db";
 import { createApp } from "./app";
 import { createCatalog } from "./catalog";
 import { UPSTREAM_TIMEOUT_MS } from "./chat";
@@ -27,6 +29,22 @@ const catalog = createCatalog({
   env: { anthropic: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, baseUrl: process.env.ANTHROPIC_BASE_URL || undefined } },
 });
 
+// 代理以自己的金鑰開帳號：登入訊息綁定對外網址；nonce 以主金鑰導出的金鑰簽出
+const publicOrigin = new URL(process.env.AIHUB_PUBLIC_ORIGIN || "https://aihub.caloud.tw");
+const borgchain = borgchainConfig(process.env);
+let nonceKey: Buffer | null = null;
+try {
+  nonceKey = signInNonceKey(process.env.AIHUB_SECRET_KEY);
+} catch {
+  console.warn("AIHUB_SECRET_KEY is not usable: agent sign-in (/v1/auth/*) is disabled");
+}
+// 交易收據只在查詢入金狀態時讀；依合約位址重用同一個用戶端
+let receiptSource: RpcDepositSource | null = null;
+const depositSource = (contract: string) => {
+  if (receiptSource?.contract.toLowerCase() !== contract.toLowerCase()) receiptSource = new RpcDepositSource(borgchain.rpcUrl, contract);
+  return receiptSource;
+};
+
 const app = createApp({
   pingDb: ping,
   enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1",
@@ -38,6 +56,21 @@ const app = createApp({
     if (key.internal.budgetMicro === null) return null;
     const left = key.internal.budgetMicro - (await internalMonthSpentMicro(db, key.id));
     return left > 0n ? left : 0n;
+  },
+  agents: nonceKey
+    ? {
+        signIn: { domain: publicOrigin.host, uri: publicOrigin.origin, chainId: borgchain.chainId },
+        nonceKey,
+        createKey: (k) => createAgentApiKey(db, k),
+        revokeKey: (id, account) => revokeApiKey(db, id, account),
+      }
+    : undefined,
+  deposit: {
+    snapshot: async () => parseSnapshot(await getChainState(db, DEPOSIT_SNAPSHOT_KEY)),
+    feeBps: DEFAULT_DEPOSIT_POLICY.feeBps,
+    list: (account, limit) => listRecentDeposits(db, account, limit),
+    byTx: (account, tx) => findDepositsByTx(db, account, tx),
+    txEvents: (contract, tx) => depositSource(contract).depositsInTransaction(tx),
   },
   chat: {
     catalog,

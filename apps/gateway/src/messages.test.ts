@@ -113,7 +113,10 @@ describe("POST /v1/messages", () => {
   it("額度不足回 402 billing_error", async () => {
     const h = harness({ balanceMicro: 100n });
     const res = await h.post(ask());
-    expect([res.status, await errType(res)]).toEqual([402, "billing_error"]);
+    expect(res.status).toBe(402);
+    const body = (await res.json()) as { error: { type: string; deposit: { info: string } } };
+    expect(body.error.type).toBe("billing_error");
+    expect(body.error.deposit.info).toBe("/v1/deposit");
     expect(h.upstreamCalls).toHaveLength(0);
   });
 

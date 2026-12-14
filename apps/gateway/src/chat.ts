@@ -1,4 +1,5 @@
 import { computeCostMicro, promptTokens, selectTier, type Usage } from "@aihub/billing";
+import { DEPOSIT_HINT } from "./accounts";
 import type { BeginRequest, BeginResult, FinishRequest } from "@aihub/db";
 import {
   ANTHROPIC_VERSION,
@@ -54,7 +55,7 @@ export const knowledgeMessage = (m: { content: string | null; tool_calls?: unkno
   ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}),
 });
 
-export const err = (message: string, type: string, code: string, param?: string) => ({ error: { message, type, code, param: param ?? null } });
+export const err = (message: string, type: string, code: string, param?: string, extra?: Record<string, unknown>) => ({ error: { message, type, code, param: param ?? null, ...extra } });
 export const usd = (micro: bigint) => `$${(Number(micro) / 1_000_000).toFixed(6).replace(/0{1,4}$/, "")}`;
 
 const reserveFor = (model: ModelInfo, inputTokens: number, maxTokens: number): bigint =>
@@ -152,7 +153,7 @@ export function createChatHandler(deps: ChatDeps) {
     if (!begun.ok) {
       if (begun.reason !== "insufficient_balance") return c.json(err(limitMessage(begun.reason, begun.availableMicro, reserve), "insufficient_quota", begun.reason), 403);
       return c.json(
-        err(`Insufficient credits: this request may cost up to ${usd(reserve)} but the balance is ${usd(begun.availableMicro)}. Add credits or lower max_tokens.`, "insufficient_quota", "insufficient_credits"),
+        err(`Insufficient credits: this request may cost up to ${usd(reserve)} but the balance is ${usd(begun.availableMicro)}. Add credits or lower max_tokens.`, "insufficient_quota", "insufficient_credits", undefined, { deposit: DEPOSIT_HINT }),
         402,
       );
     }

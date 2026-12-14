@@ -1,4 +1,4 @@
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import type { Db } from "./index";
 import { chainState, deposits, ledgerEntries, users } from "./schema";
 
@@ -56,12 +56,22 @@ const depositColumns = {
   feeMicro: deposits.feeMicro,
   creditMicro: deposits.creditMicro,
   txHash: deposits.txHash,
+  logIndex: deposits.logIndex,
   blockNumber: deposits.blockNumber,
   createdAt: deposits.createdAt,
 };
 
 export async function listRecentDeposits(db: Db, account: string, limit = 10) {
   return db.select(depositColumns).from(deposits).where(eq(deposits.account, account)).orderBy(desc(deposits.createdAt)).limit(limit);
+}
+
+/** 這個帳號在某筆交易裡已入帳的入金（同一筆交易可能有多筆事件） */
+export async function findDepositsByTx(db: Db, account: string, txHash: string) {
+  return db
+    .select(depositColumns)
+    .from(deposits)
+    .where(and(eq(deposits.account, account), eq(deposits.txHash, txHash.toLowerCase())))
+    .orderBy(deposits.logIndex);
 }
 
 export async function deleteChainState(db: Db, key: string): Promise<void> {

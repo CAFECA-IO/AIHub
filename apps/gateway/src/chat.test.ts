@@ -133,7 +133,11 @@ describe("POST /v1/chat/completions：非串流", () => {
   it("額度不足回 402，不呼叫上游", async () => {
     const h = harness({ balanceMicro: 10_000n });
     const res = await h.post(ask());
-    expect([res.status, await errorCode(res)]).toEqual([402, "insufficient_credits"]);
+    expect(res.status).toBe(402);
+    const body = (await res.json()) as { error: { code: string; deposit: { info: string; quote: string } } };
+    expect(body.error.code).toBe("insufficient_credits");
+    // 告訴程式去哪裡儲值
+    expect(body.error.deposit).toMatchObject({ info: "/v1/deposit", quote: "/v1/deposit/quote" });
     expect(h.upstreamCalls).toHaveLength(0);
     expect(h.balance()).toBe(10_000n);
   });

@@ -8,10 +8,14 @@
 
 ## 開始使用
 
-1. 以 CAFECA 登入主控台。
-2. 儲值。目前由管理者加值；改收 BorgChain 的 BOLT 之後的做法見「儲值」，程式可以全程以 API 完成。
-3. 建立 API 金鑰。金鑰只在建立時顯示一次。
-4. 把現有程式的 base URL 與 API key 換掉：
+人以 CAFECA 登入主控台；AI 代理或程式也可以只用自己的金鑰，全程以 API 完成，不需要 CAFECA 與瀏覽器。
+
+| 步驟 | 人（主控台） | AI 代理（API） |
+| --- | --- | --- |
+| 1. 開帳號 | 以 CAFECA 登入 | 以自己的金鑰簽一則訊息，見「代理自行開帳號」 |
+| 2. 取得 API 金鑰 | 在「API 金鑰」頁建立 | 開帳號時同時取得 |
+| 3. 儲值 | 在「儲值」頁取得交易內容，從錢包送出 | 報價後自己簽署並送出交易，見「儲值」 |
+| 4. 呼叫模型 | 把現有程式的 base URL 與 API key 換掉 | 同左 |
 
 ```bash
 curl https://aihub.caloud.tw/v1/chat/completions \
@@ -23,6 +27,8 @@ curl https://aihub.caloud.tw/v1/chat/completions \
     "messages": [{"role": "user", "content": "你好"}]
   }'
 ```
+
+金鑰只在建立時顯示一次。
 
 ## 驗證
 
@@ -44,9 +50,12 @@ curl https://aihub.caloud.tw/v1/chat/completions \
 | `POST /v1/messages/count_tokens` | 計算一個請求的輸入 token 數 | 是 | 否 |
 | `GET /v1/models` | 可用的模型與價格 | 否 | 否 |
 | `GET /v1/key` | 金鑰資訊與帳號餘額 | 是 | 否 |
-| `GET /v1/deposit`（規劃中） | 入金資訊：鏈、合約、牌價 | 否 | 否 |
-| `POST /v1/deposit/quote`（規劃中） | 儲值報價與未簽署的交易 | 是 | 否 |
-| `GET /v1/deposits`、`GET /v1/deposits/{tx_hash}`（規劃中） | 入金紀錄與狀態 | 是 | 否 |
+| `DELETE /v1/key` | 撤銷目前這把金鑰 | 是 | 否 |
+| `GET /v1/auth/nonce` | 代理開帳號：取得要簽的訊息 | 否 | 否 |
+| `POST /v1/auth/keys` | 代理開帳號：以簽好的訊息取得 API 金鑰 | 否 | 否 |
+| `GET /v1/deposit` | 入金資訊：鏈、合約、牌價 | 否 | 否 |
+| `POST /v1/deposit/quote` | 儲值報價與未簽署的交易 | 是 | 否 |
+| `GET /v1/deposits`、`GET /v1/deposits/{tx_hash}` | 入金紀錄與狀態 | 是 | 否 |
 
 ## 模型與價格
 
@@ -278,15 +287,68 @@ message = client.messages.create(
 
 每個 `/v1/*` 回應（包含錯誤回應）都帶有 `x-request-id` 標頭，回報問題時請附上。計費的請求用的是帳本裡的請求編號；在預扣前就結束的錯誤（金鑰無效、參數錯誤、額度不足等）另給一個編號，並記錄在 AIHub 的 log。
 
-## 儲值
+## 代理自行開帳號
 
-> **規劃中，尚未上線。** 目前正式站的額度由管理者手動加值。以下是改收 BorgChain 的 BOLT 之後的介面，合約位址在上線時公布於 `GET /v1/deposit`。
+AI 代理可以用自己的 secp256k1 金鑰（以太坊格式的一般金鑰）開帳號：帳號就是這把金鑰的地址，不需要 CAFECA。流程是 EIP-4361（Sign-In with Ethereum）：
+
+1. `GET /v1/auth/nonce?address=0x…` 取得要簽的訊息，5 分鐘內有效。
+2. 以 EIP-191（`personal_sign`）簽這則訊息，不要修改內容。
+3. `POST /v1/auth/keys` 送出訊息與簽章，取得 API 金鑰。帳號不存在時會建立。
+
+```json
+{ "message": "aihub.caloud.tw wants you to sign in with your Ethereum account:\n0x…", "signature": "0x…", "name": "my agent", "limit_usd": 50 }
+```
+
+`name`（1 到 50 字，預設 `agent`）與 `limit_usd`（這把金鑰的累計花費上限，預設不限）都是選填。回應（201）：
+
+```json
+{
+  "data": {
+    "key": "sk-aihub-…",
+    "id": "…",
+    "name": "my agent",
+    "prefix": "sk-aihub-5_TJkA__",
+    "account": "0x0643600c6e9f2ab6f9dfd01a84994f23ebd91a5d",
+    "limit_usd": 50,
+    "created_account": true
+  }
+}
+```
+
+- 完整的金鑰只在這裡出現一次。之後要更多金鑰，重複同樣的流程（一個帳號最多 20 把有效金鑰）；`DELETE /v1/key` 撤銷目前使用的這把。
+- 只接受一般金鑰的簽章，不接受合約帳戶（ERC-1271）。CAFECA 的身分是合約帳戶，所以無法用這個方式登入 CAFECA 的帳號。
+- 同一則簽好的訊息只能用一次。
+
+| 狀態碼 | `code` | 原因 |
+| --- | --- | --- |
+| 400 | `invalid_address`、`invalid_request`、`invalid_message`、`invalid_nonce`、`wrong_domain`、`wrong_chain`、`expired`、`invalid_name`、`invalid_limit` | 參數錯誤，或訊息過期、被修改 |
+| 401 | `invalid_signature` | 簽章與訊息裡的地址不符 |
+| 403 | `account_disabled` | 帳號已停用 |
+| 409 | `nonce_used`、`too_many_keys` | 訊息已用過；或有效金鑰已達 20 把 |
+
+以 viem 為例：
+
+```ts
+import { privateKeyToAccount } from "viem/accounts";
+
+const AIHUB = "https://aihub.caloud.tw";
+const agent = privateKeyToAccount(process.env.BORGCHAIN_KEY as `0x${string}`);
+const { data: n } = await (await fetch(`${AIHUB}/v1/auth/nonce?address=${agent.address}`)).json();
+const res = await fetch(`${AIHUB}/v1/auth/keys`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ message: n.message, signature: await agent.signMessage({ message: n.message }), name: "my agent" }),
+});
+const { data } = await res.json(); // data.key 是 API 金鑰
+```
+
+## 儲值
 
 額度以 BorgChain 的原生幣 **BOLT** 儲值。入金是一筆 BorgChain 交易：呼叫入金合約的 `deposit(account, minUsdMicro)` 並附上 BOLT，合約依當下的牌價折算成美元，扣除 5% 手續費後成為額度。
 
 - 最低儲值折合 100 USD，低於門檻的交易會失敗，BOLT 留在你的錢包。
-- 牌價（1 BOLT 折合多少美元）寫在合約裡，附有效期限；過期後入金會失敗，直到管理者更新。
-- 額度依交易裡的 `account` 入帳，不看付款的地址。任何地址都可以替任何帳號儲值。
+- 牌價（1 BOLT 折合多少美元）寫在合約裡，有效期限最長 7 天；過期後入金會失敗，直到管理者更新。
+- 額度依交易裡的 `account` 入帳，不看付款的地址。任何地址都可以替任何帳號儲值；代理以自己的金鑰開的帳號，`account` 就是同一個地址。
 - 不要直接轉帳到合約位址：不帶資料的轉帳會被拒絕。
 - 額度不可退款、不可提領。
 
@@ -299,6 +361,8 @@ message = client.messages.create(
 | `GET /v1/deposits` | 這個帳號的入金紀錄 | 是 |
 | `GET /v1/deposits/{tx_hash}` | 單筆入金的狀態 | 是 |
 
+入金合約還沒有部署、或連不上時，這些端點回 503 `deposit_unavailable`。內部服務金鑰沒有帳號額度，呼叫報價與入金紀錄回 403 `internal_key`。
+
 ### 入金資訊
 
 `GET /v1/deposit`：
@@ -308,15 +372,18 @@ message = client.messages.create(
   "data": {
     "asset": "BOLT",
     "decimals": 18,
+    "network": "testnet",
     "chain_id": 28222,
     "rpc_url": "https://borg-rpc.caloud.tw",
     "explorer_url": "https://borg-explorer.caloud.tw",
     "contract": "0x…",
-    "rate_usd_per_bolt": "2.500000",
-    "rate_valid_until": "2026-12-21T03:00:00Z",
+    "rate_usd_per_bolt": "0.100000",
+    "rate_valid_until": "2026-12-21T03:00:00.000Z",
+    "rate_expired": false,
     "min_deposit_usd": 100,
     "fee_percent": 5,
     "paused": false,
+    "crediting_delayed": false,
     "abi": [
       {
         "type": "function",
@@ -326,14 +393,16 @@ message = client.messages.create(
           { "name": "account", "type": "address" },
           { "name": "minUsdMicro", "type": "uint256" }
         ],
-        "outputs": []
+        "outputs": [{ "name": "usdMicro", "type": "uint256" }]
       }
     ]
   }
 }
 ```
 
-範例中的牌價是示意數字。
+- `paused` 或 `rate_expired` 為真時，這時送出的入金交易會失敗。
+- `crediting_delayed` 為真表示入帳暫時停止（管理者正在處理）：入金交易仍會成功，恢復後補入帳。
+- `network` 不是 `mainnet` 時是測試網。
 
 ### 報價
 
@@ -349,32 +418,33 @@ curl https://aihub.caloud.tw/v1/deposit/quote \
 ```json
 {
   "data": {
-    "account": "0x64fdac51a74bec427e3024f8bd6cab20d3a37418",
-    "amount_bolt": "40",
-    "amount_wei": "40000000000000000000",
+    "account": "0x0643600c6e9f2ab6f9dfd01a84994f23ebd91a5d",
+    "amount_bolt": "1000",
+    "amount_wei": "1000000000000000000000",
     "gross_usd": 100,
     "fee_usd": 5,
     "credit_usd": 95,
-    "rate_usd_per_bolt": "2.500000",
-    "rate_valid_until": "2026-12-21T03:00:00Z",
+    "rate_usd_per_bolt": "0.100000",
+    "rate_valid_until": "2026-12-21T03:00:00.000Z",
+    "min_usd_micro": "100000000",
     "tx": {
       "chainId": 28222,
       "to": "0x…",
-      "value": "0x22b1c8c1227a00000",
-      "data": "0x…"
+      "value": "0x3635c9adc5dea00000",
+      "data": "0x47e7ef24…"
     }
   }
 }
 ```
 
 - `account` 是這把金鑰所屬的帳號，已經填進 `tx.data`。
-- `tx.data` 裡的 `minUsdMicro` 依報價時的牌價填入：交易上鏈前牌價被調低時，交易會失敗而不是少拿額度。失敗後重新報價即可。
+- `tx.data` 裡的 `minUsdMicro`（即 `min_usd_micro`）依報價時的牌價填入：交易上鏈前牌價被調低時，交易會失敗而不是少拿額度。失敗後重新報價即可。
 - 報價不保留牌價，也不建立任何紀錄。實際入帳金額以交易上鏈時的牌價為準，不會低於 `gross_usd`。
-- 低於最低儲值、牌價已過期或入金暫停時回 400，`code` 分別是 `below_minimum_deposit`、`rate_expired`、`deposit_paused`。
+- 低於最低儲值、牌價已過期或入金暫停時回 400，`code` 分別是 `below_minimum_deposit`、`rate_expired`、`deposit_paused`；數字格式錯誤是 `invalid_amount`。
 
 ### 簽署並送出
 
-以 viem 為例（任何能簽署 EVM 交易的工具都可以）：
+以 viem 為例（任何能簽署 EVM 交易的工具都可以；手續費以 BOLT 支付，要先在付款的地址留一些）：
 
 ```ts
 import { createWalletClient, defineChain, http } from "viem";
@@ -398,11 +468,11 @@ const hash = await wallet.sendTransaction({ to: quote.tx.to, value: BigInt(quote
 for (;;) {
   const d = (await (await fetch(`${AIHUB}/v1/deposits/${hash}`, { headers })).json()).data;
   if (d.status === "credited") break;
-  await new Promise((r) => setTimeout(r, 5000));
+  await new Promise((r) => setTimeout(r, 3000));
 }
 ```
 
-不使用報價端點也可以：自己呼叫合約的 `deposit(account, minUsdMicro)`，`account` 填 `GET /v1/key` 回傳的 `account`，`minUsdMicro` 填你能接受的最低折算金額（micro-USD，1 USD = 1,000,000；填 0 表示不設下限）。
+不使用報價端點也可以：自己呼叫合約的 `deposit(account, minUsdMicro)`，`account` 填 `GET /v1/key` 回傳的 `account`（代理以自己的金鑰開的帳號就是自己的地址；也可以在開帳號之前先儲值，帳號會在入帳時建立），`minUsdMicro` 填你能接受的最低折算金額（micro-USD，1 USD = 1,000,000；填 0 表示不設下限）。
 
 ### 入金狀態
 
@@ -413,27 +483,32 @@ for (;;) {
   "data": {
     "tx_hash": "0x…",
     "status": "credited",
+    "symbol": "BOLT",
     "payer": "0x…",
-    "amount_bolt": "40",
-    "rate_usd_per_bolt": "2.500000",
-    "gross_usd": 100,
-    "fee_usd": 5,
-    "credit_usd": 95,
-    "block_number": 123456,
-    "credited_at": "2026-12-14T03:21:07Z"
+    "amount": "1500",
+    "rate_usd_per_unit": "0.100000",
+    "gross_usd": 150,
+    "fee_usd": 7.5,
+    "credit_usd": 142.5,
+    "block_number": 74,
+    "credited_at": "2026-12-14T15:40:55.989Z"
   }
 }
 ```
 
 | `status` | 意義 |
 | --- | --- |
-| `pending` | 交易已上鏈，等待區塊定案；額度還不能用 |
+| `pending` | 交易已上鏈，等待入帳；額度還不能用，`credited_at` 為 null |
 | `credited` | 已入帳 |
-| `not_found` | 找不到這筆交易的入金事件：交易還沒上鏈、已失敗，或入帳的是別的帳號 |
+| `not_found` | 找不到這筆交易裡給這個帳號的入金：交易還沒上鏈、已失敗，或入帳的是別的帳號 |
 
-`GET /v1/deposits` 回傳同樣格式的清單，新的在前，支援 `limit`（預設 20，最多 100）。入帳通常在交易上鏈後一分鐘內完成。
+`GET /v1/deposits` 回傳同樣格式的清單（都是已入帳的），新的在前，支援 `limit`（預設 20，最多 100）。入帳通常在交易上鏈後半分鐘內完成。
 
-額度不足時，模型呼叫回 402，回應的 `error.deposit` 帶有目前的牌價、最低儲值與 `GET /v1/deposit` 的網址，程式可以據此自行儲值後重試。
+額度不足時，模型呼叫回 402，錯誤裡的 `deposit` 欄位指出儲值的端點，程式可以據此自行儲值後重試：
+
+```json
+{ "error": { "message": "Insufficient credits: …", "type": "insufficient_quota", "code": "insufficient_credits", "param": null, "deposit": { "asset": "BOLT", "info": "/v1/deposit", "quote": "/v1/deposit/quote", "docs": "/docs#儲值" } } }
+```
 
 ## 計費與額度
 
@@ -495,7 +570,7 @@ Messages 介面使用 Anthropic 的格式：
 | --- | --- | --- | --- | --- |
 | 400 | `invalid_json`、`invalid_request` | `invalid_request_error` | 請求不是合法的 JSON、參數錯誤，或使用了不支援的功能 | 依訊息修正請求 |
 | 401 | `invalid_api_key` | `authentication_error` | 金鑰無效或已停用 | 檢查金鑰，或建立新的 |
-| 402 | `insufficient_credits` | `billing_error` | 餘額不夠這次呼叫的成本上限 | 儲值，或調低 `max_tokens` |
+| 402 | `insufficient_credits` | `billing_error` | 餘額不夠這次呼叫的成本上限 | 儲值（錯誤的 `deposit` 欄位指出端點），或調低 `max_tokens` |
 | 403 | `key_limit_exceeded` | `permission_error` | 這把金鑰達到花費上限 | 調高上限或改用其他金鑰 |
 | 403 | `budget_exceeded` | `permission_error` | 內部服務金鑰本月的預算不夠這次呼叫的成本上限 | 請管理者調高預算，或等下個月 |
 | 404 | `model_not_found` | `not_found_error` | 模型不存在 | 查看 `/v1/models` |

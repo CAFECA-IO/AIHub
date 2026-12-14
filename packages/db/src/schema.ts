@@ -51,6 +51,17 @@ export const authNonces = pgTable("auth_nonces", {
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });
 
+/**
+ * 代理以自己的金鑰登入（SIWE）時已使用過的 nonce，防止同一則簽好的訊息被重送。
+ * nonce 本身由伺服器簽出、不需要先存；到期後的列可以刪除。
+ */
+export const usedSignInNonces = pgTable("used_sign_in_nonces", {
+  nonce: text("nonce").primaryKey(),
+  account: text("account").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+});
+
 export const apiKeys = pgTable(
   "api_keys",
   {

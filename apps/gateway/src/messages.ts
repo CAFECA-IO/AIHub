@@ -5,6 +5,7 @@
 import { computeCostMicro, promptTokens, selectTier, type Usage } from "@aihub/billing";
 import type { FinishRequest } from "@aihub/db";
 import { anthropicContentFlags, ANTHROPIC_VERSION, BadRequestError, classifyFinish, estimateOutputTokens, mergeUsage, messagesRecord, NativeCollector, newStreamState, prepareNativeRequest, previewOf, sseData, trackNativeStream, webSearchRequests, type ModelInfo } from "@aihub/providers";
+import { DEPOSIT_HINT } from "./accounts";
 import { captureKnowledge } from "./knowledge";
 import { ZERO_USAGE } from "@aihub/billing";
 import type { Context } from "hono";
@@ -16,7 +17,7 @@ import { limitMessage, UPSTREAM_TIMEOUT_MS, type ChatDeps } from "./chat";
 type Ctx = Context<{ Variables: { apiKey: ApiKeyInfo } }>;
 
 /** Anthropic 的錯誤格式 */
-export const anthropicError = (type: string, message: string) => ({ type: "error", error: { type, message } });
+export const anthropicError = (type: string, message: string, extra?: Record<string, unknown>) => ({ type: "error", error: { type, message, ...extra } });
 
 /** 每次網頁搜尋的費用（10 USD／1,000 次）。請求端已擋下伺服器端工具，這是萬一出現時的保險。 */
 const WEB_SEARCH_MICRO = 10_000n;
@@ -92,7 +93,7 @@ export function createMessagesHandler(deps: ChatDeps) {
     const begun = await deps.begin({ account: key.account, apiKeyId: key.id, keyLimitMicro: key.limitMicro, modelId: model.id, provider: model.provider, stream: prepared.stream, reserveMicro: reserve, internal: key.internal });
     if (!begun.ok) {
       if (begun.reason !== "insufficient_balance") return c.json(anthropicError("permission_error", limitMessage(begun.reason, begun.availableMicro, reserve)), 403);
-      return c.json(anthropicError("billing_error", `Insufficient credits: this request may cost up to ${usd(reserve)} but the balance is ${usd(begun.availableMicro)}. Add credits or lower max_tokens.`), 402);
+      return c.json(anthropicError("billing_error", `Insufficient credits: this request may cost up to ${usd(reserve)} but the balance is ${usd(begun.availableMicro)}. Add credits or lower max_tokens.`, { deposit: DEPOSIT_HINT }), 402);
     }
     const requestId = begun.requestId;
     c.header("x-request-id", requestId);

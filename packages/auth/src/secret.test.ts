@@ -57,3 +57,21 @@ describe("secret", () => {
     expect(() => openBytes(sealed, deriveDataKey(key, "other"), "item-1")).toThrow();
   });
 });
+
+describe("BorgChain 系統金鑰", async () => {
+  const { borgchainOperatorKey, signInNonceKey } = await import("./borgchain");
+  const master = "x".repeat(40);
+  it("由主金鑰決定性導出，不同主金鑰導出不同金鑰", () => {
+    const a = borgchainOperatorKey(master);
+    expect(a).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(borgchainOperatorKey(master)).toBe(a);
+    expect(borgchainOperatorKey("y".repeat(40))).not.toBe(a);
+  });
+  it("與其他用途的金鑰不同", () => {
+    expect(signInNonceKey(master).toString("hex")).not.toBe(borgchainOperatorKey(master).slice(2));
+  });
+  it("主金鑰不可用時丟出錯誤", () => {
+    expect(() => borgchainOperatorKey(undefined)).toThrow();
+    expect(() => borgchainOperatorKey("short")).toThrow();
+  });
+});

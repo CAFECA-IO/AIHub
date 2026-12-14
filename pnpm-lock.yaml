@@ -47,6 +47,9 @@ importers:
       '@aihub/billing':
         specifier: workspace:*
         version: link:../../packages/billing
+      '@aihub/borgchain':
+        specifier: workspace:*
+        version: link:../../packages/borgchain
       '@aihub/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -59,6 +62,9 @@ importers:
       hono:
         specifier: ^4.13.19
         version: 4.13.19
+      viem:
+        specifier: ^2.58.2
+        version: 2.58.2(typescript@7.0.2)
 
   apps/web:
     dependencies:
