@@ -585,3 +585,148 @@ devnet 上的兩個 Solana 程式（`7QT13oKn…QmAs`、`5ZespQcc…eMAw`）已�
 - 優惠券、月費方案、內部服務金鑰、用量扣款都以美元額度計算，不受影響。
 - 儲值政策不變：手續費 5%、最低儲值折合 100 USD、不可退款、不可提領。
 - 管理者手動調整額度保留，作為入金功能上線前與異常處理的手段。
+
+## 17. 地端 GPU 模型：Strata + Qwen4-35B-A3B（2026-12-15 定案，尚未實作）
+
+使用者提出：在架構中加入一個以 GPU Docker 執行的地端模型，作為模型選項之一，引擎用 Strata，模型用 Qwen4-35B-A3B。
+
+**使用者的決定（2026-12-15）**：
+
+- 上游改為**七家加自有地端**（`local`）。不接聚合服務的原則不變。
+- 地端模型**只給內部服務金鑰使用**，一般使用者的金鑰看不到也不能呼叫，不對外標價。
+- 硬體：主機 `cafeca-aihub-001`（見 17.3）。
+- **不改走 Qwen 官方 API**：維持一個自有的地端模型選項，與 `dashscope` 供應商分開。
+
+### 17.1 結論
+
+- **技術上可行，接入成本低**：Strata 提供 OpenAI Chat Completions、Anthropic Messages、OpenAI Responses 三種介面，都支援串流與工具呼叫。AIHub 的 `providers` 資料表已有 `kind`（openai／anthropic）與 `base_url`，地端主機可以當成第八個上游，閘道與計費流程大致沿用。
+- **GPU 放在 Caloud**：Caloud 可讓容器使用 GPU。Strata 另開 Caloud 專案 `aihub-local`，部署在 GPU 節點 `cafeca-aihub-001`，AIHub 的 gateway 以 HTTPS 加金鑰呼叫（見 17.3）。
+- **Strata 適合 PoC 與低併發，不適合直接當多使用者的正式後端**：預設一次只處理一個請求（可用 `parallel` 開批次槽位）；版本仍是 0.2.x，Qwen4 支援 12/4 才加入，第三方評測稱為「v1」並遇過一次速度掉到三分之一的狀況；沒有官方 Docker 映像，主要針對 Windows 一鍵安裝。
+- **建議**：架構上做成「與引擎無關的地端上游」，以 Strata 執行。因為只給內部金鑰使用、併發需求低，Strata 的單槽位限制可以接受；日後若內部用量變大，再評估改用 vLLM 或 SGLang（官方 day-0 支援，具連續批次），AIHub 端只需換網址。
+
+### 17.2 模型與引擎事實（2026-12-15 查證）
+
+| 項目 | 內容 |
+| --- | --- |
+| 模型 | Qwen4-35B-A3B，2026-12-04 釋出，Apache 2.0；MoE，約 35B 主參數、每 token 啟用約 3B（HF 計 3.8B）；另有約 20.5B 的 n-gram 嵌入表 |
+| 能力 | 文字、圖片、影片輸入，文字輸出；原生 1M context；思考分 xhigh／high（預設）／low／off |
+| 記憶體需求（Unsloth） | 4-bit 約 20.5–24.7 GB、8-bit 約 40.5 GB（RAM＋VRAM 合計） |
+| 官方引擎支援 | Transformers、vLLM、SGLang、llama.cpp、MLX、Ollama |
+| Strata | MIT 授權；0.2.26（12/4）起支援 Qwen4，專用引擎 `strata-q4-lite`，三種 .strata 檔（Compact、Balanced、Ultra）及 Unsloth GGUF；VRAM 不足時從 RAM 或磁碟讀取，變慢但不失敗 |
+| Strata 實測（第三方，RTX 5090 + 128 GB） | 全部專家（23.27 GiB）放進 VRAM；44K 上下文後輸出約 153–163 tok/s（llama.cpp 62.8）；176K 提示的預填約 1,900 tok/s，只有 llama.cpp 的一半多 |
+| Token 用量 | Artificial Analysis 以最高思考設定測得每題平均約 20.5 萬輸出 token（其中 16 萬為思考），同級模型中偏高 |
+| 官方 API | 模型卡表示 Qwen 官方 API 會以 `qwen4-35b-a3b` 提供，時間與價格未公布 |
+
+### 17.3 硬體與架構
+
+主機 `cafeca-aihub-001`（使用者 2026-12-15 提供的管理畫面截圖，當時沒有任何配置、空閒中）：
+
+| 資源 | 規格 |
+| --- | --- |
+| GPU | 1 × NVIDIA RTX A6000，48 GB（Ampere） |
+| CPU | 25.2 核（可配置量） |
+| 記憶體 | 165.8 GB |
+| 磁碟 | 可用 1,505.8 GB |
+
+容量評估（數字為估算，PoC 實測後更新）：
+
+- **權重放得下**：Strata 最高的 Ultra 檔，全部專家約 23.27 GiB，可以全部放進 VRAM；約 20.5B 的 n-gram 嵌入表放在主機記憶體，165.8 GB 足夠。8-bit 整體約 40.5 GB 也放得下，但留給上下文的空間少，先用 Ultra。
+- **上下文空間充足**：Qwen4 的 40 層中只有 10 層有 KV cache（2 個 KV head × 256 維）。以 Strata 的 int8 KV 計算，每個 token 約 10 KB，256K 約 2.6 GB、1M 約 10.5 GB；開 2–4 個槽位、每個 256K 仍放得下。
+- **速度約為 RTX 5090 的四到五成**：輸出速度主要受顯示記憶體頻寬限制，A6000 約 768 GB/s，5090 約 1.8 TB/s。5090 實測約 150–160 tok/s，推估 A6000 約 60–70 tok/s（單一請求），要實測。
+- **長思考很慢**：最高思考設定下一題約 20 萬輸出 token，以 65 tok/s 約 50 分鐘。內部金鑰預設使用 high 以下的思考等級，並設 `max_tokens` 上限。
+- A6000 沒有 FP8 Tensor Core；日後若改用 vLLM，FP8 權重只能走純權重量化的路徑，速度不如新一代顯卡。Strata 自己的 .strata 檔不受影響。
+
+部署在 Caloud（使用者 2026-12-15 確認：`cafeca-aihub-001` 是 Caloud 的 Runner 節點，Caloud 可讓容器使用 GPU，依 https://caloud.tw/guide ）。
+
+Caloud 的 GPU 規則（使用手冊）：
+
+- compose 在 `deploy.resources.reservations.devices` 宣告 `capabilities: [gpu]`；`x-caloud.gpu_memory` 指定需要的顯示記憶體（最少 256 MB），不寫就獨占一張卡。也可在專案「設定」分頁填寫，不必改 compose。
+- 每個 GPU 服務分到一張符合宣告的卡，只看得到那張卡；服務會收到 `CALOUD_GPU_MEMORY_MB`。宣告不是硬性隔離，超用會影響同卡的其他服務。
+- Dockerfile 的 `RUN` 沒有 GPU，需要 GPU 的工作放在服務啟動時；CUDA runtime 映像的版本不能超過節點驅動支援的版本。
+- 搬移主機時 GPU 宣告會保留；宣告超過平臺最大的卡或沒有足夠顯示記憶體時部署失敗。
+
+**做法：另開一個 Caloud 專案 `aihub-local`，不放進 AIHub 的 compose。**
+
+| 考量 | 放進 AIHub 的 compose | 另開專案（採用） |
+| --- | --- | --- |
+| 重新部署 | AIHub 每次推送都重啟 Strata，重新載入約 23 GiB 權重 | 互不影響，模型可長時間不重啟 |
+| Caloud 驗證 | 驗證要等模型下載與載入，且 test／smoke 會牽動 GPU | AIHub 的驗證維持現狀 |
+| 連線 | compose 內網 `http://strata:8080`，最簡單 | 經 Caloud Edge 的 HTTPS 網址，以 API 金鑰保護 |
+| 故障範圍 | 同一專案 | 地端停機只影響 `local` 供應商 |
+
+`aihub-local` 的 compose（草稿，Strata 的 Linux 啟動參數待 PoC 時確認）：
+
+```yaml
+services:
+  strata:
+    build: .                      # 自行建置：CUDA runtime 映像 + Strata 原始碼的 setup.sh（RUN 階段只編譯，不碰 GPU）
+    expose: ["8080"]
+    environment:
+      STRATA_API_KEY: ${STRATA_API_KEY}   # Caloud 加密變數；同一把金鑰在 AIHub 後臺填入 local 供應商
+    volumes:
+      - models:/models            # 權重約 50 GB，啟動時若不存在才下載
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+    x-caloud: {}                  # 不寫 gpu_memory：獨占 A6000，避免與其他服務共用而 OOM
+volumes:
+  models:
+```
+
+- 對外服務就是 `strata`；Strata 的 API 請求監看關閉；啟動參數先用 Ultra、`--context 256k`、`--parallel 2`、`--vision off`。
+- 映像的 CUDA 版本要先查 `cafeca-aihub-001` 的驅動版本。
+
+待實測（Caloud）：
+
+- 服務的記憶體上限：n-gram 嵌入表放在主機記憶體，容器需要約 30 GB 以上；手冊沒有寫每個服務的預設上限。
+- 下載權重的對外連線（Hugging Face 或 Strata 的下載點）是否被允許；不行就先在別處下載再放進 volume。
+- Edge 的連線逾時：思考長的請求可能跑數十分鐘，串流有持續輸出應可維持，非串流請求可能被切斷。gateway 對 `local` 一律改用串流向上游請求，再依客戶端需要組回非串流回應。
+- 健康檢查：Strata 載入權重需要數分鐘，部署流程的健康檢查要能等待。
+
+AIHub 端（預估一批可完成）：
+
+| 項目 | 做法 |
+| --- | --- |
+| 供應商 | migration 新增 `local`（顯示名稱待定，`kind` = openai）。目前 schema 註解寫「後臺不能改網址」，這一家例外：後臺可設定 `base_url` 與金鑰 |
+| 模型 | `local/qwen4-35b-a3b`，`contextWindow` 依引擎設定（先 262,144），`capabilities` 待實測後填 |
+| 併發控制 | 以 Redis 號誌限制同時送往地端的請求數（等於引擎的 `parallel` 槽位），滿載時回 429 加 `Retry-After`，不排隊佔住連線 |
+| 逾時 | 思考 token 多，單一請求可能跑很久；需要單獨的上游逾時與 `max_tokens` 上限 |
+| 思考內容 | `interop.ts` 的 `REASONING_CONTENT_DIALECT` 是否加入 `local`，視 Strata 回傳思考的欄位而定 |
+| 健康狀態 | 地端離線時模型在 `/v1/models` 仍列出但回 503；後臺「供應商與模型」顯示檢查結果（沿用 `checkOk`） |
+| 成本 | 硬體折舊、電費、機房費用列入「成本與收入」既有的硬體成本 |
+
+### 17.4 計費（已決定：C，只給內部金鑰）
+
+現行原則是「token 照上游原價、收入來自儲值手續費」。地端沒有上游價，必須另訂：
+
+- A. 以成本定價：每月硬體與電費 ÷ 預估可產出的 token 數。單張 GPU 單一槽位約 150 tok/s，即使滿載一個月也只有約 3.9 億輸出 token，實際使用率低時單價會高。
+- B. 參考同模型的公開託管價定價（官方 API 尚未公布價格）。
+- C. 只給內部服務金鑰或月費方案使用，不對外標價。
+
+採 C。做法：
+
+- `models` 加「僅限內部」標記（或以供應商 `local` 判斷）；一般金鑰呼叫回 404（與模型不存在相同），`/v1/models`、前臺「模型與價格」與 API 文件都不列出。
+- 內部金鑰呼叫照常記錄請求與 token 數，價格設為 0，不扣預算；成本以硬體成本在「成本與收入」的內部服務成本另列，後臺用量可依模型看地端的使用量。
+- 對外「token 照上游原價、不加成」的說法不受影響。
+
+### 17.5 風險
+
+- **容量**：以最高思考設定，一題可能輸出約 20 萬 token；單槽位 150 tok/s 下約 20 多分鐘，期間其他請求只能被拒或等待。
+- **引擎成熟度**：Strata 為 0.2.x、更新頻繁，Qwen4 支援剛推出；需要固定版本並自行回歸測試。
+- **單點故障**：一台 GPU 主機停機即該模型停用；不影響其他七家上游。
+- **授權**：模型 Apache 2.0、Strata MIT，商用轉售沒有上游條款問題（與其他七家不同）。
+
+### 17.6 PoC 驗收
+
+1. `cafeca-aihub-001`（RTX A6000 48 GB）以 Docker 執行 Strata，載入 Qwen4-35B-A3B 的 Ultra 檔，連續 72 小時無當機。
+2. 經 AIHub 呼叫：一般對話、串流、工具呼叫（含強制工具、跨供應商歷史）、`json_schema`，都要正確回傳並依 usage 計費；串流的 usage 欄位要能取得。
+3. 量測 1、2、4 個並行請求下的輸出速度與首字延遲，決定 `parallel` 與併發上限。
+4. 同樣的測試以 vLLM（FP8）跑一次，比較多使用者吞吐，決定正式後端。
+
+### 17.7 待決
+
+- `aihub-local` 專案由誰建立與維運；17.3「待實測（Caloud）」的四項。
+- 供應商顯示名稱（後臺用，例如「AIHub 地端」）。
+- 內部金鑰同時使用地端的上限（等於引擎槽位數，PoC 後決定）。
