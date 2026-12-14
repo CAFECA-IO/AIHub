@@ -20,7 +20,7 @@ export function Brand({ cluster, href = "/" }: { cluster?: string | null; href?:
       <span>
         <span className="text-[#01a3fb]">AI</span>Hub
       </span>
-      {cluster && cluster !== "mainnet-beta" && <span className="ml-0.5 rounded-full border border-line2 px-2 py-px text-[11px] font-semibold tracking-[.04em] text-teal">{cluster}</span>}
+      {cluster && cluster !== "mainnet" && <span className="ml-0.5 rounded-full border border-line2 px-2 py-px text-[11px] font-semibold tracking-[.04em] text-teal">{cluster}</span>}
     </Link>
   );
 }

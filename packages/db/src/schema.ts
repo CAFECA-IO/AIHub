@@ -8,6 +8,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
   text,
@@ -92,54 +93,48 @@ export const internalKeys = pgTable(
   (t) => [uniqueIndex("internal_keys_key_hash_uq").on(t.keyHash)],
 );
 
-/**
- * 每位使用者在 aihub-deposit 程式下的入金金庫。
- * 使用者在主控台要求入金位址時建立這一列；chain-worker 在鏈上建好 USDC 代幣帳戶後填入位址與 opened_at。
- */
-export const vaults = pgTable(
-  "vaults",
-  {
-    account: text("account").primaryKey().references(() => users.account),
-    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
-    /** 金庫 PDA（代幣帳戶的擁有者） */
-    vaultAddress: text("vault_address"),
-    /** 使用者轉入 USDC 的代幣帳戶位址（入金位址） */
-    usdcTokenAccount: text("usdc_token_account"),
-    /** 鏈上代幣帳戶建立完成的時間；null 表示尚未就緒 */
-    openedAt: timestamp("opened_at", { withTimezone: true }),
-    /** 已到帳但尚未歸集入帳的餘額（低於最低儲值門檻時會停在這裡） */
-    pendingUsdcMicro: micro("pending_usdc_micro").notNull().default(sql`0`),
-    checkedAt: timestamp("checked_at", { withTimezone: true }),
-  },
-  (t) => [uniqueIndex("vaults_vault_address_uq").on(t.vaultAddress)],
-);
-
-/** chain-worker 的處理進度與鏈上設定快照（供主控台顯示，不需要自己連 RPC） */
+/** chain-worker 的處理進度與入金合約的設定快照（供主控台顯示，不需要自己連 RPC） */
 export const chainState = pgTable("chain_state", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-/** 已 finalized 的歸集事件（Deposited），一筆事件入帳一次 */
+/**
+ * 已入帳的鏈上入金，一筆 `Deposited` 事件一列、入帳一次。
+ * 2026-12-14 起是 BorgChain 入金合約的事件（BOLT）；更早的列是 Solana devnet 的 USDC 測試紀錄。
+ */
 export const deposits = pgTable(
   "deposits",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     account: text("account").notNull().references(() => users.account),
-    mint: text("mint").notNull(),
-    /** 代幣代號；目前只接受 USDC */
+    /** 入金所在的鏈（CAIP-2）：`eip155:28222` 是 BorgChain 測試網；`solana:devnet` 是舊的 USDC 測試紀錄 */
+    chain: text("chain").notNull(),
+    /** 入金合約的位址（小寫）；Solana 版的舊紀錄是代幣的 mint */
+    contract: text("contract").notNull(),
+    /** 資產代號：BOLT；舊紀錄是 USDC */
     symbol: text("symbol").notNull(),
+    /** 鏈上收到的數量，以該資產的最小單位計（BOLT 是 wei，18 位小數） */
+    amountRaw: numeric("amount_raw", { precision: 78, scale: 0, mode: "bigint" }).notNull(),
+    /** 折算用的牌價：一個完整單位（1 BOLT）折合多少 micro-USD */
+    rateMicro: numeric("rate_micro", { precision: 78, scale: 0, mode: "bigint" }).notNull(),
+    /** 付款的地址；舊紀錄沒有 */
+    payer: text("payer"),
+    /** 入金合約的序號（從 1 開始逐筆遞增）；舊紀錄沒有 */
+    seq: bigint("seq", { mode: "bigint" }),
+    /** 折算後的金額（內扣手續費前） */
     grossMicro: micro("gross_micro").notNull(),
     feeMicro: micro("fee_micro").notNull(),
     creditMicro: micro("credit_micro").notNull(),
-    txSignature: text("tx_signature").notNull(),
-    eventIndex: integer("event_index").notNull(),
-    slot: bigint("slot", { mode: "bigint" }).notNull(),
+    txHash: text("tx_hash").notNull(),
+    /** 事件在區塊中的 log 位置；舊紀錄是事件在交易中的位置 */
+    logIndex: integer("log_index").notNull(),
+    blockNumber: bigint("block_number", { mode: "bigint" }).notNull(),
     createdAt: createdAt(),
   },
   (t) => [
-    uniqueIndex("deposits_tx_event_uq").on(t.txSignature, t.eventIndex),
+    uniqueIndex("deposits_event_uq").on(t.chain, t.contract, t.txHash, t.logIndex),
     index("deposits_account_idx").on(t.account),
   ],
 );

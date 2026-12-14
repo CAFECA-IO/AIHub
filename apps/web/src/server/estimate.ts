@@ -31,8 +31,8 @@ function prompt(p: FinanceParams, months: Awaited<ReturnType<typeof financeMonth
   return `你在協助估算一個 AI 模型閘道服務（AIHub）的兩項營運成本參數。
 
 背景：
-- 使用者以 Solana 上的 USDC 儲值，平臺收 5% 手續費；用量照上游原價扣款。平臺要把 USDC 換成美元支付給上游的 AI 供應商（Anthropic、OpenAI、Google 等，以信用卡或美元帳戶付款）。
-- 系統部署在單一主機的容器平臺（Caloud）：Next.js 網站、API 閘道、鏈上工作程序、PostgreSQL、Redis；每日加密異地備份；Solana RPC 目前使用公用節點。
+- 使用者以 BorgChain 的原生幣 BOLT 儲值（入金時依平臺訂的牌價折算成美元額度），平臺收 5% 手續費；用量照上游原價扣款。平臺以美元支付給上游的 AI 供應商（Anthropic、OpenAI、Google 等，以信用卡或美元帳戶付款）。
+- 系統部署在單一主機的容器平臺（Caloud）：Next.js 網站、API 閘道、鏈上工作程序、PostgreSQL、Redis；每日加密異地備份；BorgChain 的 RPC 目前使用公開節點。
 - 資料庫目前大小約 ${(dbBytes / 1024 / 1024).toFixed(1)} MB。
 
 最近幾個月的實際數字：

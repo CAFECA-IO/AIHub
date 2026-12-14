@@ -1,11 +1,11 @@
+import { DEPOSIT_SNAPSHOT_KEY, parseSnapshot } from "@aihub/borgchain";
 import { getChainState } from "@aihub/db";
 import { db } from "./db";
 
-/** chain-worker 寫入的鏈上設定快照中的網路名稱；入金功能未設定時為 null */
+/** chain-worker 寫入的入金快照中的網路名稱（testnet、mainnet）；入金功能未設定時為 null */
 export async function depositCluster(): Promise<string | null> {
   try {
-    const raw = await getChainState(db(), "deposit_config");
-    return raw ? ((JSON.parse(raw) as { cluster?: string }).cluster ?? null) : null;
+    return parseSnapshot(await getChainState(db(), DEPOSIT_SNAPSHOT_KEY))?.network ?? null;
   } catch {
     return null;
   }

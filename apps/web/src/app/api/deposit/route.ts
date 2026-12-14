@@ -1,31 +1,46 @@
 import { DEFAULT_DEPOSIT_POLICY } from "@aihub/billing";
-import { getChainState, getVault, listRecentDeposits } from "@aihub/db";
+import { DEPOSIT_SNAPSHOT_KEY, parseSnapshot } from "@aihub/borgchain";
+import { getChainState, listRecentDeposits } from "@aihub/db";
 import { db } from "@/server/db";
 import { jsonError } from "@/server/http";
 import { getSession } from "@/server/session";
 
 export const dynamic = "force-dynamic";
 
-/** 入金資訊：鏈上設定快照（由 chain-worker 寫入）、這個帳號的金庫與最近的入金紀錄 */
+/** 入金資訊：入金合約的設定快照（由 chain-worker 寫入）與這個帳號最近的入金紀錄 */
 export async function GET() {
   const s = await getSession();
   if (!s) return jsonError(401, "unauthenticated", "請先登入");
-  const [rawConfig, vault, recent] = await Promise.all([getChainState(db(), "deposit_config"), getVault(db(), s.account), listRecentDeposits(db(), s.account, 10)]);
-
-  let config = null;
-  if (rawConfig) {
-    const c = JSON.parse(rawConfig) as { cluster: string; minSweepMicro: string; paused: boolean };
-    config = { cluster: c.cluster, minDepositMicro: c.minSweepMicro, paused: c.paused, feeBps: Number(DEFAULT_DEPOSIT_POLICY.feeBps) };
-  }
+  const [raw, recent] = await Promise.all([getChainState(db(), DEPOSIT_SNAPSHOT_KEY), listRecentDeposits(db(), s.account, 10)]);
+  const c = parseSnapshot(raw);
   return Response.json({
-    config,
-    vault: vault
+    account: s.account,
+    config: c
       ? {
-          ready: vault.openedAt !== null,
-          usdcAddress: vault.usdcTokenAccount,
-          pendingUsdcMicro: vault.pendingUsdcMicro.toString(),
+          network: c.network,
+          chainId: c.chainId,
+          rpcUrl: c.rpcUrl,
+          explorerUrl: c.explorerUrl,
+          contract: c.contract,
+          usdMicroPerBolt: c.usdMicroPerBolt,
+          rateValidUntil: c.rateValidUntil,
+          minDepositUsdMicro: c.minDepositUsdMicro,
+          paused: c.paused,
+          halted: c.halted !== null,
+          feeBps: Number(DEFAULT_DEPOSIT_POLICY.feeBps),
         }
       : null,
-    deposits: recent.map((d) => ({ id: d.id, symbol: d.symbol, grossMicro: d.grossMicro.toString(), feeMicro: d.feeMicro.toString(), creditMicro: d.creditMicro.toString(), txSignature: d.txSignature, createdAt: d.createdAt })),
+    deposits: recent.map((d) => ({
+      id: d.id,
+      chain: d.chain,
+      symbol: d.symbol,
+      amountRaw: d.amountRaw.toString(),
+      rateMicro: d.rateMicro.toString(),
+      grossMicro: d.grossMicro.toString(),
+      feeMicro: d.feeMicro.toString(),
+      creditMicro: d.creditMicro.toString(),
+      txHash: d.txHash,
+      createdAt: d.createdAt,
+    })),
   });
 }

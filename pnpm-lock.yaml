@@ -32,12 +32,12 @@ importers:
       '@aihub/billing':
         specifier: workspace:*
         version: link:../../packages/billing
+      '@aihub/borgchain':
+        specifier: workspace:*
+        version: link:../../packages/borgchain
       '@aihub/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@aihub/solana':
-        specifier: workspace:*
-        version: link:../../packages/solana
 
   apps/gateway:
     dependencies:
@@ -68,6 +68,9 @@ importers:
       '@aihub/billing':
         specifier: workspace:*
         version: link:../../packages/billing
+      '@aihub/borgchain':
+        specifier: workspace:*
+        version: link:../../packages/borgchain
       '@aihub/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -129,6 +132,15 @@ importers:
 
   packages/billing: {}
 
+  packages/borgchain:
+    dependencies:
+      '@aihub/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
+      viem:
+        specifier: ^2.58.2
+        version: 2.58.2(typescript@7.0.2)
+
   packages/db:
     dependencies:
       drizzle-orm:
@@ -147,8 +159,6 @@ importers:
       '@aihub/billing':
         specifier: workspace:*
         version: link:../billing
-
-  packages/solana: {}
 
 packages:
 

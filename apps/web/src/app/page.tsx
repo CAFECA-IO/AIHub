@@ -23,7 +23,7 @@ export default async function Home() {
   const facts = [
     ["一把金鑰", "OpenAI 相容的 API，也可以直接搭配 Anthropic SDK。支援工具呼叫與結構化輸出，同一段對話可以換模型。"],
     ["原價計費", `模型用量照上游原價，不加成。只在儲值時收 ${feePercent}% 手續費。上游回錯誤不收費。`],
-    ["USDC 儲值", `每個帳號有專屬的入金位址。轉入 Solana 上的 USDC，一到兩分鐘入帳，最低 ${minUsd} USD。`],
+    ["BOLT 儲值", `以 BorgChain 的 BOLT 儲值，一筆交易完成、定案後入帳，最低折合 ${minUsd} USD。程式與 AI 代理可以自行儲值。`],
   ];
 
   return (
@@ -48,7 +48,7 @@ export default async function Home() {
               <br />
               使用多家 AI 模型
             </h1>
-            <p className="m-0 max-w-[30em] text-[17px] text-mut">改掉 base URL 就能用。模型用量照上游原價計費，以 Solana 上的 USDC 儲值。</p>
+            <p className="m-0 max-w-[30em] text-[17px] text-mut">改掉 base URL 就能用。模型用量照上游原價計費，以 BorgChain 的 BOLT 儲值。</p>
             <div className="flex flex-wrap items-start gap-3">
               <LoginButton wallet={walletUrl()} />
               <Link href="/docs" className="btn btn-ghost">

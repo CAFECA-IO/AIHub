@@ -18,7 +18,7 @@ export default async function Deposit() {
 
   return (
     <>
-      <PageHeader title="儲值與優惠券" sub="以 Solana 上的 USDC 儲值，或輸入優惠券取得額外的使用點數。" />
+      <PageHeader title="儲值與優惠券" sub="以 BorgChain 的 BOLT 儲值，或輸入優惠券取得額外的使用點數。" />
       <div className="flex flex-col gap-[18px]">
         <DepositPanel />
         <Section title="兌換優惠券">

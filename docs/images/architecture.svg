@@ -37,7 +37,7 @@
 <text x="590.0" y="311.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">速率限制</text>
 <rect x="250" y="348" width="440" height="58" rx="8" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
 <text x="470.0" y="374.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">chain-worker</text>
-<text x="470.0" y="393.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">建立入金位址、歸集、依鏈上事件入帳</text>
+<text x="470.0" y="393.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">讀取入金合約的事件並入帳；不持有金鑰</text>
 <rect x="760" y="66" width="180" height="76" rx="8" fill="#e3f4f4" stroke="#0f8a8a" stroke-width="1.5"/>
 <text x="850.0" y="101.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">Anthropic</text>
 <text x="850.0" y="120.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">Claude 模型</text>
@@ -45,15 +45,15 @@
 <text x="850.0" y="214.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">OpenAI、Google</text>
 <text x="850.0" y="233.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">其他上游</text>
 <rect x="20" y="490" width="170" height="76" rx="8" fill="#fff6e0" stroke="#c08a1e" stroke-width="1.5"/>
-<text x="105.0" y="525.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">你的錢包</text>
-<text x="105.0" y="544.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">Solana 上的 USDC</text>
+<text x="105.0" y="525.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">你的錢包或 AI 代理</text>
+<text x="105.0" y="544.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">BorgChain 的 BOLT</text>
 <rect x="340" y="490" width="260" height="76" rx="8" fill="#fff6e0" stroke="#c08a1e" stroke-width="1.5"/>
-<text x="470.0" y="517.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">Solana：aihub-deposit 程式</text>
-<text x="470.0" y="536.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">每人專屬入金位址</text>
-<text x="470.0" y="553.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">歸集目的地固定為金庫</text>
+<text x="470.0" y="517.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">BorgChain：AIHubDeposit 合約</text>
+<text x="470.0" y="536.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">依牌價折算成美元額度</text>
+<text x="470.0" y="553.0" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">BOLT 在同一筆交易轉入金庫</text>
 <rect x="760" y="490" width="180" height="76" rx="8" fill="#fff6e0" stroke="#c08a1e" stroke-width="1.5"/>
-<text x="850.0" y="525.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">金庫錢包</text>
-<text x="850.0" y="544.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">多簽保管</text>
+<text x="850.0" y="525.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="14.5" font-weight="600" fill="#1f2933" text-anchor="middle">金庫</text>
+<text x="850.0" y="544.5" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="middle">多人共同控制的帳戶</text>
 <path d="M190,80 L250,80" fill="none" stroke="#9aa5b1" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
 <rect x="191.62" y="60" width="56.760000000000005" height="16" fill="#ffffff"/>
 <text x="220" y="72" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">API 金鑰</text>
@@ -76,14 +76,14 @@
 <text x="725" y="96" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">上游金鑰</text>
 <path d="M690,140 L760,206" fill="none" stroke="#9aa5b1" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
 <path d="M470,406 L470,490" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
-<rect x="431.5" y="440" width="77.0" height="16" fill="#ffffff"/>
-<text x="470" y="452" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">歸集、讀事件</text>
+<rect x="448.75" y="440" width="42.5" height="16" fill="#ffffff"/>
+<text x="470" y="452" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">讀事件</text>
 <path d="M190,528 L340,528" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
-<rect x="233.4" y="508" width="63.2" height="16" fill="#ffffff"/>
-<text x="265" y="520" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">轉入 USDC</text>
+<rect x="238.46" y="508" width="53.080000000000005" height="16" fill="#ffffff"/>
+<text x="265" y="520" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">deposit</text>
 <path d="M600,528 L760,528" fill="none" stroke="#9aa5b1" stroke-width="1.6" marker-end="url(#arrow)"/>
-<rect x="664.5" y="508" width="31.0" height="16" fill="#ffffff"/>
-<text x="680" y="520" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">歸集</text>
+<rect x="663.12" y="508" width="33.760000000000005" height="16" fill="#ffffff"/>
+<text x="680" y="520" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">BOLT</text>
 <rect x="20" y="583" width="22" height="14" rx="3" fill="#f5f7fa" stroke="#7b8794" stroke-width="1.5"/>
 <text x="50" y="594" font-family="-apple-system, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-size="12" font-weight="400" fill="#52606d" text-anchor="start">已實作</text>
 <rect x="120" y="583" width="22" height="14" rx="3" fill="#ffffff" stroke="#7b8794" stroke-width="1.5" stroke-dasharray="6 4"/>

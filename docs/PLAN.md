@@ -1,7 +1,7 @@
 # AIHub 規劃草案 v0.5
 
 > 狀態：討論中（2026-12-14）。標示「待決」的項目尚未定案。
-> v0.5 變更：取消收取 USDC、USDT 等穩定幣與 Solana 入金，改收 BorgChain 的原生幣 BOLT（第 7 節重寫：入金合約、牌價、純 API 的入金讓 AI 代理自行儲值、金庫與管理者使用 CAFECA 的帳戶機制；新增第 16 節實作批次；第 1、2、3、6、8、9、10、11、12、13 節連帶修改）。入金合約與後端尚未實作，repo 內現有的入金程式仍是 Solana 版。
+> v0.5 變更：取消收取 USDC、USDT 等穩定幣與 Solana 入金，改收 BorgChain 的原生幣 BOLT（第 7 節重寫：入金合約、牌價、純 API 的入金讓 AI 代理自行儲值、金庫與管理者使用 CAFECA 的帳戶機制；新增第 16 節實作批次；第 1、2、3、6、8、9、10、11、12、13 節連帶修改）。實作進度見第 16 節：入金合約、chain-worker、資料庫與主控台已完成，Solana 的程式已移除；純 API 端點、錢包付款與部署尚未做。
 > v0.4 變更：只接受 USDC；新增第 14 節設計提案（自動選擇模型）；計費維持預付額度（保證金加每 30 日結算已取消，見 14.1）；AIHub 只保留模型集成與計費，記憶、知識庫、技能、工具切割為外部專案（14.3）。
 > v0.3 變更：不要求實名、排除 AI 子錢包、手續費 5%、多簽建議、repo 定案、部署於 Caloud。
 
@@ -42,7 +42,8 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 | `apps/web` | Next.js 主控台：登入、API Key 管理、儲值頁、用量與帳單 |
 | `apps/gateway` | 對外 API：驗 Key、路由、串流轉發、計量扣款 |
 | `apps/chain-worker` | BorgChain 入金：讀取入金合約的事件並入帳，不送交易 |
-| `contracts/` | BorgChain 上的入金合約 `AIHubDeposit`（Solidity）、建置腳本、編譯產物與測試。取代 `programs/aihub-deposit`（Solana，待移除） |
+| `packages/borgchain` | 入金合約的 ABI、折算與報價計算、以 viem 讀取合約與事件 |
+| `contracts/` | BorgChain 上的入金合約 `AIHubDeposit`（Solidity）、建置腳本、編譯產物與測試 |
 | `packages/db` | Schema 與 migration（Drizzle） |
 | `packages/providers` | 三家上游的轉接器與模型／價格表 |
 | `packages/billing` | 帳本、預扣／結算邏輯 |
@@ -109,7 +110,7 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 ## 7. BorgChain 入金合約（`AIHubDeposit`）
 
 > 2026-12-14 使用者決定：取消收取 USDC、USDT 等穩定幣的規劃，改收 BorgChain 的原生幣 BOLT。本節取代原本的「Solana 入金程式」。Solana 版的設計與 devnet 部署紀錄留在 git 歷史（`ec7d3a9` 的本節）；程式的移除列在第 16 節。
-> 狀態：收款方式、牌價規則、金庫與管理者的做法已於 2026-12-14 定案；尚未實作。
+> 狀態：收款方式、牌價規則、金庫與管理者的做法已於 2026-12-14 定案；牌價的初始值定為 1 BOLT = 0.1 USD（最低儲值 100 USD 即 1,000 BOLT）。實作進度見第 16 節。
 
 ### 7.1 BorgChain 與 BOLT
 
@@ -166,7 +167,7 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 - 牌價放在合約裡，由牌價管理者人工更新，每次更新都有鏈上紀錄；主控台、`/models` 頁與 `GET /v1/deposit` 顯示目前牌價與有效期限。
 - 牌價的有效期限是 7 天。過期後 `deposit` 一律失敗，所以至少每週要更新一次。
 - 單次調幅上限 ±20%，超過要由管理者執行。
-- 初始值在部署時由管理者設定。有市場價格之後，再決定是否依價格來源自動更新。
+- 初始值 **1 BOLT = 0.1 USD**（`usdMicroPerBolt = 100000`，使用者 2026-12-14 指定），部署後由管理者以 `setRate` 設定。有市場價格之後，再決定是否依價格來源自動更新。
 - **入金沒有上限，也不設名單**：任何帳號、任何金額（不低於最低儲值）都照牌價入帳，測試網的 BOLT 也一樣。
 
 **牌價訂得比 BOLT 的實際價值高，就是平台在補貼。** 額度雖然不可提領，但可以拿去呼叫上游模型，那是平台要付的美元。沒有入金上限之後，牌價是唯一的控制手段；發現訂錯時由管理者暫停入金。
@@ -200,13 +201,26 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 
 **待決：代理能否自己開帳號。** 目前帳號只能由人以 CAFECA 登入建立，金鑰也要在主控台建立一次，之後代理才能全程自理。若要讓代理連這一步都不需要人，得新增「以 BorgChain 金鑰簽章登入、帳號就是該地址」的途徑，這會改動第 4 節「只接受 CAFECA 身分、AI 子錢包不可登入」的決定。
 
-### 7.5 入帳流程
+### 7.5 入帳流程（已實作）
 
-1. chain-worker 以 `eth_getLogs` 依區塊範圍讀取入金合約的 `Deposited` 事件，只處理已定案的區塊。
-2. 每筆事件入帳一次：帳本記一筆入金（事件的 `usdMicro`）與一筆 5% 手續費；入金紀錄另存 BOLT 數量、牌價、付款者、交易雜湊與區塊高度。以（chain id, 合約位址, 交易雜湊, log 位置）為唯一鍵，重掃不會重複入帳。
-3. 事件中的帳號若從未登入過，先建立使用者，額度在對方登入後即可使用。
-4. 游標存在資料庫，並記下游標所在區塊的雜湊。每輪先比對雜湊；不一致代表鏈換了創世或重組，chain-worker 停止入帳並通知管理者，不自動處理。已入帳的額度不受影響。
-5. 尚未定案的事件先記為 `pending`，供主控台與 `GET /v1/deposits` 顯示，不計入額度。
+chain-worker 每 20 秒跑一輪，只讀鏈、不送交易、不持有金鑰：
+
+1. 讀取合約設定，連同連線資訊寫進 `chain_state` 的 `bolt_deposit`（快照）。主控台、後臺與之後的 API 都讀這份快照。
+2. 以 `eth_getLogs` 分段（每段 2,000 個區塊，公開 RPC 的上限是 10,000）讀取 `finalized` 區塊以內的 `Deposited` 事件。
+3. 每筆事件入帳一次：帳本記一筆入金（事件的 `usdMicro`）與一筆 5% 手續費；入金紀錄另存 BOLT 數量、牌價、付款者、序號、交易雜湊與區塊高度。以（鏈, 合約, 交易雜湊, log 位置）為唯一鍵，重掃不會重複入帳。
+4. 事件中的帳號若從未登入過，先建立使用者，額度在對方登入後即可使用。
+5. 游標（`bolt_deposit_cursor:<chain id>:<合約>`）記錄起始區塊、創世區塊的雜湊、已處理到的區塊與它的雜湊、最後一筆的序號；每段處理完才前進。
+
+停止入帳（不自動處理，原因寫進快照的 `halted`，顯示在後臺）：
+
+- 創世區塊的雜湊與游標記錄的不同（鏈換了創世）。
+- 游標所在區塊的雜湊與先前不同（重組）。
+- 事件的序號不連續，或起始區塊之後的第一筆不是 1（起始區塊設得太晚，漏了事件）。
+- 事件的折算金額與牌價不符。
+
+管理者把 `AIHUB_DEPOSIT_START_BLOCK` 改成另一個值時，進度從新的起始區塊重來（已入帳的事件靠唯一鍵不會重複）。RPC 回報的 chain id 不符或讀不到合約時撤掉快照，主控台顯示「儲值功能尚未開放」，恢復後自動繼續。
+
+與原規劃的差異：**資料庫不存「等待定案」的入金**。BorgChain 約 6 秒一塊、定案很快，等待的時間只有幾秒；`GET /v1/deposits/{tx_hash}` 的 `pending` 改由 API 當下以交易收據判斷（第 4 批），資料庫裡的每一列都是已入帳的入金，不需要狀態欄位，也沒有重組時要清掉的列。
 
 ### 7.6 金庫與管理權
 
@@ -254,7 +268,7 @@ Anthropic 原生端點（已實作）：`POST /v1/messages` 與 `/v1/messages/co
 
 ## 8. 資料模型（初稿）
 
-`users`（主鍵為 CAFECA `account`）、`sessions`、`auth_nonces`、`api_keys`、`deposits`（每筆入金的 BOLT 數量、牌價、折算金額、付款者與交易）、`chain_state`（各入金合約的事件游標、游標區塊的雜湊與合約設定快照）；`vaults` 是 Solana 版的入金位址，改收 BOLT 後停用、`ledger_entries`、`requests`（每次呼叫的模型、token 數、預扣額、成本、延遲、狀態）。
+`users`（主鍵為 CAFECA `account`）、`sessions`、`auth_nonces`、`api_keys`、`deposits`（每筆已入帳的入金：鏈、合約、資產、鏈上數量、牌價、付款者、序號、折算金額、手續費、交易雜湊、log 位置、區塊高度）、`chain_state`（入金合約的設定快照與事件游標）。Solana 版的 `vaults` 已刪除（migration 0016）、`ledger_entries`、`requests`（每次呼叫的模型、token 數、預扣額、成本、延遲、狀態）。
 
 ## 9. 安全與法遵
 
@@ -525,11 +539,11 @@ SinoBee（CAFECA 的開源 Agent）支援的供應商是 OpenAI、Anthropic、Ge
 | 批次 | 內容 | 驗收 |
 | --- | --- | --- |
 | 1 | 入金合約 `contracts/src/AIHubDeposit.sol`（solc 0.8.30，與 BorgChain 的合約同版）與測試。**已完成（2026-12-14）**：`contracts/` 是工作區套件 `@aihub/contracts`，`build.mjs` 產生 `out/AIHubDeposit.json`（ABI 與位元組碼）與 `out/AIHubDeposit.ts`；36 個測試在行程內的 EVM（`@ethereumjs/evm`，Prague）執行，涵蓋折算與捨去、最低儲值、`minUsdMicro`、牌價過期、調幅與間隔、暫停、金庫時間鎖、兩段式移交、拒絕直接轉帳、金庫拒收時還原、合約金庫與合約管理者 | 測試全過。**尚未做**：在 BorgChain 開發鏈上部署並走完一次入金（這裡沒有 borg-chain 的執行檔），併入第 7 批 |
-| 2 | `packages/borgchain`（以 viem 實作：ABI、事件解碼、報價計算）；chain-worker 改為只讀事件的版本（游標、區塊雜湊比對、`pending` 狀態） | 對開發鏈的整合測試：入帳、重掃不重複、換創世時停止 |
-| 3 | 資料庫 migration：`deposits` 改為通用欄位（鏈、合約、資產、原始數量、牌價、付款者、交易雜湊、log 位置、區塊高度、狀態），舊的 USDC 測試紀錄保留；`vaults` 停用；`chain_state` 的鍵改為每個合約一組 | 新舊資料庫都能套用；既有入金紀錄與帳本總額不變 |
+| 2 | `packages/borgchain`（以 viem 實作：ABI、事件解碼、折算與報價計算、讀取合約的 `RpcDepositSource`）；chain-worker 改為只讀事件的版本（游標、創世與區塊雜湊比對、序號連續性）。**已完成（2026-12-14）**：borgchain 11 個測試、chain-worker 18 個測試（以記憶體內的假鏈）；另以真的 PostgreSQL 驗證入帳與帳本，並對測試網的公開 RPC 做唯讀檢查 | 測試全過。**尚未做**：對真實合約的端對端（等第 7 批部署） |
+| 3 | 資料庫 migration `0015_deposits_bolt`：`deposits` 改為通用欄位，舊的 USDC 測試紀錄保留並標為 `solana:devnet`；清掉 Solana 版的游標與設定快照。**已完成（2026-12-14）**。沒有狀態欄位（見 7.5） | 全新資料庫與帶舊資料的資料庫都套用成功，既有入金紀錄的金額不變 |
 | 4 | 純 API 的入金：`GET /v1/deposit`、`POST /v1/deposit/quote`、`GET /v1/deposits`、`GET /v1/deposits/{tx_hash}`；402 回應加上 `deposit` 欄位；`docs/API.md` 的範例改為可實際執行 | 以一支只有 AIHub 金鑰與 BorgChain 金鑰的腳本，從報價、簽署、送出、等待入帳到呼叫模型全程走完，不開瀏覽器 |
-| 5 | 主控台：儲值頁改為「輸入金額 → 報價 → 以錢包付款 → 等待入帳」，顯示牌價與有效期限；入金紀錄顯示 BOLT 數量與牌價。後臺：入金與帳本頁顯示合約設定、牌價紀錄、牌價到期提醒與鏈上對帳；成本與收入頁的入金改列 BOLT 數量與折算金額 | 以測試網的錢包實測；手機版與深淺色都檢查 |
-| 6 | 移除 Solana：`programs/aihub-deposit`、`programs/aihub-deposit-tests`、`packages/solana`、chain-worker 的 Solana 指令碼、CI 與 Dockerfile 的相關步驟、環境變數 `AIHUB_DEPOSIT_PROGRAM`／`SOLANA_*`；README 的「Solana 入金」一節與三張示意圖改寫 | repo 內不再出現 Solana 與 USDC（歷史紀錄除外）；CI 通過 |
+| 5 | 主控台：儲值頁「輸入金額 → 報價 → 交易內容」、牌價與有效期限、入金紀錄的 BOLT 數量與牌價；後臺的入金合約狀態、牌價到期與停止入帳的提醒、合約筆數對帳。**已完成（2026-12-14）**，隨第 2、3 批一起做（資料模型改了，頁面必須跟著改）。**尚未做**：以瀏覽器錢包直接付款的按鈕、等待入帳的即時提示、成本與收入頁列出 BOLT 數量 | 桌面與手機版以測試資料截圖檢查過；錢包付款待實作後以測試網實測 |
+| 6 | 移除 Solana：`programs/`、`packages/solana`、chain-worker 的 Solana 指令碼、CI 的程式建置、Dockerfile 與環境變數；migration `0016_drop_vaults`；README 改寫、三張示意圖重畫。**已完成（2026-12-14）** | repo 內除了歷史說明不再出現 Solana 與 USDC；測試與建置通過 |
 | 7 | 部署到 BorgChain 測試網，Caloud 設定 `BORGCHAIN_RPC_URL`、`AIHUB_DEPOSIT_CONTRACT`、`AIHUB_DEPOSIT_START_BLOCK`；金庫與管理者先用使用者保管的金鑰，CAFECA 的帳戶就緒後移交 | 正式站以瀏覽器錢包與純 API 各入金一次並入帳 |
 
 devnet 上的兩個 Solana 程式（`7QT13oKn…QmAs`、`5ZespQcc…eMAw`）不再使用，2026-12-14 使用者決定關閉。升級權限在使用者的錢包 `8rr2…N3pq`，要由使用者執行 `solana program close`，各收回約 1.2 SOL。

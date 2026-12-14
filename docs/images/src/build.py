@@ -113,14 +113,14 @@ def architecture():
     s.box(490, 188, 200, 58, "模型路由", ["未指定模型時代為選擇"], "planned")
     s.box(250, 264, 200, 62, "PostgreSQL", ["帳本、用量、金鑰、入金"])
     s.box(490, 264, 200, 62, "Redis", ["速率限制"], "planned")
-    s.box(250, 348, 440, 58, "chain-worker", ["建立入金位址、歸集、依鏈上事件入帳"])
+    s.box(250, 348, 440, 58, "chain-worker", ["讀取入金合約的事件並入帳；不持有金鑰"])
 
     s.box(760, 66, 180, 76, "Anthropic", ["Claude 模型"], "accent")
     s.box(760, 188, 180, 58, "OpenAI、Google", ["其他上游"], "planned")
 
-    s.box(20, 490, 170, 76, "你的錢包", ["Solana 上的 USDC"], "money")
-    s.box(340, 490, 260, 76, "Solana：aihub-deposit 程式", ["每人專屬入金位址", "歸集目的地固定為金庫"], "money")
-    s.box(760, 490, 180, 76, "金庫錢包", ["多簽保管"], "money")
+    s.box(20, 490, 170, 76, "你的錢包或 AI 代理", ["BorgChain 的 BOLT"], "money")
+    s.box(340, 490, 260, 76, "BorgChain：AIHubDeposit 合約", ["依牌價折算成美元額度", "BOLT 在同一筆交易轉入金庫"], "money")
+    s.box(760, 490, 180, 76, "金庫", ["多人共同控制的帳戶"], "money")
 
     s.arrow([(190, 80), (250, 80)], "API 金鑰", dashed=True, label_at=(220, 72))
     s.arrow([(105, 134), (105, 106)], dashed=True)
@@ -131,9 +131,9 @@ def architecture():
     s.arrow([(450, 104), (490, 104)])
     s.arrow([(690, 104), (760, 104)], "上游金鑰", label_at=(725, 96))
     s.arrow([(690, 140), (760, 206)], dashed=True)
-    s.arrow([(470, 406), (470, 490)], "歸集、讀事件", label_at=(470, 452))
-    s.arrow([(190, 528), (340, 528)], "轉入 USDC", label_at=(265, 520))
-    s.arrow([(600, 528), (760, 528)], "歸集", label_at=(680, 520))
+    s.arrow([(470, 406), (470, 490)], "讀事件", label_at=(470, 452))
+    s.arrow([(190, 528), (340, 528)], "deposit", label_at=(265, 520))
+    s.arrow([(600, 528), (760, 528)], "BOLT", label_at=(680, 520))
     s.legend(594)
     s.save()
 
@@ -171,14 +171,14 @@ def call_flow():
 
 # ───────────────────────── 3. 付費 ─────────────────────────
 def payment_flow():
-    s = Svg("payment-flow", 960, 300, "以 Solana 上的 USDC 付費的流程")
+    s = Svg("payment-flow", 960, 300, "以 BorgChain 的 BOLT 付費的流程")
     xs = [10, 160, 310, 460, 610]
     boxes = [
-        ("主控台", ["取得你專屬的", "入金位址"], "solid"),
-        ("你的錢包", ["轉入 Solana", "上的 USDC"], "money"),
-        ("入金位址", ["由你的身分衍生", "沒有私鑰"], "money"),
-        ("歸集", ["全額轉到金庫錢包", "並發出鏈上事件"], "money"),
-        ("chain-worker", ["交易最終確認後", "讀事件入帳"], "solid"),
+        ("主控台", ["取得牌價與", "交易內容"], "solid"),
+        ("錢包或代理", ["簽署並送出", "deposit 交易"], "money"),
+        ("入金合約", ["依牌價折算", "未達最低即失敗"], "money"),
+        ("金庫", ["BOLT 在同一筆", "交易轉入"], "money"),
+        ("chain-worker", ["區塊定案後", "讀事件入帳"], "solid"),
     ]
     for x, (t, ls, k) in zip(xs, boxes):
         s.box(x, 50, 124, 90, t, ls, k)
@@ -186,7 +186,7 @@ def payment_flow():
     for x in xs:
         s.arrow([(x + 124, 95), (x + 150, 95)])
 
-    notes = ["只接受 Solana 上的 USDC；其他代幣在鏈上就會被拒絕", "任何人都能觸發歸集，但目的地只能是金庫錢包", "以（交易簽章, 事件位置）去重，重複處理不會重複入帳"]
+    notes = ["只接受 BorgChain 的 BOLT；不帶資料的直接轉帳會被拒絕，BOLT 留在付款者手上", "額度依交易指定的帳號入帳；任何地址都能替任何帳號儲值，AI 代理可以自行完成", "以（鏈, 合約, 交易雜湊, log 位置）去重，重複處理不會重複入帳"]
     for i, n in enumerate(notes):
         s.raw(f'<circle cx="26" cy="{203 + i * 22}" r="2.5" fill="{MUTED}"/>')
         s.text(36, 207 + i * 22, n, 12.5, anchor="start", fill=MUTED)
@@ -197,7 +197,7 @@ def payment_flow():
 # ───────────────────────── 4. 計費：預付額度 ─────────────────────────
 def billing():
     s = Svg("billing", 960, 380, "預付額度的計費方式：儲值成為額度，每次呼叫依實際用量扣除")
-    s.box(20, 50, 190, 90, "儲值", ["轉入 100 USDC", "最低 100"], "money")
+    s.box(20, 50, 190, 90, "儲值", ["折合 100 USD 的 BOLT", "最低折合 100 USD"], "money")
     s.box(270, 50, 190, 90, "手續費 5%", ["只在儲值時收一次", "100 → 扣 5"])
     s.box(520, 50, 190, 90, "可用額度", ["入帳 95 USD", "不可退款、不可提領"], "accent")
     s.arrow([(210, 95), (270, 95)])

@@ -1,3 +1,4 @@
+import { DEPOSIT_SNAPSHOT_KEY, parseSnapshot } from "@aihub/borgchain";
 import { adminOverview, listChainState, loadCatalog, usageDaily } from "@aihub/db";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -35,8 +36,9 @@ export default async function AdminHome() {
   });
 
   const state = new Map(chain.map((c) => [c.key, c]));
-  const cfgRow = state.get("deposit_config");
-  const cfg = cfgRow ? (JSON.parse(cfgRow.value) as { cluster?: string; paused?: boolean }) : null;
+  const cfg = parseSnapshot(state.get(DEPOSIT_SNAPSHOT_KEY)?.value ?? null);
+  const rateLeftHours = cfg ? (cfg.rateValidUntil * 1000 - Date.now()) / 3600_000 : 0;
+  const rateState: "ok" | "soon" | "expired" = !cfg ? "ok" : cfg.usdMicroPerBolt === "0" || rateLeftHours < 0 ? "expired" : rateLeftHours < 48 ? "soon" : "ok";
   // chain-worker 每輪都會更新某一筆狀態；最近一次更新的時間代表它最後一次運作
   const lastSeen = chain.reduce<Date | null>((m, c) => (!m || c.updatedAt > m ? c.updatedAt : m), null);
   const workerStale = lastSeen ? Date.now() - lastSeen.getTime() > 10 * 60_000 : true;
@@ -44,7 +46,9 @@ export default async function AdminHome() {
   const errorRate = o.lastHour.requests > 0 ? (o.lastHour.failed / o.lastHour.requests) * 100 : 0;
   const attention: [string, string, React.ReactNode][] = [];
   if (o.stuckRequests > 0) attention.push(["卡住的請求", `${num(o.stuckRequests)} 筆請求進行中超過 ${STUCK_MINUTES} 分鐘；30 分鐘後會自動退回預扣`, <Link key="l" href="/admin/usage">查看</Link>]);
-  if (o.pendingVaults.count > 0) attention.push(["待入帳的入金", `${num(o.pendingVaults.count)} 個入金位址有未達最低金額的餘額，共 ${usd(o.pendingVaults.totalMicro, 2).slice(1)} USDC`, <Link key="l" href="/admin/ledger">查看</Link>]);
+  if (cfg?.halted) attention.push(["入帳已停止", cfg.halted, <Link key="l" href="/admin/ledger">查看</Link>]);
+  if (rateState === "expired") attention.push(["牌價已過期", "入金交易會全部失敗，直到管理者或牌價管理者更新牌價", <Link key="l" href="/admin/ledger">查看</Link>]);
+  if (rateState === "soon") attention.push(["牌價即將到期", `還有 ${Math.max(1, Math.floor(rateLeftHours))} 小時到期；到期後入金交易會失敗`, <Link key="l" href="/admin/ledger">查看</Link>]);
   if (o.lastHour.requests >= 20 && errorRate >= 5) attention.push(["錯誤率升高", `過去一小時 ${num(o.lastHour.requests)} 筆請求中有 ${errorRate.toFixed(1)}% 失敗`, <Link key="l" href="/admin/usage">查看</Link>]);
   if (cfg && workerStale) attention.push(["chain-worker 沒有回報", `最後一次更新是${lastSeen ? ago(lastSeen) : "很久以前"}，入金可能沒有在處理`, <Link key="l" href="/admin/ledger">查看</Link>]);
 
@@ -63,7 +67,7 @@ export default async function AdminHome() {
           <div className="card min-w-0 flex-[1_1_320px] p-5">
             <h2 className="mb-3.5 text-[15px] font-[650]">系統狀態</h2>
             <div className="flex flex-col gap-3">
-              <Status label="入金功能" chip={cfg ? <Chip kind={cfg.paused ? "warn" : "ok"}>{cfg.paused ? "已暫停" : `運作中 · ${cfg.cluster ?? ""}`}</Chip> : <Chip>未設定</Chip>} />
+              <Status label="入金功能" chip={!cfg ? <Chip>未設定</Chip> : cfg.halted ? <Chip kind="bad">入帳已停止</Chip> : cfg.paused ? <Chip kind="warn">已暫停</Chip> : rateState === "expired" ? <Chip kind="bad">牌價已過期</Chip> : <Chip kind="ok">運作中 · {cfg.network}</Chip>} />
               <Status label="chain-worker" chip={!cfg ? <Chip>待命</Chip> : workerStale ? <Chip kind="bad">沒有回報</Chip> : <Chip kind="ok">正常 · {ago(lastSeen!)}更新</Chip>} />
               <Status label="過去一小時的請求" chip={<Chip kind={o.lastHour.requests >= 20 && errorRate >= 5 ? "warn" : "mute"}>{num(o.lastHour.requests)} 筆 · 失敗 {errorRate.toFixed(1)}%</Chip>} />
             </div>

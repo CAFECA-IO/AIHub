@@ -1,8 +1,8 @@
 /** 管理後臺的查詢：全站的使用者、金流與系統狀態。呼叫端必須先確認操作者是管理者。 */
-import { and, desc, eq, gt, gte, ilike, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "./index";
 import { getBalanceMicro } from "./queries";
-import { apiKeys, chainState, deposits, ledgerEntries, requests, users, vaults } from "./schema";
+import { apiKeys, chainState, deposits, ledgerEntries, requests, users } from "./schema";
 
 const count = sql<number>`count(*)::int`;
 const sumText = (col: unknown) => sql<string>`coalesce(sum(${col}), 0)::text`;
@@ -19,12 +19,11 @@ export interface AdminOverview {
   month: { deposits: number; grossMicro: bigint; feeMicro: bigint };
   /** 進行中超過 stuckMinutes 分鐘的請求數 */
   stuckRequests: number;
-  pendingVaults: { count: number; totalMicro: bigint };
   lastHour: { requests: number; failed: number };
 }
 
 export async function adminOverview(db: Db, o: { monthStart: Date; todayStart: Date; stuckMinutes: number }): Promise<AdminOverview> {
-  const [[u], [nu], [bal], [today], [dep], [stuck], [pv], [hour], [todayInt]] = await Promise.all([
+  const [[u], [nu], [bal], [today], [dep], [stuck], [hour], [todayInt]] = await Promise.all([
     db.select({ n: count }).from(users),
     db.select({ n: count }).from(users).where(gte(users.createdAt, o.monthStart)),
     db.select({ total: sumText(ledgerEntries.amountMicro) }).from(ledgerEntries),
@@ -34,7 +33,6 @@ export async function adminOverview(db: Db, o: { monthStart: Date; todayStart: D
       .select({ n: count })
       .from(requests)
       .where(and(eq(requests.status, "pending"), lt(requests.createdAt, sql`now() - make_interval(mins => ${o.stuckMinutes})`))),
-    db.select({ n: count, total: sumText(vaults.pendingUsdcMicro) }).from(vaults).where(gt(vaults.pendingUsdcMicro, 0n)),
     db
       .select({ n: count, failed: sql<number>`count(*) filter (where ${requests.status} = 'error')::int` })
       .from(requests)
@@ -49,7 +47,6 @@ export async function adminOverview(db: Db, o: { monthStart: Date; todayStart: D
     todayInternal: { requests: todayInt?.n ?? 0, costMicro: BigInt(todayInt?.cost ?? "0") },
     month: { deposits: dep?.n ?? 0, grossMicro: BigInt(dep?.gross ?? "0"), feeMicro: BigInt(dep?.fee ?? "0") },
     stuckRequests: stuck?.n ?? 0,
-    pendingVaults: { count: pv?.n ?? 0, totalMicro: BigInt(pv?.total ?? "0") },
     lastHour: { requests: hour?.n ?? 0, failed: hour?.failed ?? 0 },
   };
 }
@@ -154,7 +151,7 @@ export async function countLedger(db: Db, f: LedgerFilter): Promise<number> {
 
 export async function listLedger(db: Db, f: LedgerFilter, page: { limit: number; offset: number }) {
   return db
-    .select({ id: ledgerEntries.id, createdAt: ledgerEntries.createdAt, account: ledgerEntries.account, type: ledgerEntries.type, amountMicro: ledgerEntries.amountMicro, note: ledgerEntries.note, requestId: ledgerEntries.requestId, txSignature: deposits.txSignature })
+    .select({ id: ledgerEntries.id, createdAt: ledgerEntries.createdAt, account: ledgerEntries.account, type: ledgerEntries.type, amountMicro: ledgerEntries.amountMicro, note: ledgerEntries.note, requestId: ledgerEntries.requestId, txHash: deposits.txHash })
     .from(ledgerEntries)
     .leftJoin(deposits, eq(deposits.id, ledgerEntries.depositId))
     .where(ledgerWhere(f))
@@ -165,18 +162,9 @@ export async function listLedger(db: Db, f: LedgerFilter, page: { limit: number;
 
 export async function listAllDeposits(db: Db, limit = 20) {
   return db
-    .select({ id: deposits.id, createdAt: deposits.createdAt, account: deposits.account, grossMicro: deposits.grossMicro, feeMicro: deposits.feeMicro, creditMicro: deposits.creditMicro, txSignature: deposits.txSignature })
+    .select({ id: deposits.id, createdAt: deposits.createdAt, account: deposits.account, chain: deposits.chain, symbol: deposits.symbol, amountRaw: deposits.amountRaw, rateMicro: deposits.rateMicro, grossMicro: deposits.grossMicro, feeMicro: deposits.feeMicro, creditMicro: deposits.creditMicro, txHash: deposits.txHash })
     .from(deposits)
     .orderBy(desc(deposits.createdAt))
-    .limit(limit);
-}
-
-export async function listPendingVaults(db: Db, limit = 50) {
-  return db
-    .select({ account: vaults.account, pendingUsdcMicro: vaults.pendingUsdcMicro, checkedAt: vaults.checkedAt })
-    .from(vaults)
-    .where(gt(vaults.pendingUsdcMicro, 0n))
-    .orderBy(desc(vaults.pendingUsdcMicro))
     .limit(limit);
 }
 
@@ -184,8 +172,8 @@ export async function listPendingVaults(db: Db, limit = 50) {
  * 入金對帳：入金紀錄（一筆鏈上事件一筆）的總額，應等於帳本中入金與手續費分錄的總額。
  * 兩邊不一致代表有入金沒有記入帳本，或帳本被記了沒有對應事件的入金。
  */
-export async function depositReconciliation(db: Db) {
-  const [[d], [l]] = await Promise.all([
+export async function depositReconciliation(db: Db, o: { contract?: string | null } = {}) {
+  const [[d], [l], [c]] = await Promise.all([
     db.select({ n: count, gross: sumText(deposits.grossMicro), fee: sumText(deposits.feeMicro) }).from(deposits),
     db
       .select({
@@ -193,8 +181,10 @@ export async function depositReconciliation(db: Db) {
         fee: sql<string>`coalesce(-sum(${ledgerEntries.amountMicro}) filter (where ${ledgerEntries.type} = 'fee'), 0)::text`,
       })
       .from(ledgerEntries),
+    // 目前這個入金合約已入帳的筆數（依合約的序號計），可與合約的 seq 對照
+    o.contract ? db.select({ n: count }).from(deposits).where(and(eq(deposits.contract, o.contract), isNotNull(deposits.seq))) : Promise.resolve([{ n: 0 }]),
   ]);
   const deposited = { count: d?.n ?? 0, grossMicro: BigInt(d?.gross ?? "0"), feeMicro: BigInt(d?.fee ?? "0") };
   const ledger = { grossMicro: BigInt(l?.gross ?? "0"), feeMicro: BigInt(l?.fee ?? "0") };
-  return { deposited, ledger, consistent: deposited.grossMicro === ledger.grossMicro && deposited.feeMicro === ledger.feeMicro };
+  return { deposited, ledger, chainCount: c?.n ?? 0, consistent: deposited.grossMicro === ledger.grossMicro && deposited.feeMicro === ledger.feeMicro };
 }

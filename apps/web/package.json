@@ -12,6 +12,7 @@
   "dependencies": {
     "@aihub/auth": "workspace:*",
     "@aihub/billing": "workspace:*",
+    "@aihub/borgchain": "workspace:*",
     "@aihub/db": "workspace:*",
     "@aihub/providers": "workspace:*",
     "drizzle-orm": "^0.45.4",

@@ -65,7 +65,7 @@ export default async function AdminUser({ params }: { params: Promise<{ account:
         <Section title="最近的帳本分錄" right={<Link href={`/admin/ledger?account=${u.account}`}>查看全部</Link>}>
           <DataTable
             columns={[{ label: "編號" }, { label: "時間" }, { label: "類型" }, { label: "金額", align: "right" }, { label: "備註" }]}
-            rows={ledger.map((l) => [String(l.id), fmtTime(l.createdAt), <Chip key="t" kind={LEDGER_TYPE[l.type]?.kind ?? "mute"}>{LEDGER_TYPE[l.type]?.label ?? l.type}</Chip>, signedUsd(l.amountMicro), l.note ?? (l.txSignature ? `交易 ${l.txSignature.slice(0, 8)}…` : l.requestId ? `請求 ${l.requestId.slice(0, 8)}…` : "")])}
+            rows={ledger.map((l) => [String(l.id), fmtTime(l.createdAt), <Chip key="t" kind={LEDGER_TYPE[l.type]?.kind ?? "mute"}>{LEDGER_TYPE[l.type]?.label ?? l.type}</Chip>, signedUsd(l.amountMicro), l.note ?? (l.txHash ? `交易 ${l.txHash.slice(0, 10)}…` : l.requestId ? `請求 ${l.requestId.slice(0, 8)}…` : "")])}
             empty="沒有帳本分錄。"
           />
         </Section>
