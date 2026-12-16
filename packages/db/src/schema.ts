@@ -232,13 +232,14 @@ export interface PriceTierRow {
 }
 
 /**
- * 上游供應商。固定七家，由 migration 建立；後臺只能設定金鑰與啟用狀態，不能新增供應商或改網址。
+ * 上游供應商。固定七家加自有的 Locutus 節點，由 migration 建立；後臺只能設定金鑰與啟用狀態，不能新增供應商或改網址。
  * 金鑰以 AES-256-GCM 加密後存放（主金鑰在環境變數 AIHUB_SECRET_KEY），畫面只顯示末四碼。
+ * Locutus（kind = locutus）沒有網址與金鑰：請求經閘道的集線器派給節點，模型只有內部服務金鑰可以呼叫。
  */
 export const providers = pgTable("providers", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
-  /** 上游協定：anthropic（Messages API）或 openai（Chat Completions 相容） */
+  /** 上游協定：anthropic（Messages API）、openai（Chat Completions 相容）或 locutus（經集線器的 Chat Completions） */
   kind: text("kind").notNull(),
   baseUrl: text("base_url").notNull(),
   /** 沒指定輸出上限時，用哪個欄位把上限送給上游 */
@@ -447,4 +448,47 @@ export const knowledgeItems = pgTable(
     uniqueIndex("knowledge_items_request_uq").on(t.requestId),
     check("knowledge_items_owner_ck", sql`(${t.account} is null) <> (${t.internalKeyId} is null)`),
   ],
+);
+
+/**
+ * Locutus 節點（Borg 的推論節點）。節點以 `borg-locutus-link/1` 主動連到閘道的集線器；
+ * 只有登錄在這裡且啟用的地址才派單。地址是節點金鑰導出的以太坊地址（小寫 0x…）。
+ */
+export const locutusNodes = pgTable("locutus_nodes", {
+  address: text("address").primaryKey(),
+  name: text("name").notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  /** 最近一次連線時節點回報的程式版本（例如 locutusd/0.1.0） */
+  agent: text("agent"),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Locutus 節點對每個請求簽署的收據：請求原文的雜湊、模型與 token 數。
+ * 計費仍以閘道自己解析的 usage 為準；收據用於稽核與對帳。valid 為 false 表示簽章或內容不符。
+ */
+export const locutusReceipts = pgTable(
+  "locutus_receipts",
+  {
+    id: bigserial("id", { mode: "bigint" }).primaryKey(),
+    /** 集線器派單的編號 */
+    jobId: text("job_id").notNull(),
+    /** 對應的閘道請求（requests.id）；集線器單獨測試時為 null */
+    requestId: uuid("request_id"),
+    nodeAddress: text("node_address").notNull(),
+    /** sha256(請求原文)，hex */
+    requestHash: text("request_hash").notNull(),
+    model: text("model").notNull(),
+    modelSha256: text("model_sha256").notNull(),
+    promptTokens: bigint("prompt_tokens", { mode: "number" }).notNull(),
+    outputTokens: bigint("output_tokens", { mode: "number" }).notNull(),
+    signature: text("signature").notNull(),
+    valid: boolean("valid").notNull(),
+    /** valid 為 false 時的原因 */
+    invalidReason: text("invalid_reason"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("locutus_receipts_job_uq").on(t.jobId), index("locutus_receipts_node_created_idx").on(t.nodeAddress, t.createdAt)],
 );

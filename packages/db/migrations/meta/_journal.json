@@ -127,6 +127,20 @@
       "when": 1797262443448,
       "tag": "0017_sign_in_nonces",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797432099110,
+      "tag": "0018_locutus_nodes",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797433322433,
+      "tag": "0019_locutus_provider",
+      "breakpoints": true
     }
   ]
 }

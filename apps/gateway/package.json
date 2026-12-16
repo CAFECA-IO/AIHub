@@ -18,6 +18,10 @@
     "@aihub/providers": "workspace:*",
     "@hono/node-server": "^2.1.11",
     "hono": "^4.13.19",
-    "viem": "^2.58.2"
+    "viem": "^2.58.2",
+    "ws": "^8.23.3"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
   }
 }

@@ -12,6 +12,7 @@ import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { ApiKeyInfo } from "./app";
+import { visibleTo } from "./catalog";
 import { forwardRetryAfter, isUpstreamQuota, limitMessage, UPSTREAM_TIMEOUT_MS, type ChatDeps } from "./chat";
 
 type Ctx = Context<{ Variables: { apiKey: ApiKeyInfo } }>;
@@ -60,7 +61,7 @@ type Parsed = { model: ModelInfo; apiKey: string; baseUrl: string; prepared: Ret
 async function parse(c: Ctx, deps: Pick<ChatDeps, "catalog">, raw: unknown, o?: { requireMaxTokens?: boolean }): Promise<Parsed | Response> {
   const id = (raw as { model?: unknown } | null)?.model;
   const r = await deps.catalog.resolve(id, { anthropicAlias: true });
-  if (!r) return c.json(anthropicError("not_found_error", `model: ${String(id)} is not available. See GET /v1/models.`), 404);
+  if (!r || !visibleTo(r, c.get("apiKey"))) return c.json(anthropicError("not_found_error", `model: ${String(id)} is not available. See GET /v1/models.`), 404);
   if (r.kind !== "anthropic") return c.json(anthropicError("invalid_request_error", `model: ${String(id)} is not an Anthropic model. Use POST /v1/chat/completions for it.`), 400);
   if (!r.apiKey) return c.json(anthropicError("api_error", "This provider is not configured."), 503);
   const { model } = r;

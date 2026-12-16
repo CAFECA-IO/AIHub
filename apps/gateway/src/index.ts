@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import { decryptSecret, knowledgeKey, parseSecretKey, sealJson, signInNonceKey } from "@aihub/auth";
 import { DEFAULT_DEPOSIT_POLICY } from "@aihub/billing";
 import { DEPOSIT_SNAPSHOT_KEY, RpcDepositSource, borgchainConfig, parseSnapshot } from "@aihub/borgchain";
-import { beginRequest, createDb, expireCouponGrants, insertKnowledge, runPlanJobs, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey, createAgentApiKey, findDepositsByTx, getChainState, listRecentDeposits, revokeApiKey } from "@aihub/db";
+import { findEnabledLocutusNode, insertLocutusReceipt, touchLocutusNode, beginRequest, createDb, expireCouponGrants, insertKnowledge, runPlanJobs, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey, createAgentApiKey, findDepositsByTx, getChainState, listRecentDeposits, revokeApiKey } from "@aihub/db";
 import { createApp } from "./app";
 import { createCatalog } from "./catalog";
 import { UPSTREAM_TIMEOUT_MS } from "./chat";
+import { LocutusHub } from "./locutus/hub";
+import { LINK_PATH, attachLocutusLink } from "./locutus/ws";
 
 const port = Number(process.env.PORT ?? 8080);
 const databaseUrl = process.env.DATABASE_URL;
@@ -45,6 +47,20 @@ const depositSource = (contract: string) => {
   return receiptSource;
 };
 
+// Locutus 集線器：節點（Borg 的 locutusd）以 WebSocket 連到 /locutus/link，只接受後臺登錄的地址。
+// 這個路徑不經 web 轉發，只有同一個專案內的服務連得到。節點只簽給它設定的集線器名稱，
+// 所以 LOCUTUS_HUB_NAME 要和節點的 [platform] hub 一致（預設是對外網址的主機名稱）。
+const locutusHub = new LocutusHub({
+  name: process.env.LOCUTUS_HUB_NAME || publicOrigin.hostname,
+  findNode: async (address) => {
+    const node = await findEnabledLocutusNode(db, address);
+    return node ? { name: node.name } : null;
+  },
+  onLinked: (address, agent) => touchLocutusNode(db, address, agent),
+  saveReceipt: (r) => insertLocutusReceipt(db, r),
+  // 只有節點與計量資料，不含請求與回應內容
+  log: (e) => console.log(JSON.stringify(e)),
+});
 const app = createApp({
   pingDb: ping,
   enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1",
@@ -97,6 +113,7 @@ const app = createApp({
       });
     },
     fetch,
+    locutus: (r) => locutusHub.dispatch(r),
     begin: (r) => beginRequest(db, r),
     finish: (f) => finishRequest(db, f),
     // 每個請求一行 JSON；只有計量資料，不含請求與回應內容
@@ -140,8 +157,12 @@ const reconcileTimer = setInterval(reconcile, 5 * 60_000);
 reconcileTimer.unref();
 const server = serve({ fetch: app.fetch, port }, (info) => console.log(`gateway listening on :${info.port}`));
 
+const closeLocutusLink = attachLocutusLink(server as import("node:http").Server, locutusHub);
+console.log(`locutus hub "${process.env.LOCUTUS_HUB_NAME || publicOrigin.hostname}" on ${LINK_PATH}`);
+
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
+    closeLocutusLink();
     server.close(() => void close().finally(() => process.exit(0)));
   });
 }

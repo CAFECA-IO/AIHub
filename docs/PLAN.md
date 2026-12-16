@@ -588,6 +588,8 @@ devnet 上的兩個 Solana 程式（`7QT13oKn…QmAs`、`5ZespQcc…eMAw`）已�
 
 ## 17. 地端 GPU 模型：Strata + Qwen4-35B-A3B（2026-12-15 定案，尚未實作）
 
+> **2026-12-16：接入方式由第 18 節取代**（改為經 Locutus 節點；引擎仍是 Strata，仍只限內部金鑰）。本節的硬體（17.3 的主機規格與 Caloud GPU 規則）、模型事實（17.2）仍然有效；17.3 的 `aihub-local` compose、17.4、17.6、17.8 階段 1 以第 18 節為準。
+
 使用者提出：在架構中加入一個以 GPU Docker 執行的地端模型，作為模型選項之一，引擎用 Strata，模型用 Qwen4-35B-A3B。
 
 **使用者的決定（2026-12-15）**：
@@ -676,7 +678,7 @@ volumes:
 ```
 
 - 對外服務就是 `strata`；Strata 的 API 請求監看關閉；啟動參數先用 Ultra、`--context 256k`、`--parallel 2`、`--vision off`。
-- 映像的 CUDA 版本要先查 `cafeca-aihub-001` 的驅動版本。
+- 節點驅動（2026-12-15 `nvidia-smi`）：驅動 620.70.06，最高支援 CUDA 13.5；A6000 顯示記憶體 49,140 MiB，當時閒置（1 MiB、P8）。映像的 CUDA runtime 版本須 ≤ 13.5，且要是 Strata 的 CUDA 建置支援的版本；Ampere（sm_86）要包含在編譯目標內。
 
 待實測（Caloud）：
 
@@ -730,3 +732,150 @@ AIHub 端（預估一批可完成）：
 - `aihub-local` 專案由誰建立與維運；17.3「待實測（Caloud）」的四項。
 - 供應商顯示名稱（後臺用，例如「AIHub 地端」）。
 - 內部金鑰同時使用地端的上限（等於引擎槽位數，PoC 後決定）。
+
+### 17.8 後臺新建地端模型與 scale out（2026-12-15 評估，尚未決定）
+
+使用者提出：後臺可以新建地端模型；負荷過高時開啟更多相同的服務節點做負載平衡。
+
+結論：**分三段都可行，但「自動擴充」受 GPU 張數與冷啟動時間限制，不是軟體能解決的。**
+
+Caloud 提供與沒提供的（使用手冊 https://caloud.tw/guide 與 Caloud MCP 的說明）：
+
+- 有：MCP 端點 `https://caloud.cafeca.io/mcp`，以權杖 `Authorization: Bearer cld_…` 呼叫，權限分讀取、部署與設定、刪除，操作都留稽核紀錄；`create_app` 上傳 compose 建立並部署 App（不可用 `build`、`ports`、主機路徑掛載，所以要先有建好的映像）；`stop_app`、`get_app`、`get_app_logs`。
+- 沒有：副本數（replicas）、自動擴充、跨實例的負載平衡、專案之間的內網。每個網址的流量只送到一個對外服務。
+- GPU：沒宣告 `gpu_memory` 的服務獨占一張卡；沒有足夠顯示記憶體的節點時部署失敗，不會排隊。每位使用者最多 20 個專案。
+
+因此負載平衡由 AIHub 的 gateway 做，節點由 AIHub 透過 Caloud MCP 建立：
+
+| 階段 | 內容 | 依賴 |
+| --- | --- | --- |
+| 1 多節點與負載平衡 | 新資料表 `model_endpoints`（模型、網址、加密金鑰、槽位數、狀態、健康檢查結果）；一個地端模型可有多個節點；gateway 以 Redis 計數選「進行中請求最少」的健康節點，節點失敗時換下一個重試（尚未送出任何內容時才重試），全滿回 429。後臺可手動新增、停用節點 | 只有 AIHub。現在就能做 |
+| 2 後臺新建地端模型 | 後臺選「範本」（引擎映像 + 模型 + 啟動參數，例如 Strata + Qwen4-35B-A3B）→ AIHub 以 Caloud 權杖呼叫 `create_app` → 輪詢 `get_app` 到 running → 健康檢查通過後登錄為節點並建立模型。「新增節點」「停止節點」同理 | 預先建好並推到 registry 的引擎映像；Caloud 權杖（部署與設定，不給刪除）以主金鑰加密存放；確認 `create_app` 的 compose 能宣告 GPU 與 `x-caloud` |
+| 3 自動擴充 | 規則：全部節點滿載持續 N 分鐘 → 啟動一個預先建立的備用節點；閒置 M 分鐘 → 停止。設節點數上限 | 多張 GPU；可接受的冷啟動時間 |
+
+限制：
+
+- **GPU 張數是上限**：目前只有 `cafeca-aihub-001` 一張 A6000。同一張卡開兩個 Strata 不會增加吞吐（輸出速度受顯示記憶體頻寬限制，兩個實例互搶），正確做法是調高單一實例的 `parallel` 槽位。真正的 scale out 需要 Caloud 加入更多 GPU 節點。
+- **冷啟動以分鐘計**：新節點要下載約 50 GB 權重（每個 App 的 volume 各自獨立，手冊沒有共用 volume 的說明）並載入約 23 GiB，來不及應付突發尖峰。自動擴充只能用「預先建好、已下載權重、平常停止」的備用節點；Caloud 的暫停會保留資料與資源，停止後 GPU 是否釋放待確認。
+- **引擎限制**：Strata 只支援特定模型家族。要讓後臺新建「任意」地端模型，範本需包含 vLLM 或 llama.cpp 的映像。
+- **權杖風險**：具部署權限的 Caloud 權杖放在 AIHub 內，AIHub 被入侵等於可在 Caloud 部署容器。只允許管理者帳號操作、範本固定不接受自由輸入的 compose、所有操作記入稽核。
+- 目前地端只給內部金鑰用，負荷有限；階段 3 的效益要等有第二張 GPU 且用量成長後才顯現。
+
+待確認（Caloud）：`create_app` 是否支援 GPU 宣告；停止的 App 是否釋放 GPU；能否指定或得知節點落在哪張卡；App 數量上限是否與專案的 20 個共用；Edge 逾時（同 17.3）。
+
+## 18. 內建 Locutus 節點模型（2026-12-16 定案，尚未實作）
+
+**使用者的決定（2026-12-16）**：
+
+1. **不對外、不開放**：`locutus/*` 不列在 `/v1/models`、「模型與價格」與 API 文件，不對外標價。
+2. **限內部服務金鑰試行**：一般金鑰呼叫回 404；內部金鑰照常記錄用量，價格 0、不扣預算，成本列在內部服務成本（同 17.4 的做法）。日後要開放給用戶時再決定價格。
+3. **後端維持 Strata**：節點是 `locutusd` + Strata（Borg 現有的組合），不改用 llama.cpp；`formats = ["openai", "anthropic"]`。
+4. **節點和 AIHub 同一個 Caloud 專案**：節點直接連 `ws://gateway:8080/locutus/link`，不經 Edge 與 web。
+
+使用者提出（2026-12-16）：參考 Borg，AIHub 內建「Locutus 節點」作為可選的模型來源；不使用 Strata；AIHub 直接調用 Locutus，提供給用戶使用。
+
+### 18.1 做法概要
+
+Borg 已有現成的機制：`locutusd` 的 `[platform]`（Borg `docs/spec/locutus-platform-link.md`，協定 `borg-locutus-link/1`，原本給 sinobee.ai 用）。節點**主動以 WebSocket 連到平台的集線器**，平台把 OpenAI／Anthropic 格式的請求原樣派給節點，節點交給自己的推論後端、串流原樣送回，結束時附上簽章的收據。AIHub 實作平台端的集線器，節點端沿用 `locutusd`，後端仍是 Strata。
+
+```
+用戶 ─(sk-aihub)→ gateway ─(行程內)→ Locutus 集線器 ◀─WSS 節點主動連入─ locutusd ─HTTP→ Strata（GPU）
+                     │  預扣、結算、能力降級沿用                      └ 同一個 Caloud 專案的 locutus 服務（cafeca-aihub-001）
+                     └ 其他七家上游（不變）
+```
+
+相對第 17 節的差別：
+
+| 項目 | 第 17 節（Strata 直連） | 本節（Locutus） |
+| --- | --- | --- |
+| 連線方向 | gateway 呼叫節點的 HTTPS 網址 | 節點連入 AIHub；節點不需要對外網址與 API 金鑰 |
+| 節點身分 | 共用的 API 金鑰 | 節點金鑰（secp256k1）導出的地址，後臺登錄後才派單 |
+| 多節點 | 要另做節點表與負載平衡（17.8 階段 1） | 協定內建：派給進行中最少的節點，超過 `slots + 3` 回 503 |
+| 稽核 | 無 | 每個請求有節點簽章的收據（請求雜湊、模型 sha256、token 數） |
+| 節點位置 | 只能在 AIHub 連得到的地方 | 任何能連出的機器（Caloud、機房、NAT 後面） |
+| 引擎 | Strata | Strata（可換任何 OpenAI 相容後端） |
+| 對象 | 只給內部金鑰 | 只給內部金鑰（試行） |
+
+### 18.2 AIHub 端
+
+集線器放在 gateway 行程內（`apps/gateway/src/locutus/`），不另開服務：
+
+- **節點入口** `GET /locutus/link`（WebSocket）：challenge → hello（EIP-191 簽章，以 viem `verifyMessage` 驗證，`ts` 誤差 120 秒內、nonce 一次性）→ 地址在登錄名單才 welcome；每 20 秒 ping；同一地址的新連線取代舊連線。
+- **派單**：`job` → `head`／`data`／`end`（含收據）／`fail`；用戶斷線或逾時送 `cancel`。選進行中最少、宣告該模型的節點。
+- **集線器名稱**：節點只簽給它設定的集線器名稱（`[platform] hub`；沒設定時是連線網址的主機名稱，同專案連 `ws://gateway:8080` 時會是 `gateway`）。閘道的名稱是環境變數 `LOCUTUS_HUB_NAME`，預設為對外網址的主機名稱（`aihub.caloud.tw`）；節點要設定相同的 `hub`，否則不簽 hello。
+- **供應商 `locutus`**（第 2 批的 migration 新增，`kind` = locutus，不需要金鑰與網址）：gateway 的相容路徑把上游請求交給集線器而不是 HTTP；預扣、依 usage 結算、串流中斷估算、`finish_reason`、能力降級全部沿用。**`/v1/messages` 不支援 Locutus 的模型**（這個端點目前只服務 Anthropic 的模型，沒有格式轉換）：內部金鑰會得到 400 並被告知改用 `/v1/chat/completions`。節點宣告的 anthropic 格式之後可以用來做原生直通，另案處理。
+- **沒有可用節點**：回 503 `upstream_unavailable`，退還預扣。
+- **資料表**：`locutus_nodes`（地址、名稱、啟用、最後連線時間、代理程式版本）、`locutus_receipts`（請求 id、節點地址、請求雜湊、模型、模型 sha256、提示與輸出 token、簽章、是否有效）。計費以 gateway 自己解析的 usage 為準，收據用於稽核與日後和節點營運者對帳；收據的 token 數與 gateway 解析的不一致時在後臺標示。
+- **後臺「Locutus 節點」**（供應商與模型之下）：登錄／停用節點地址；顯示在線狀態、槽位與進行中數量、節點宣告的模型（id、sha256、上下文長度、是否能看圖）、最近的收據與無效收據數。「同步模型」把節點宣告的模型建立為 `locutus/<id>`，**預設不開放、價格 0，管理者填入價格後才能開放**。這就是「可選模型」：節點供應什麼，後臺就能選什麼。
+- **連線路徑**（已決定同專案）：節點以 compose 內網連 `ws://gateway:8080/locutus/link`。gateway 的這個路徑不經 web 轉發，外部連不到；仍然要求 hello 簽章與登錄名單。
+
+`.caloud/compose.yml` 新增的服務（草稿）：
+
+```yaml
+  locutus:
+    image: ghcr.io/cafeca-io/borg-locutus:<標籤>   # Borg 倉庫建置的公開映像：CUDA runtime + Strata + locutusd
+    environment:
+      LOCUTUS_HUB: ws://gateway:8080/locutus/link
+      LOCUTUS_HUB_NAME: aihub.caloud.tw           # 要和閘道的集線器名稱相同（閘道預設取對外網址的主機名稱）
+      LOCUTUS_MODEL: qwen4-35b-a3b                # 映像內的模型預設檔
+    volumes:
+      - locutus:/data                             # 節點金鑰與模型權重
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+    x-caloud:
+      gpu_memory: 40g                             # 2026-12-16 決定以 40 GB 規劃
+    depends_on:
+      gateway:
+        condition: service_started
+```
+
+同專案的代價與待實測：
+
+- AIHub 每次推送，Caloud 是否會重建沒有變動的 `locutus` 服務；若會，每次部署都要重新載入約 23 GiB 權重（權重在 volume，不必重新下載），期間 `locutus/*` 回 503。gateway 重啟時節點會自動重連（間隔 1、2、4… 秒，最多 60 秒）。
+- Caloud 的十階段驗證環境是否也配 GPU、是否等 `locutus` 就緒；需要時在驗證環境以環境變數讓節點不載入模型。
+- 整個專案會被排到有 GPU 的 Runner（`cafeca-aihub-001`），web、gateway、Postgres 跟著搬；17.3「待實測」的記憶體上限、權重下載、CUDA 版本仍適用。Edge 逾時不再影響節點連線。
+
+### 18.3 節點端
+
+映像（由 Borg 倉庫建置並推到 GHCR，沿用 `deploy/caloud/build-push.sh` 的做法；Borg 是私有倉庫，AIHub 不直接建置）：CUDA runtime（≤ 13.5，見 17.3）＋ Strata（Linux／CUDA 建置，含 sm_86）＋ `locutusd` ＋ 啟動腳本。
+
+- **可選模型**：映像內附一份模型清單（預設檔），以環境變數 `LOCUTUS_MODEL` 選擇；啟動腳本下載對應的權重到 volume、核對 sha256、啟動 Strata，再產生 `locutus.toml` 啟動 `locutusd`。第一批預設檔：`qwen4-35b-a3b`（Strata 的 Ultra 檔，見 17.3）。
+- `locutus.toml`：只有 `[platform]`（`url` 指向 AIHub、`slots` 等於 Strata 的 `parallel`、`formats = ["openai", "anthropic"]`、`context`；Strata 的 API 請求監看關閉），`listen` 留空、不設 `chain_url`（不登記到 BorgChain、不收通道付款；之後要同時服務 drone 再加）。
+- 節點金鑰：第一次啟動時 `locutusd init` 在 volume 產生 keystore，地址印在 log，管理者把它登錄到 AIHub 後臺。
+- 部署在 AIHub 的 Caloud 專案內（18.2 的 compose），不需要對外網址與 API 金鑰。
+- scale out：再部署一個相同的節點（另一張 GPU 或另一台機器）、登錄地址即可，集線器自動分流。17.8 的階段 2（後臺呼叫 Caloud 建立節點）、階段 3（自動擴充）仍可在此之上做，GPU 張數與冷啟動的限制不變。
+
+Borg 需要配合的修改（依 Borg 的守則，要先與主人確認並更新其設計文件）：
+
+- `locutus-platform-link.md` 與 `link.rs` 的註解把平台從單指 sinobee.ai 改為通用（協定本身不用改）。
+- 節點映像與啟動腳本（新檔，`deploy/` 之下）；模型預設檔清單。
+- 視需要：`[platform]` 接受多個集線器（同一個節點同時供應 sinobee.ai 與 AIHub）；一個節點宣告多個模型（`LinkConfig.models` 已是陣列，設定檔目前只有一個）。
+
+### 18.4 與 Borg 的關係
+
+Borg 在 2026-12-15 決定測試網的 drone 改用 AIHub 推論、不自架 Locutus（原因是當時 Caloud 的 GPU 只有 16 GB）。本方案之後的路徑是 drone → AIHub → Locutus 節點 → Strata，不構成循環：供應 AIHub 的節點只用本機後端，不得把後端指向 AIHub。同一個節點日後也能登記到 BorgChain 直接服務 drone（`/borg/locutus/1`），與供應 AIHub 並存。
+
+### 18.5 補充決定（2026-12-16）與待決
+
+- **顯示記憶體以 40 GB 規劃**（compose `x-caloud.gpu_memory: 40g`，不再獨占整張卡）：2 個槽位、每槽上下文 262,144。
+- **預設值**（估算，節點實測後調整；由 gateway 對 `locutus/*` 執行）：預設思考等級 `low`，`xhigh` 降為 `high`（標頭 `x-aihub-adjusted: reasoning_effort`），其他值原樣交給節點；`max_tokens` 預設 16,384，上限是模型的 `maxOutputTokens`（同步模型時設 65,536）；估計的輸入超過上下文長度回 400，輸入加輸出超過時把輸出上限調降到放得下（有指定時以 `x-aihub-adjusted: max_tokens` 告知）。依據見 `docs/spec/locutus-node-requirements.md` §4。
+- **節點金鑰用 keystore**，不用明文檔。容器內沒有 TPM，密碼來源由 Borg 決定。
+- **Borg 端的工作由 Borg 專案處理**：需求文件 `docs/spec/locutus-node-requirements.md`。
+- 待決：日後開放給用戶時的價格。
+
+### 18.6 實作批次
+
+| 批次 | 內容 | 驗收 |
+| --- | --- | --- |
+| 1 | 集線器：協定訊框、hello 驗章、派單與取消、容量規則、收據驗章；migration `0018_locutus_nodes`（`locutus_nodes`、`locutus_receipts`）。**已完成（2026-12-16）**：`apps/gateway/src/locutus/`（`proto.ts`、`hub.ts`、`ws.ts`），閘道啟動時在 `/locutus/link` 接受節點；`packages/db/src/locutus.ts`。集線器還沒有接到 `/v1/*`（第 2 批），`locutus` 供應商那一列也留到第 2 批一起加，避免後臺先出現一個不能用的供應商 | 集線器 31 個、WebSocket 入口 5 個測試，gateway 全部 122 個通過；hello 簽章與 Borg 的固定向量相同。以真的 PostgreSQL 驗證 migration、節點登錄／停用與收據寫入。**與真的 `locutusd` 互通**（Borg `44b6982` 編譯，後端是假的 OpenAI 伺服器，`apps/gateway/scripts/locutus-interop.ts`）：未登錄被拒後自動重連、串流（含切在多位元組字中間的內容）、非串流、Anthropic 格式、取消後節點停止讀取後端、兩個並行、集線器重啟後重連，18 項全過，收據全部驗證有效 |
+| 2 | gateway 的 `locutus` 上游接到既有相容路徑；計費、`finish_reason`、工具呼叫與 `response_format` 的能力設定；內部金鑰限定；思考等級與輸出上限。**已完成（2026-12-16）**：migration `0019_locutus_provider`（供應商 `locutus`，`kind` = locutus，預設停用）；目錄的 `internalOnly`（一般金鑰 404、不列入 `/v1/models`）；`apps/gateway/src/locutus/upstream.ts`（`locutusFetch`、`applyLocutusPolicy`）；`/v1/chat/completions` 的相容路徑只把「送出」換成派單，其餘不變；收據紀錄帶閘道的請求編號。串流途中呼叫端離開時通知節點停止（其他上游是讀完才結算），請求記為 `aborted` | gateway 137 個測試全過（新增 15 個）。**整套實測**：真的 PostgreSQL（全新資料庫套用到 0019）＋建置後的閘道＋真的 `locutusd`（後端是假的 OpenAI 伺服器）：一般金鑰 404、`/v1/models` 不列出、內部金鑰的非串流與串流、預設 `low` 與 `max_tokens` 16,384、`xhigh` 降為 `high`、請求紀錄（成本 0、token 數正確）、收據與請求對得上且 token 數一致、節點離線回 503，10 項全過。**尚未驗證**：真的 Strata（思考內容的欄位、`reasoning_effort` 接受哪些值、串流的 usage）要等節點映像 |
+| 3 | 後臺「Locutus 節點」與同步模型；`locutus/*` 僅限內部金鑰（一般金鑰 404，不列入 `/v1/models` 與前臺） | 登錄 → 上線 → 同步 → 內部金鑰可呼叫、一般金鑰 404 |
+| 4 | 節點映像（Borg 倉庫）；`.caloud/compose.yml` 加 `locutus` 服務 | `cafeca-aihub-001` 上線，正式站實測一般對話、串流、工具呼叫、`json_schema`；量測 1、2、4 個並行的速度，決定槽位數；連續 72 小時 |
+| 5 | 內部文件；成本與收入頁的內部服務成本列出 Locutus 用量（不寫進對外的 `docs/API.md`） | — |
+
+批次 1–3 只動 AIHub，不依賴 GPU，可以先做。
+
+第 2 批之後、第 3 批之前的狀態：`locutus` 供應商預設停用，後臺的「供應商與模型」會出現「Locutus 節點」一列但還不能啟用（現有畫面要求先設定金鑰），也還沒有登錄節點與同步模型的畫面；這些在第 3 批補上。

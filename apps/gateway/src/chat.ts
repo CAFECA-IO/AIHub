@@ -27,6 +27,8 @@ import type { ApiKeyInfo } from "./app";
 import type { Catalog } from "./catalog";
 import { captureKnowledge, type SaveKnowledge } from "./knowledge";
 import { handleCompat } from "./compat";
+import { visibleTo } from "./catalog";
+import type { LocutusDispatch } from "./locutus/upstream";
 
 export interface ChatDeps {
   /** 模型目錄與上游設定；供應商沒有金鑰時端點回 503 */
@@ -39,6 +41,8 @@ export interface ChatDeps {
   log?: (entry: Record<string, unknown>) => void;
   /** 保存知識經驗；未提供時不保存 */
   saveKnowledge?: SaveKnowledge;
+  /** Locutus 集線器的派單；未提供時 Locutus 的模型回 503 */
+  locutus?: LocutusDispatch;
 }
 
 /** 單次上游呼叫的時限。孤兒請求的回收時限必須比它長。 */
@@ -126,11 +130,12 @@ export function createChatHandler(deps: ChatDeps) {
       return c.json(err("Request body must be valid JSON.", "invalid_request_error", "invalid_json"), 400);
     }
     const resolved = await deps.catalog.resolve(req?.model);
-    if (!resolved) return c.json(err(`The model \`${String(req?.model)}\` does not exist. See GET /v1/models.`, "invalid_request_error", "model_not_found", "model"), 404);
+    // 僅限內部的模型對一般金鑰等同不存在
+    if (!resolved || !visibleTo(resolved, key)) return c.json(err(`The model \`${String(req?.model)}\` does not exist. See GET /v1/models.`, "invalid_request_error", "model_not_found", "model"), 404);
     const { model, apiKey, baseUrl } = resolved;
     if (!apiKey) return c.json(err("This provider is not configured.", "upstream_error", "provider_unavailable"), 503);
     // OpenAI 相容的上游：請求原樣轉發
-    if (resolved.kind === "openai") return handleCompat(c, deps, req, { ...resolved, apiKey }, started);
+    if (resolved.kind !== "anthropic") return handleCompat(c, deps, req, { ...resolved, apiKey }, started);
 
     let t;
     try {

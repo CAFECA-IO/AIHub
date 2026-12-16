@@ -4,8 +4,10 @@ import { MODELS, toCapabilities, toPriceTiers, type ModelInfo } from "@aihub/pro
 /** 一個可呼叫的模型與它的上游設定 */
 export interface ResolvedModel {
   model: ModelInfo;
-  /** 上游協定 */
-  kind: "anthropic" | "openai";
+  /** 上游協定；locutus 是經集線器派給 Locutus 節點的 OpenAI 相容格式（沒有網址與金鑰） */
+  kind: "anthropic" | "openai" | "locutus";
+  /** 只有內部服務金鑰可以呼叫，不列在 /v1/models（Locutus 節點的模型） */
+  internalOnly?: boolean;
   baseUrl: string;
   /** 沒設定金鑰時為 undefined；端點回 503 */
   apiKey?: string;
@@ -18,6 +20,12 @@ export interface Catalog {
   /** 以對外名稱找模型；停用或不存在回傳 null。anthropicAlias 為 true 時也接受 Anthropic 的上游代號（claude-…）。 */
   resolve(id: unknown, o?: { anthropicAlias?: boolean }): Promise<ResolvedModel | null>;
 }
+
+/** Locutus 供應商沒有上游金鑰；填這個值讓「沒有金鑰就不可用」的檢查通過 */
+export const LOCUTUS_NO_KEY = "locutus";
+
+/** 這把金鑰看不看得到這個模型：僅限內部的模型對一般金鑰等同不存在 */
+export const visibleTo = (m: ResolvedModel, key: { internal?: unknown }): boolean => !m.internalOnly || Boolean(key.internal);
 
 interface Snapshot {
   at: number;
@@ -49,7 +57,7 @@ export function createCatalog(o: CatalogOptions): Catalog {
     const entries: ResolvedModel[] = [];
     for (const p of providers) {
       if (!p.enabled) continue;
-      if (p.kind !== "anthropic" && p.kind !== "openai") continue;
+      if (p.kind !== "anthropic" && p.kind !== "openai" && p.kind !== "locutus") continue;
       const env = o.env?.[p.id];
       let apiKey: string | undefined;
       if (p.keyCipher) {
@@ -58,13 +66,14 @@ export function createCatalog(o: CatalogOptions): Catalog {
         } catch (e) {
           onError(`cannot decrypt the upstream key of provider ${p.id}; check AIHUB_SECRET_KEY`, e instanceof Error ? e.message : e);
         }
-      } else apiKey = env?.apiKey || undefined;
+      } else apiKey = p.kind === "locutus" ? LOCUTUS_NO_KEY : env?.apiKey || undefined;
       for (const m of models) {
         if (m.providerId !== p.id || !m.enabled) continue;
         try {
           entries.push({
             model: { id: m.id, provider: p.id, upstreamId: m.upstreamId, name: m.name, contextWindow: m.contextWindow, maxOutputTokens: m.maxOutputTokens, prices: toPriceTiers(m.prices), capabilities: toCapabilities(m.capabilities) },
             kind: p.kind,
+            ...(p.kind === "locutus" ? { internalOnly: true } : {}),
             baseUrl: env?.baseUrl || p.baseUrl,
             apiKey,
             maxTokensParam: p.maxTokensParam,
@@ -94,7 +103,7 @@ export function createCatalog(o: CatalogOptions): Catalog {
   };
 
   return {
-    list: async () => (await get()).entries.filter((e) => e.apiKey).map((e) => e.model),
+    list: async () => (await get()).entries.filter((e) => e.apiKey && !e.internalOnly).map((e) => e.model),
     resolve: async (id, opt) => {
       if (typeof id !== "string") return null;
       const { entries } = await get();
@@ -107,7 +116,7 @@ export function createCatalog(o: CatalogOptions): Catalog {
 export function staticCatalog(upstream: { apiKey?: string; baseUrl: string }, extra: ResolvedModel[] = []): Catalog {
   const entries: ResolvedModel[] = [...MODELS.map((model) => ({ model, kind: "anthropic" as const, baseUrl: upstream.baseUrl, apiKey: upstream.apiKey, maxTokensParam: "max_tokens" })), ...extra];
   return {
-    list: async () => entries.filter((e) => e.apiKey).map((e) => e.model),
+    list: async () => entries.filter((e) => e.apiKey && !e.internalOnly).map((e) => e.model),
     resolve: async (id, opt) => entries.find((e) => e.model.id === id) ?? (opt?.anthropicAlias ? entries.find((e) => e.kind === "anthropic" && e.model.upstreamId === id) : undefined) ?? null,
   };
 }

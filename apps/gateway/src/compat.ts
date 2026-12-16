@@ -32,6 +32,7 @@ import type { ApiKeyInfo } from "./app";
 import type { ResolvedModel } from "./catalog";
 import { DEPOSIT_HINT } from "./accounts";
 import { captureKnowledge } from "./knowledge";
+import { applyLocutusPolicy, locutusFetch } from "./locutus/upstream";
 import { err, forwardRetryAfter, knowledgeMessage, limitMessage, mapUpstreamError, NO_USAGE, UPSTREAM_TIMEOUT_MS, usageFields, usd, type ChatDeps } from "./chat";
 
 const MIN_AUTO_MAX_TOKENS = 1024;
@@ -44,9 +45,14 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
 
   // OpenAI 的模型帶工具時改走 Responses API（Chat Completions 不接受 GPT-6 系列的工具呼叫）
   const viaResponses = wantsResponsesApi(req, model);
+  // Locutus 節點的模型：請求格式相同，只是經集線器派給節點，另有思考等級與輸出上限的限制
+  const locutus = upstream.kind === "locutus";
+  if (locutus && !deps.locutus) return c.json(err("This provider is not configured.", "upstream_error", "provider_unavailable"), 503);
   let t;
+  let adjusted: string[] = [];
   try {
     t = viaResponses ? prepareResponsesRequest(req, model, estimateInput(req)) : prepareCompatRequest(req, model, upstream.maxTokensParam);
+    if (locutus) adjusted = applyLocutusPolicy(t as ReturnType<typeof prepareCompatRequest>, model);
   } catch (e) {
     if (e instanceof BadRequestError) return c.json(err(e.message, "invalid_request_error", "invalid_request", e.param), 400);
     throw e;
@@ -65,7 +71,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
         t.maxTokens = Number(affordable);
         t.body[t.maxTokensParam] = t.maxTokens;
         reserve = reserveFor(t.maxTokens);
-        c.header("x-aihub-adjusted", "max_tokens");
+        adjusted.push("max_tokens");
       }
     }
   }
@@ -77,6 +83,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   }
   const requestId = begun.requestId;
   c.header("x-request-id", requestId);
+  if (adjusted.length) c.header("x-aihub-adjusted", [...new Set(adjusted)].join(","));
 
   const settle = async (f: Omit<FinishRequest, "requestId" | "latencyMs">) => {
     const latencyMs = Date.now() - started;
@@ -95,12 +102,14 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   const timeout = setTimeout(() => upstreamAbort.abort(), UPSTREAM_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await deps.fetch(`${upstream.baseUrl.replace(/\/+$/, "")}/${viaResponses ? "responses" : "chat/completions"}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${upstream.apiKey}` },
-      body: JSON.stringify(t.body),
-      signal: upstreamAbort.signal,
-    });
+    res = locutus
+      ? await locutusFetch(deps.locutus!, { model: model.upstreamId, path: "chat/completions", body: JSON.stringify(t.body), requestId, signal: upstreamAbort.signal })
+      : await deps.fetch(`${upstream.baseUrl.replace(/\/+$/, "")}/${viaResponses ? "responses" : "chat/completions"}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${upstream.apiKey}` },
+          body: JSON.stringify(t.body),
+          signal: upstreamAbort.signal,
+        });
   } catch {
     clearTimeout(timeout);
     await fail("upstream_unreachable");
@@ -112,6 +121,9 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     const body = await res.json().catch(() => null);
     // 有些上游把錯誤包在陣列裡
     const m = mapUpstreamError(res.status, Array.isArray(body) ? body[0] : body);
+    // 集線器自己的錯誤（沒有節點、節點都滿、節點斷線）：用它的說明，不說成上游過載
+    const hubError = locutus ? (body as { error?: { type?: string; message?: string } } | null)?.error : undefined;
+    if (hubError?.type?.startsWith("locutus_") && hubError.message) Object.assign(m, { type: "upstream_error", message: hubError.message });
     if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", model.provider, res.status);
     else if (m.code === "upstream_quota_exhausted" || m.code === "upstream_model_not_found") console.error(`upstream ${m.code}`, model.id, res.status, JSON.stringify(body)?.slice(0, 500));
     await fail(m.code);
@@ -172,9 +184,11 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   return stream(c, async (out) => {
     const state = newCompatStreamState();
     // 呼叫端中途斷線時不中止上游：用量在串流結尾才回報，讀完才能確實結算
+    // Locutus 節點例外：沒有人在讀就通知節點停止，不讓它為離開的呼叫端繼續佔用 GPU
     let clientGone = false;
     out.onAbort(() => {
       clientGone = true;
+      if (locutus) upstreamAbort.abort();
     });
     const send = async (text: string) => {
       if (clientGone) return;
@@ -246,6 +260,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     // 上游沒有正常送完：已產生的內容照樣計費，用量以回報值或估算值為準
     const usage = state.usage ?? estimateCompatUsage(state, t.estimatedInputTokens);
     const code = state.error?.type ?? "upstream_stream_interrupted";
+    if (locutus && clientGone) return void (await settle({ status: "aborted", ...charge(usage), upstreamId, errorCode: state.usage ? undefined : "usage_estimated" }));
     await settle({ status: "error", ...charge(usage), upstreamId, errorCode: code });
     await send(`data: ${JSON.stringify(err("The upstream provider ended the stream unexpectedly.", "upstream_error", code))}\n\n`);
   });
