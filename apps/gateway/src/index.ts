@@ -1,6 +1,6 @@
 import { serve } from "@hono/node-server";
 import { randomUUID } from "node:crypto";
-import { decryptSecret, knowledgeKey, parseSecretKey, sealJson, signInNonceKey } from "@aihub/auth";
+import { gatewayInternalToken, decryptSecret, knowledgeKey, parseSecretKey, sealJson, signInNonceKey } from "@aihub/auth";
 import { DEFAULT_DEPOSIT_POLICY } from "@aihub/billing";
 import { DEPOSIT_SNAPSHOT_KEY, RpcDepositSource, borgchainConfig, parseSnapshot } from "@aihub/borgchain";
 import { findEnabledLocutusNode, insertLocutusReceipt, touchLocutusNode, beginRequest, createDb, expireCouponGrants, insertKnowledge, runPlanJobs, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey, createAgentApiKey, findDepositsByTx, getChainState, listRecentDeposits, revokeApiKey } from "@aihub/db";
@@ -61,7 +61,15 @@ const locutusHub = new LocutusHub({
   // 只有節點與計量資料，不含請求與回應內容
   log: (e) => console.log(JSON.stringify(e)),
 });
+let internalToken: string | null = null;
+try {
+  internalToken = gatewayInternalToken(process.env.AIHUB_SECRET_KEY);
+} catch {
+  // 主金鑰不可用：後臺的 Locutus 節點頁讀不到連線狀態（下面另有警告）
+}
+
 const app = createApp({
+  locutusAdmin: { token: internalToken, status: () => locutusHub.status(), disconnect: (address) => locutusHub.disconnect(address, "disabled by the platform") },
   pingDb: ping,
   enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1",
   findApiKey: (hash) => findActiveApiKey(db, hash),

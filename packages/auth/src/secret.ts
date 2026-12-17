@@ -73,3 +73,9 @@ export function openBytes(sealed: Buffer, key: Buffer, aad: string): Buffer {
   decipher.setAuthTag(sealed.subarray(12, 28));
   return Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]);
 }
+
+/**
+ * web 呼叫閘道內部管理端點（/internal/*）用的權杖：兩個服務各自由主金鑰導出，不必另外設定或保存。
+ * 這些端點只在專案內網聽得到（web 只轉發 /v1/*），權杖是第二道防線。
+ */
+export const gatewayInternalToken = (masterValue: string | undefined): string => deriveDataKey(parseSecretKey(masterValue), "gateway internal api").toString("base64url");

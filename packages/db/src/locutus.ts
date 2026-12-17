@@ -1,7 +1,7 @@
 /** Locutus 節點的登錄與收據。管理用的函式，呼叫端必須先確認操作者是管理者。 */
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { Db } from "./index";
-import { locutusNodes, locutusReceipts } from "./schema";
+import { locutusNodes, locutusReceipts, requests } from "./schema";
 
 export type LocutusNodeRow = typeof locutusNodes.$inferSelect;
 export type NewLocutusReceipt = typeof locutusReceipts.$inferInsert;
@@ -53,4 +53,59 @@ export async function touchLocutusNode(db: Db, address: string, agent: string | 
 /** 寫入收據；同一個派單編號只留第一筆 */
 export async function insertLocutusReceipt(db: Db, r: NewLocutusReceipt): Promise<void> {
   await db.insert(locutusReceipts).values(r).onConflictDoNothing({ target: locutusReceipts.jobId });
+}
+
+export interface LocutusNodeStats extends LocutusNodeRow {
+  receipts: number;
+  invalidReceipts: number;
+}
+
+/** 登錄的節點與各自的收據數 */
+export async function listLocutusNodesWithStats(db: Db): Promise<LocutusNodeStats[]> {
+  const [nodes, counts] = await Promise.all([
+    listLocutusNodes(db),
+    db
+      .select({ address: locutusReceipts.nodeAddress, receipts: sql<number>`count(*)::int`, invalid: sql<number>`count(*) filter (where not ${locutusReceipts.valid})::int` })
+      .from(locutusReceipts)
+      .groupBy(locutusReceipts.nodeAddress),
+  ]);
+  const by = new Map(counts.map((c) => [c.address, c]));
+  return nodes.map((n) => ({ ...n, receipts: by.get(n.address)?.receipts ?? 0, invalidReceipts: by.get(n.address)?.invalid ?? 0 }));
+}
+
+export interface LocutusReceiptView {
+  id: bigint;
+  createdAt: Date;
+  nodeAddress: string;
+  model: string;
+  promptTokens: number;
+  outputTokens: number;
+  valid: boolean;
+  invalidReason: string | null;
+  requestId: string | null;
+  /** 閘道自己解析的用量（計費依據）；找不到對應的請求時為 null */
+  billedPromptTokens: number | null;
+  billedCompletionTokens: number | null;
+}
+
+/** 最近的收據，附上對應請求的計費用量，方便比對 */
+export async function recentLocutusReceipts(db: Db, limit = 20): Promise<LocutusReceiptView[]> {
+  return db
+    .select({
+      id: locutusReceipts.id,
+      createdAt: locutusReceipts.createdAt,
+      nodeAddress: locutusReceipts.nodeAddress,
+      model: locutusReceipts.model,
+      promptTokens: locutusReceipts.promptTokens,
+      outputTokens: locutusReceipts.outputTokens,
+      valid: locutusReceipts.valid,
+      invalidReason: locutusReceipts.invalidReason,
+      requestId: locutusReceipts.requestId,
+      billedPromptTokens: requests.promptTokens,
+      billedCompletionTokens: requests.completionTokens,
+    })
+    .from(locutusReceipts)
+    .leftJoin(requests, eq(requests.id, locutusReceipts.requestId))
+    .orderBy(desc(locutusReceipts.id))
+    .limit(limit);
 }

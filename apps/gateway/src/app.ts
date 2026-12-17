@@ -1,4 +1,5 @@
 import { hashApiKey } from "@aihub/auth";
+import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
@@ -36,6 +37,11 @@ export interface AppDeps {
   agents?: AgentDeps;
   /** 純 API 的儲值（/v1/deposit*）；未提供時不註冊 */
   deposit?: DepositDeps;
+  /**
+   * 給後臺（web）查詢與操作 Locutus 集線器的內部端點（/internal/locutus/*）；未提供時不註冊。
+   * token 為 null（主金鑰不可用）時一律回 503。
+   */
+  locutusAdmin?: { token: string | null; status: () => unknown; disconnect: (address: string) => boolean };
 }
 
 type Env = { Variables: { apiKey: ApiKeyInfo } };
@@ -160,6 +166,24 @@ export function createApp(deps: AppDeps = {}) {
       },
     });
   });
+
+  if (deps.locutusAdmin) {
+    const admin = deps.locutusAdmin;
+    // 內部端點：web 以主金鑰導出的權杖呼叫；web 只轉發 /v1/*，外部連不到這裡
+    const guard = createMiddleware(async (c, next) => {
+      if (!admin.token) return c.json(apiError("The gateway's secret key is not configured.", "server_error", "not_configured"), 503);
+      const got = Buffer.from(/^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "");
+      const want = Buffer.from(admin.token);
+      if (got.length !== want.length || !timingSafeEqual(got, want)) return c.json(apiError("Not found.", "invalid_request_error", "not_found"), 404);
+      await next();
+    });
+    app.get("/internal/locutus/status", guard, (c) => c.json({ nodes: admin.status() }));
+    app.post("/internal/locutus/disconnect", guard, async (c) => {
+      const body = (await c.req.json().catch(() => null)) as { address?: unknown } | null;
+      if (typeof body?.address !== "string") return c.json(apiError("`address` is required.", "invalid_request_error", "invalid_request"), 400);
+      return c.json({ disconnected: admin.disconnect(body.address) });
+    });
+  }
 
   if (deps.agents) registerAgentRoutes(app, deps.agents, requireApiKey);
   if (deps.deposit) registerDepositRoutes(app, deps.deposit, requireApiKey);

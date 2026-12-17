@@ -74,6 +74,20 @@ export async function internalCostMonthly(db: Db, since: Date) {
   return (rows as unknown as { m: string; id: string; name: string; cost: string }[]).map((r) => ({ month: r.m, keyId: r.id, name: r.name, costMicro: BigInt(r.cost) }));
 }
 
+/**
+ * since 之後每個月、每個 Locutus 模型的用量。Locutus 的呼叫價格為 0（不產生上游成本），
+ * 它的成本是節點的硬體，所以這裡統計的是請求數與 token 數。
+ */
+export async function locutusUsageMonthly(db: Db, since: Date) {
+  type Row = { m: string; model: string; n: number; failed: number; prompt: string; completion: string; ms: string };
+  const rows = await db.execute<Row>(sql`
+    select ${month("created_at")} as m, model_id as model, count(*)::int as n, count(*) filter (where status = 'error')::int as failed,
+      coalesce(sum(prompt_tokens), 0)::text as prompt, coalesce(sum(completion_tokens), 0)::text as completion, coalesce(sum(latency_ms), 0)::text as ms
+    from requests where provider = 'locutus' and created_at >= ${since.toISOString()}::timestamptz and status <> 'pending'
+    group by 1, 2 order by 1 desc, 2`);
+  return (rows as unknown as Row[]).map((r) => ({ month: r.m, modelId: r.model, requests: r.n, failed: r.failed, promptTokens: Number(r.prompt), completionTokens: Number(r.completion), latencyMs: Number(r.ms) }));
+}
+
 /** 使用者用量依供應商與模型（since 之後） */
 export async function costByModel(db: Db, since: Date) {
   const rows = await db.execute<{ provider: string; model: string; cost: string; n: number }>(sql`

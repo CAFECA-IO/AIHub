@@ -29,7 +29,7 @@ export default async function AdminProviders() {
 
   return (
     <>
-      <PageHeader title="供應商與模型" sub="設定七家上游的金鑰，決定開放哪些模型與價格。異動最慢 15 秒後生效。" />
+      <PageHeader title="供應商與模型" sub="設定七家上游的金鑰，決定開放哪些模型與價格；自有的 Locutus 節點列在最後。異動最慢 15 秒後生效。" />
       <div className="flex flex-col gap-[18px]">
         {problem && (
           <p role="alert" className="note m-0 bg-warnb">

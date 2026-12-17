@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { useConfirm, type ConfirmOptions } from "./ConfirmDialog";
@@ -97,6 +98,8 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   const [key, setKey] = useState("");
   /** 正在編輯的模型 id；"new" 表示新增 */
   const [editing, setEditing] = useState<string | null>(null);
+  /** Locutus：沒有上游金鑰與網址，模型只給內部服務金鑰 */
+  const locutus = p.kind === "locutus";
 
   const run = async (fn: () => Promise<string | { ok: boolean; text: string }>) => {
     setBusy(true);
@@ -147,7 +150,8 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   };
   const modelOn = (m: ModelView) => optimistic[m.id] ?? m.enabled;
   const toggleModel = async (m: ModelView, next: boolean) => {
-    if (next && !(await confirm({ title: `開放 ${m.id}？`, body: "請先確認價格與上游目前的牌價一致：使用者會照這裡的價格被扣款。", confirmLabel: "開放" }))) return;
+    const body = locutus ? "Locutus 的模型只有內部服務金鑰可以呼叫，不會出現在對外的模型清單。" : "請先確認價格與上游目前的牌價一致：使用者會照這裡的價格被扣款。";
+    if (next && !(await confirm({ title: `開放 ${m.id}？`, body, confirmLabel: "開放" }))) return;
     await flip(m.id, next, () => post("/api/admin/models", { action: next ? "enable" : "disable", id: m.id }), next ? `${m.id} 已開放。` : `${m.id} 已停用。`);
   };
   const providerOn = optimistic[`provider:${p.id}`] ?? p.enabled;
@@ -156,7 +160,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
     await flip(`provider:${p.id}`, next, () => post(`/api/admin/providers/${p.id}`, { action: next ? "enable" : "disable" }), next ? `${p.name} 已啟用。` : `${p.name} 已停用。`);
   };
 
-  const status = p.keyBroken ? <span className="chip chip-bad">金鑰無法解開</span> : !p.hasKey ? <span className="chip chip-mute">未設定金鑰</span> : null;
+  const status = locutus ? <span className="chip chip-acc">僅限內部金鑰</span> : p.keyBroken ? <span className="chip chip-bad">金鑰無法解開</span> : !p.hasKey ? <span className="chip chip-mute">未設定金鑰</span> : null;
   const open = models.filter(modelOn).length;
 
   return (
@@ -166,9 +170,16 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
           <h2 className="m-0 flex flex-wrap items-center gap-2 text-[16px] font-[650]">
             {p.name} {status}
           </h2>
-          <p className="m-0 mt-1 break-all font-mono text-xs text-mut">{p.baseUrl}</p>
+          {!locutus && <p className="m-0 mt-1 break-all font-mono text-xs text-mut">{p.baseUrl}</p>}
           <p className="m-0 mt-1 text-[13px] text-mut">
-            金鑰：{p.keyBroken ? <span className="text-bad">••••{p.keyLast4}（無法解開，請重新輸入）</span> : p.keyLast4 ? <span className="font-mono text-ink2">••••{p.keyLast4}</span> : p.envKey ? "沿用環境變數 ANTHROPIC_API_KEY" : "未設定"}
+            {locutus ? (
+              <>
+                自有的地端模型，經閘道派給 <Link href="/admin/locutus">Locutus 節點</Link>；不需要金鑰，模型由節點的宣告同步
+              </>
+            ) : (
+              <>金鑰：</>
+            )}
+            {!locutus && (<>{p.keyBroken ? <span className="text-bad">••••{p.keyLast4}（無法解開，請重新輸入）</span> : p.keyLast4 ? <span className="font-mono text-ink2">••••{p.keyLast4}</span> : p.envKey ? "沿用環境變數 ANTHROPIC_API_KEY" : "未設定"}</>)}
             {p.checkedAt && (
               <>
                 {" · "}
@@ -179,13 +190,17 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !canSaveKey} onClick={() => setKeyOpen((v) => !v)}>
-            {p.keyLast4 ? "更換金鑰" : "設定金鑰"}
-          </button>
-          <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !p.hasKey} onClick={() => act("test", "")}>
-            測試連線
-          </button>
-          <Switch checked={providerOn} label="啟用" ariaLabel={`啟用 ${p.name}`} disabled={!providerOn && !p.hasKey} onChange={(next) => void toggleProvider(next)} />
+          {!locutus && (
+            <>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !canSaveKey} onClick={() => setKeyOpen((v) => !v)}>
+                {p.keyLast4 ? "更換金鑰" : "設定金鑰"}
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !p.hasKey} onClick={() => act("test", "")}>
+                測試連線
+              </button>
+            </>
+          )}
+          <Switch checked={providerOn} label="啟用" ariaLabel={`啟用 ${p.name}`} disabled={!providerOn && !p.hasKey && !locutus} onChange={(next) => void toggleProvider(next)} />
         </div>
       </div>
 

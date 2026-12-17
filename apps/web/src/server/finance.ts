@@ -1,5 +1,5 @@
 import { usdToMicro } from "@aihub/billing";
-import { financeMonthly, getFinanceParams, internalCostMonthly, type FinanceParams, type MonthRow } from "@aihub/db";
+import { financeMonthly, getFinanceParams, internalCostMonthly, locutusUsageMonthly, type FinanceParams, type MonthRow } from "@aihub/db";
 import { db } from "./db";
 
 export const PERIODS = { "6m": "最近 6 個月", "12m": "最近 12 個月", year: "今年" } as const;
@@ -43,8 +43,8 @@ export function withEstimates(rows: MonthRow[], p: FinanceParams): FinanceRow[] 
 
 export async function loadFinance(period: Period) {
   const since = periodStart(period);
-  const [params, months, internal] = await Promise.all([getFinanceParams(db()), financeMonthly(db(), since), internalCostMonthly(db(), since)]);
-  return { since, params, rows: withEstimates(months, params), internal };
+  const [params, months, internal, locutus] = await Promise.all([getFinanceParams(db()), financeMonthly(db(), since), internalCostMonthly(db(), since), locutusUsageMonthly(db(), since)]);
+  return { since, params, rows: withEstimates(months, params), internal, locutus };
 }
 
 export function sumRows(rows: FinanceRow[]) {

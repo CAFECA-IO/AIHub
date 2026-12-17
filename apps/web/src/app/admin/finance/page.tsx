@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Select, one } from "@/components/admin";
 import { EstimatePanel, ParamsForm, PlanFeeForm } from "@/components/FinancePanel";
-import { Chip, DataTable, Kpi, Mono, PageHeader, Section, num, usd } from "@/components/ui";
+import { Chip, DataTable, Kpi, Mono, PageHeader, Section, compact, num, usd } from "@/components/ui";
 import { requireAdminPage } from "@/server/admin";
 import { availableModels } from "@/server/catalog";
 import { fmtTime, monthStart } from "@/server/cluster";
@@ -22,7 +22,7 @@ export default async function AdminFinance({ searchParams }: { searchParams: Pro
   await requireAdminPage();
   const sp = await searchParams;
   const period: Period = one(sp, "period") in PERIODS ? (one(sp, "period") as Period) : "6m";
-  const [{ params, rows, internal }, credits, byModel, estimates, models, fee, plans] = await Promise.all([loadFinance(period), unusedCredits(db()), costByModel(db(), monthStart()), listEstimates(db(), 5), availableModels(), getPlanFeeMicro(db()), planStats(db())]);
+  const [{ params, rows, internal, locutus }, credits, byModel, estimates, models, fee, plans] = await Promise.all([loadFinance(period), unusedCredits(db()), costByModel(db(), monthStart()), listEstimates(db(), 5), availableModels(), getPlanFeeMicro(db()), planStats(db())]);
   const total = sumRows(rows);
   const cur = rows.at(-1)!;
   const current = cur.month;
@@ -166,6 +166,16 @@ export default async function AdminFinance({ searchParams }: { searchParams: Pro
             foot={["合計", ...keys.map(([id]) => usd(internal.filter((i) => i.keyId === id).reduce((a, i) => a + i.costMicro, 0n), 2)), usd(total.internalMicro, 2), signed(total.afterInternalMicro)]}
           />
           <p className="m-0 text-[13px] text-mut">內部金鑰的呼叫不向任何使用者收費，上游成本由平臺負擔。它和使用者用量分開統計，不影響上方的扣款差異與毛利；最右欄是把它一併扣除後的結果，供整體損益參考。</p>
+        </Section>
+
+        <Section title="Locutus 節點用量（成本計入硬體成本）" right={<Link href="/admin/locutus">管理節點</Link>}>
+          <DataTable
+            minWidth={760}
+            columns={[{ label: "月份" }, { label: "模型" }, { label: "請求數", align: "right" }, { label: "失敗", align: "right" }, { label: "輸入 token", align: "right" }, { label: "輸出 token", align: "right" }, { label: "平均耗時", align: "right" }]}
+            rows={locutus.map((l) => [monthLabel(l.month, current), <Mono key="m">{l.modelId}</Mono>, num(l.requests), num(l.failed), compact(l.promptTokens), compact(l.completionTokens), l.requests > 0 ? `${(l.latencyMs / l.requests / 1000).toFixed(1)} 秒` : "—"])}
+            empty="這段期間沒有 Locutus 的請求。"
+          />
+          <p className="m-0 text-[13px] text-mut">Locutus 是自有的地端模型，只有內部服務金鑰可以呼叫，價格為 0，所以不會出現在上方的內部服務成本。它的成本是節點的主機、電費與折舊，請算進「硬體成本（估）」的每月金額。</p>
         </Section>
 
         <Section title="使用者用量的上游成本：依供應商與模型（本月）">

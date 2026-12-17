@@ -41,6 +41,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     switch (body?.action) {
       case "set_key": {
+        if (p.kind === "locutus") return jsonError(400, "no_key_needed", "Locutus 不使用上游金鑰");
         const key = typeof body.key === "string" ? body.key.trim() : "";
         if (key.length < 8 || key.length > 500 || /\s/.test(key)) return jsonError(400, "invalid_key", "金鑰格式不正確（8 到 500 個字元，不含空白）");
         const cipher = encryptSecret(key, parseSecretKey(process.env.AIHUB_SECRET_KEY), p.id);
@@ -58,7 +59,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       case "enable":
       case "disable": {
         const enabled = body.action === "enable";
-        if (enabled && !hasKey(p)) return jsonError(400, "no_key", p.keyCipher ? "這家供應商的金鑰無法以目前的主金鑰解開，請重新輸入" : "請先設定金鑰再啟用");
+        // Locutus 沒有上游金鑰：請求經閘道的集線器派給節點
+        if (enabled && p.kind !== "locutus" && !hasKey(p)) return jsonError(400, "no_key", p.keyCipher ? "這家供應商的金鑰無法以目前的主金鑰解開，請重新輸入" : "請先設定金鑰再啟用");
         await setProviderEnabled(db(), s.account, p.id, enabled);
         logAdminAction(s.account, enabled ? "enable_provider" : "disable_provider", { provider: p.id });
         return Response.json({ ok: true });

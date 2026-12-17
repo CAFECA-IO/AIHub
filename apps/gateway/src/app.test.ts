@@ -124,3 +124,38 @@ describe("gateway", () => {
     });
   });
 });
+
+describe("內部端點 /internal/locutus/*", () => {
+  const nodes = [{ address: "0xabc", name: "n", slots: 2, inFlight: 0 }];
+  const make = (token: string | null) => {
+    const dropped: string[] = [];
+    const app = createApp({ locutusAdmin: { token, status: () => nodes, disconnect: (a) => (dropped.push(a), a === "0xabc") } });
+    return { app, dropped };
+  };
+  const auth = (t: string) => ({ authorization: `Bearer ${t}` });
+
+  it("權杖正確才回應；錯的權杖看到的是 404", async () => {
+    const { app } = make("secret-token");
+    expect((await app.request("/internal/locutus/status")).status).toBe(404);
+    expect((await app.request("/internal/locutus/status", { headers: auth("secret-tokeN") })).status).toBe(404);
+    expect((await app.request("/internal/locutus/status", { headers: auth("x") })).status).toBe(404);
+    const ok = await app.request("/internal/locutus/status", { headers: auth("secret-token") });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ nodes });
+  });
+
+  it("切斷節點", async () => {
+    const { app, dropped } = make("secret-token");
+    const post = (body: unknown, t = "secret-token") => app.request("/internal/locutus/disconnect", { method: "POST", headers: { ...auth(t), "content-type": "application/json" }, body: JSON.stringify(body) });
+    expect(await (await post({ address: "0xabc" })).json()).toEqual({ disconnected: true });
+    expect(await (await post({ address: "0xdef" })).json()).toEqual({ disconnected: false });
+    expect((await post({})).status).toBe(400);
+    expect((await post({ address: "0xabc" }, "nope")).status).toBe(404);
+    expect(dropped).toEqual(["0xabc", "0xdef"]);
+  });
+
+  it("主金鑰不可用時回 503；沒有設定時不註冊", async () => {
+    expect((await make(null).app.request("/internal/locutus/status", { headers: auth("x") })).status).toBe(503);
+    expect((await createApp().request("/internal/locutus/status")).status).toBe(404);
+  });
+});

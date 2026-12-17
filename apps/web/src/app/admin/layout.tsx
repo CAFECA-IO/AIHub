@@ -13,6 +13,7 @@ const NAV: NavItem[] = [
   // 手機版收進「更多」
   { label: "成本與收入", href: "/admin/finance" },
   { label: "內部服務金鑰", href: "/admin/internal" },
+  { label: "Locutus 節點", href: "/admin/locutus" },
   { label: "優惠券", href: "/admin/coupons" },
   { label: "入金與帳本", href: "/admin/ledger" },
 ];
