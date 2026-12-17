@@ -155,10 +155,13 @@ describe("經集線器呼叫節點", () => {
     const h = await harness();
     expect((await h.post(ask({ reasoning_effort: "high" }))).headers.get("x-aihub-adjusted")).toBeNull();
     expect((await h.post(ask({ reasoning_effort: "off" }))).status).toBe(200);
+    expect((await h.post(ask({ reasoning_effort: "none" }))).status).toBe(200);
+    expect((await h.post(ask({ reasoning_effort: "medium" }))).headers.get("x-aihub-adjusted")).toBeNull();
     expect((await h.post(ask({ reasoning_effort: "xhigh" }))).headers.get("x-aihub-adjusted")).toBe("reasoning_effort");
     expect((await h.post(ask({ reasoning: { effort: "xhigh" } }))).headers.get("x-aihub-adjusted")).toBe("reasoning_effort");
-    expect(h.jobs.map((j) => j.body.reasoning_effort)).toEqual(["high", "off", "high", "high"]);
-    expect(h.jobs[3]!.body.reasoning).toBeUndefined();
+    // 後端（Strata）的等級是 none、low、medium、high：off 改寫成 none
+    expect(h.jobs.map((j) => j.body.reasoning_effort)).toEqual(["high", "none", "none", "medium", "high", "high"]);
+    expect(h.jobs[5]!.body.reasoning).toBeUndefined();
   });
 
   it("輸出上限：指定的不超過模型上限；輸入加輸出超過上下文時調降；輸入本身放不下回 400", async () => {
@@ -187,6 +190,83 @@ describe("經集線器呼叫節點", () => {
     const tools = [{ type: "function", function: { name: "get_weather", parameters: { type: "object", properties: {} } } }];
     await h.post(ask({ tools, tool_choice: "required", response_format: { type: "json_schema", json_schema: { name: "x", schema: { type: "object" } } } }));
     expect(h.jobs[0]!.body).toMatchObject({ tools, tool_choice: "required", response_format: { type: "json_schema" } });
+  });
+});
+
+describe("對節點一律用串流", () => {
+  const sse = (events: unknown[]) => events.map((e) => `data: ${typeof e === "string" ? e : JSON.stringify(e)}\n\n`).join("");
+  /** 把文字切成固定長度的片段：事件會被切在訊框中間 */
+  const pieces = (text: string, size: number) => Array.from({ length: Math.ceil(text.length / size) }, (_, i) => text.slice(i * size, (i + 1) * size));
+  const EVENTS = [
+    { id: "s9", created: 1797000000, model: MODEL.id, choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "先想" } }] },
+    { id: "s9", model: MODEL.id, choices: [{ index: 0, delta: { reasoning_content: "一下" } }] },
+    { id: "s9", model: MODEL.id, choices: [{ index: 0, delta: { content: "查詢" } }] },
+    { id: "s9", model: MODEL.id, choices: [{ index: 0, delta: { content: "天氣" } }] },
+    { id: "s9", model: MODEL.id, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "get_weather", arguments: '{"city":' } }] } }] },
+    { id: "s9", model: MODEL.id, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '"台北"}' } }] } }] },
+    { id: "s9", model: MODEL.id, choices: [{ index: 0, delta: { tool_calls: [{ index: 1, id: "call_2", type: "function", function: { name: "get_time", arguments: "{}" } }] } }] },
+    { id: "s9", model: MODEL.id, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+    { id: "s9", model: MODEL.id, choices: [], usage: { prompt_tokens: 40, completion_tokens: 25, total_tokens: 65 } },
+    "[DONE]",
+  ];
+
+  it("呼叫端要非串流：送給節點的是串流請求，回應由閘道組回完整的一個", async () => {
+    const h = await harness({ backend: () => ({ type: "text/event-stream", chunks: pieces(sse(EVENTS), 37), usage: [40, 25] }) });
+    const res = await h.post(ask({ tools: [{ type: "function", function: { name: "get_weather", parameters: { type: "object" } } }, { type: "function", function: { name: "get_time", parameters: { type: "object" } } }] }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toMatch(/json/);
+    expect(h.jobs[0]!.body).toMatchObject({ stream: true, stream_options: { include_usage: true } });
+    const body = (await res.json()) as any;
+    expect(body).toMatchObject({
+      object: "chat.completion",
+      model: QWEN.model.id,
+      choices: [
+        {
+          index: 0,
+          finish_reason: "tool_calls",
+          message: { role: "assistant", content: "查詢天氣", reasoning_content: "先想一下", tool_calls: [{ id: "call_1", type: "function", function: { name: "get_weather", arguments: '{"city":"台北"}' } }, { id: "call_2", function: { name: "get_time", arguments: "{}" } }] },
+        },
+      ],
+      usage: { prompt_tokens: 40, completion_tokens: 25 },
+    });
+    expect(await settled(h)).toMatchObject({ status: "ok", promptTokens: 40, completionTokens: 25, finishReason: "tool_calls" });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.receipts).toMatchObject([{ valid: true, promptTokens: 40, outputTokens: 25 }]);
+  });
+
+  it("呼叫端要串流：事件被切在訊框中間也能正確轉送", async () => {
+    const h = await harness({ backend: () => ({ type: "text/event-stream", chunks: pieces(sse(EVENTS), 23), usage: [40, 25] }) });
+    const res = await h.post(ask({ stream: true }));
+    const lines = (await res.text()).split("\n\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6));
+    expect(lines.at(-1)).toBe("[DONE]");
+    const parsed = lines.slice(0, -1).map((l) => JSON.parse(l));
+    expect(parsed.map((p) => p.choices[0]?.delta?.content ?? "").join("")).toBe("查詢天氣");
+    expect(parsed.map((p) => p.choices[0]?.delta?.reasoning_content ?? "").join("")).toBe("先想一下");
+    expect(parsed.flatMap((p) => p.choices[0]?.delta?.tool_calls ?? []).map((t: any) => t.function?.arguments ?? "").join("")).toBe('{"city":"台北"}{}');
+    expect(await settled(h)).toMatchObject({ status: "ok", promptTokens: 40, completionTokens: 25 });
+  });
+
+  it("只有文字、沒有工具呼叫的非串流回應", async () => {
+    const h = await harness({ backend: () => ({ type: "text/event-stream", chunks: [sse([EVENTS[2], EVENTS[3], { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }, EVENTS[8], "[DONE]"])], usage: [40, 25] }) });
+    const body = (await (await h.post(ask())).json()) as any;
+    expect(body.choices[0]).toEqual({ index: 0, message: { role: "assistant", content: "查詢天氣" }, finish_reason: "stop" });
+  });
+
+  it("非串流：節點的串流沒有正常結束或帶錯誤事件時回錯誤，不把半個回答當成完整的", async () => {
+    const cut = await harness({ backend: () => ({ type: "text/event-stream", chunks: [sse(EVENTS.slice(0, 4))] }) });
+    const r1 = await cut.post(ask());
+    expect(r1.status).toBeGreaterThanOrEqual(500);
+    expect(await settled(cut)).toMatchObject({ status: "error", costMicro: 0n });
+    const bad = await harness({ backend: () => ({ type: "text/event-stream", chunks: [sse([EVENTS[2], { error: { type: "server_error", message: "out of memory" } }])] }) });
+    const r2 = await bad.post(ask());
+    expect(r2.status).toBeGreaterThanOrEqual(500);
+    expect(await settled(bad)).toMatchObject({ status: "error" });
+  });
+
+  it("非串流：後端沒照做、回了一般的 JSON 時原樣使用", async () => {
+    const h = await harness();
+    const body = (await (await h.post(ask())).json()) as any;
+    expect(body.choices[0].message.content).toBe("你好");
   });
 });
 

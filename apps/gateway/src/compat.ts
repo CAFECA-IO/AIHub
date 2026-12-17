@@ -103,7 +103,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   let res: Response;
   try {
     res = locutus
-      ? await locutusFetch(deps.locutus!, { model: model.upstreamId, path: "chat/completions", body: JSON.stringify(t.body), requestId, signal: upstreamAbort.signal })
+      ? await locutusFetch(deps.locutus!, { model: model.upstreamId, path: "chat/completions", body: JSON.stringify(t.body), requestId, signal: upstreamAbort.signal }, { aggregate: !t.stream })
       : await deps.fetch(`${upstream.baseUrl.replace(/\/+$/, "")}/${viaResponses ? "responses" : "chat/completions"}`, {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${upstream.apiKey}` },

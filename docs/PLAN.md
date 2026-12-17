@@ -873,9 +873,68 @@ Borg 在 2026-12-15 決定測試網的 drone 改用 AIHub 推論、不自架 Loc
 | 1 | 集線器：協定訊框、hello 驗章、派單與取消、容量規則、收據驗章；migration `0018_locutus_nodes`（`locutus_nodes`、`locutus_receipts`）。**已完成（2026-12-16）**：`apps/gateway/src/locutus/`（`proto.ts`、`hub.ts`、`ws.ts`），閘道啟動時在 `/locutus/link` 接受節點；`packages/db/src/locutus.ts`。集線器還沒有接到 `/v1/*`（第 2 批），`locutus` 供應商那一列也留到第 2 批一起加，避免後臺先出現一個不能用的供應商 | 集線器 31 個、WebSocket 入口 5 個測試，gateway 全部 122 個通過；hello 簽章與 Borg 的固定向量相同。以真的 PostgreSQL 驗證 migration、節點登錄／停用與收據寫入。**與真的 `locutusd` 互通**（Borg `44b6982` 編譯，後端是假的 OpenAI 伺服器，`apps/gateway/scripts/locutus-interop.ts`）：未登錄被拒後自動重連、串流（含切在多位元組字中間的內容）、非串流、Anthropic 格式、取消後節點停止讀取後端、兩個並行、集線器重啟後重連，18 項全過，收據全部驗證有效 |
 | 2 | gateway 的 `locutus` 上游接到既有相容路徑；計費、`finish_reason`、工具呼叫與 `response_format` 的能力設定；內部金鑰限定；思考等級與輸出上限。**已完成（2026-12-16）**：migration `0019_locutus_provider`（供應商 `locutus`，`kind` = locutus，預設停用）；目錄的 `internalOnly`（一般金鑰 404、不列入 `/v1/models`）；`apps/gateway/src/locutus/upstream.ts`（`locutusFetch`、`applyLocutusPolicy`）；`/v1/chat/completions` 的相容路徑只把「送出」換成派單，其餘不變；收據紀錄帶閘道的請求編號。串流途中呼叫端離開時通知節點停止（其他上游是讀完才結算），請求記為 `aborted` | gateway 137 個測試全過（新增 15 個）。**整套實測**：真的 PostgreSQL（全新資料庫套用到 0019）＋建置後的閘道＋真的 `locutusd`（後端是假的 OpenAI 伺服器）：一般金鑰 404、`/v1/models` 不列出、內部金鑰的非串流與串流、預設 `low` 與 `max_tokens` 16,384、`xhigh` 降為 `high`、請求紀錄（成本 0、token 數正確）、收據與請求對得上且 token 數一致、節點離線回 503，10 項全過。**尚未驗證**：真的 Strata（思考內容的欄位、`reasoning_effort` 接受哪些值、串流的 usage）要等節點映像 |
 | 3 | 後臺「Locutus 節點」與同步模型；`locutus/*` 僅限內部金鑰（一般金鑰 404，不列入 `/v1/models` 與前臺）。**已完成（2026-12-16）**：頁面 `/admin/locutus`（`components/LocutusPanel.tsx`）：登錄／改名、啟用／停用節點（停用時立刻切斷連線）、連線狀態、進行中與槽位、節點宣告的模型、啟用供應商、同步模型、最近的收據（與計費的 token 數對照）；「供應商與模型」的 Locutus 一列不顯示金鑰操作，可直接啟用。web 經閘道的內部端點 `GET /internal/locutus/status`、`POST /internal/locutus/disconnect` 取得連線狀態，權杖由主金鑰導出（`gatewayInternalToken`），web 不轉發 `/internal/*`。同步建立的模型：`locutus/<節點宣告的 id>`，未開放、價格 0、輸出上限 65,536、上下文取節點宣告的值；已存在的不修改、節點不再供應的不刪除。節點只能停用，不能刪除（收據要留著） | gateway 140 個測試全過（內部端點 3 個）；web 建置成功。以瀏覽器走完整個流程（真的 PostgreSQL、閘道、`locutusd`，後端是假的 OpenAI 伺服器）：登錄 → 節點自動連上 → 同步模型 → 啟用供應商 → 在「供應商與模型」開放模型 → 內部金鑰經 web 呼叫成功 → 收據出現且與計費一致 → 對外的 `/v1/models` 與「模型與價格」頁都不列出 → 停用節點後閘道立刻切斷。桌面與手機（淺色）截圖看過，手機沒有橫向捲動，瀏覽器主控台沒有錯誤 |
-| 4 | 節點映像（Borg 倉庫）；`.caloud/compose.yml` 加 `locutus` 服務 | `cafeca-aihub-001` 上線，正式站實測一般對話、串流、工具呼叫、`json_schema`；量測 1、2、4 個並行的速度，決定槽位數；連續 72 小時 |
+| 4 | 節點映像（Borg 倉庫）；`.caloud/compose.yml` 加 `locutus` 服務。**進行中（2026-12-17）**：Borg 已交付映像 `ghcr.io/cafeca-io/borg-locutus:l001`（18.7）。AIHub 依它的回覆修改：對節點一律用串流、非串流回應由閘道組回（`aggregateCompletion`）；`off` 改寫成 `none`。**尚未做**：compose 加服務並以 `mock` 部署、換成 `qwen4-35b-a3b` 實測 | gateway 145 個測試全過（新增 5 個：組回含思考與兩個工具呼叫的回應、事件切在訊框中間、串流沒有正常結束與錯誤事件、後端回一般 JSON）；以真的 `locutusd`（`44b6982`，後端是假的 SSE 伺服器）經建置後的閘道實測非串流請求：節點收到 `stream: true`、`include_usage`、`reasoning_effort: none`，回應組回成一個、收據與計費一致。**尚未驗證**：`l001` 映像（這裡沒有 Docker）、真的 Strata；`cafeca-aihub-001` 上線，正式站實測一般對話、串流、工具呼叫、`json_schema`；量測 1、2、4 個並行的速度，決定槽位數；連續 72 小時 |
 | 5 | 內部文件；成本與收入頁列出 Locutus 用量（不寫進對外的 `docs/API.md`）。**成本與收入頁已完成（2026-12-16）**：新增「Locutus 節點用量（成本計入硬體成本）」一節，依月份與模型列出請求數、失敗數、輸入與輸出 token、平均耗時（`locutusUsageMonthly`）。Locutus 的價格是 0，不會出現在內部服務成本的金額裡；節點的主機、電費與折舊由管理者算進「硬體成本（估）」的每月金額 | 以真的 PostgreSQL 的資料在瀏覽器看過桌面與手機版面；typecheck 通過 |
 
 批次 1–3 只動 AIHub，不依賴 GPU，可以先做。
 
 上線步驟（第 1–3 批部署後、節點映像就緒時）：後臺「Locutus 節點」登錄節點地址 → 節點連上後按「同步模型」→ 啟用供應商 → 到「供應商與模型」開放 `locutus/…` → 以內部服務金鑰呼叫 `/v1/chat/completions`。
+
+### 18.7 Borg 的回覆與 Caloud 的確認（2026-12-17）
+
+Borg 的回覆全文：`docs/reference/REF-borg-locutus-reply-2026-12-17.md`。映像 `ghcr.io/cafeca-io/borg-locutus:l001`（Strata `0.2.33-cuda13` 為基底），`mock` 預設檔在 Docker 裡跑過，`qwen4-35b-a3b` 還沒有在 GPU 上執行過。
+
+對 AIHub 的影響：
+
+| Borg 的回覆 | AIHub 的處理 |
+| --- | --- |
+| 思考等級是 `none`、`low`、`medium`、`high`，沒有 `xhigh` | `off` 改寫成 `none`（已做）；`xhigh` 降為 `high`（原本就有） |
+| 取消要等後端下一段資料才生效，請一律用串流 | 已做：送給節點的一律是串流請求並要求 usage；呼叫端要非串流時由閘道組回 |
+| `data.chunk` 可能切在一個 SSE 事件中間 | 既有的解析會跨訊框緩衝；已補測試 |
+| 取消後仍可能收到已送出的訊框；收尾時已送過 `head` 的請求可能收到 `fail 503` | 集線器原本就丟掉不認得的編號；`head` 之後的 `fail` 讓串流以錯誤結束 |
+| 集線器要以自己的名稱驗證 hello | 原本就是；節點設 `LOCUTUS_HUB_NAME=aihub.caloud.tw` |
+| hello 與收據的 `sha256` 是檔案清單的雜湊；`qwen4-35b-a3b` 是 `8fad4007…596e`，`mock` 是預設檔 id 的 sha256 | 同步模型時記在模型的備註；換預設檔後收據的雜湊會跟著變 |
+| 容器以 root 啟動（`locutusd` 降為 uid 10001）；Strata 在容器內聽所有位址的 8080，以每次啟動隨機產生的金鑰保護 | compose 不對 `locutus` 開任何 port，也不設為對外服務 |
+| keystore 密碼由環境變數 `LOCUTUS_KEYSTORE_PASSWORD` 提供（至少 16 個字元）；節點地址在 log 的 `locutus: node 0x…` | 在 Caloud 設為加密專案變數；備份 volume 裡的 `node/key.json` 與密碼 |
+
+Caloud 的確認（Caloud `3480c68`，使用者轉述）：
+
+- **加密專案變數**：每次部署都會交給 docker compose，直接拉映像的服務只要在 compose 裡寫出變數名稱就拿得到（`- LOCUTUS_KEYSTORE_PASSWORD` 或 `${LOCUTUS_KEYSTORE_PASSWORD}`）。12/15 記的「只注入從儲存庫建置的服務」指的是自動加上名稱。沒設定時 compose 會代入空字串；部署 log 會遮蔽，但 Runner 上有 Docker 權限的人（管理者）看得到；`env_file` 不能用。
+- **`memlock`**：可以。在 `cafeca-aihub-001`（gVisor 20261130.0）實測，`ulimits: { memlock: -1 }` 時 `mlockall` 成功（一般與 GPU runtime 都是）。gVisor 是否真的把分頁鎖在主機記憶體沒有驗證；三台 Runner 都有 8 GB swap。
+- **記憶體上限**：不能不設。沒宣告的服務是 1 GB；`locutus` 要自己宣告（例如 `mem_limit: 64g`），並請管理者在專案設定 → Resources 提高專案的記憶體上限。`cafeca-aihub-001` 可排程 165.8 GB。**這與 Borg「不要設記憶體上限」不同，要告知 Borg 並一起決定數值（見下）。**
+- **root**：可以（gVisor 沙箱內的 root；`privileged`、`cap_add` 仍禁止）。
+- **`gpu_memory: 40g`** 注入 `CALOUD_GPU_MEMORY_MB=40960`（`g` 是 1024³）；要 40,000 就寫 `40000m`。A6000 回報 49,140 MiB，Caloud 算 48 GiB，`40g` 的服務在這張卡上留 8 GiB 給其他服務。
+
+`.caloud/compose.yml` 要加的服務（第一步用 `mock`，不需要 GPU）：
+
+```yaml
+  locutus:
+    image: ghcr.io/cafeca-io/borg-locutus:l001
+    environment:
+      LOCUTUS_HUB: ws://gateway:8080/locutus/link
+      LOCUTUS_HUB_NAME: aihub.caloud.tw
+      LOCUTUS_MODEL: mock                          # 第二步改成 qwen4-35b-a3b
+      LOCUTUS_KEYSTORE_PASSWORD: ${LOCUTUS_KEYSTORE_PASSWORD}   # Caloud 的加密專案變數，部署前要先設定
+    volumes:
+      - locutus:/data                              # 節點金鑰（node/key.json）與模型權重
+    ulimits: { memlock: -1 }
+    shm_size: 2g
+    stop_grace_period: 3m
+    depends_on:
+      gateway:
+        condition: service_started
+    # 第二步（qwen4-35b-a3b）再加：
+    # mem_limit: 64g                               # 要先請管理者提高專案的記憶體上限
+    # deploy: { resources: { reservations: { devices: [{ capabilities: [gpu] }] } } }
+    # x-caloud: { gpu_memory: 40g }
+```
+
+部署前要先做的事：
+
+1. 在 Caloud 專案設定加密變數 `LOCUTUS_KEYSTORE_PASSWORD`（至少 16 個字元），並在 Caloud 之外保存一份。
+2. 第二步之前：請 Caloud 管理者提高專案的記憶體上限；決定 `mem_limit` 的值（n-gram 嵌入表 21.76 GB 放在主機記憶體，加上 Strata 鎖定的記憶體與下載時的緩衝，64 GB 是估計值，要和 Borg 確認）。
+3. 第二步會讓整個專案排到 `cafeca-aihub-001`；第一次啟動要下載約 50.2 GB，下載與載入期間節點不連集線器，`locutus/*` 回 503。
+
+還沒有答案、部署時觀察：AIHub 每次推送是否重啟 `locutus`（重新載入權重）；Caloud 的驗證環境會不會啟動 `locutus`、沒有密碼變數時會不會讓驗證失敗；`mock` 的節點地址與 `qwen4-35b-a3b` 相同（同一個 volume），但模型的 sha256 不同，換預設檔後要重新同步模型。
+
+實測後要回報給 Borg 的六項（回覆 §7）：啟動到就緒的 log；`nvidia-smi` 的用量與滿載峰值；串流與非串流、有思考與 `none` 的原始回應；Anthropic 格式的預設思考等級；閒置 10 分鐘後第一個請求的時間；需求 §6 驗收的第 2–5 項。
