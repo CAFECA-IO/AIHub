@@ -12,6 +12,10 @@
 #     BORGCHAIN_PUBLIC_RPC_URL、BORGCHAIN_EXPLORER_URL  顯示給使用者的 RPC 與區塊鏈瀏覽器
 #     AIHUB_DEPOSIT_CONTRACT、AIHUB_DEPOSIT_START_BLOCK  兩項都設定時 chain-worker 改讀這個合約（平常不需要）
 #   Solana 版留下的 AIHUB_DEPOSIT_PROGRAM、SOLANA_* 變數已不使用，可以刪除。
+#   Locutus 節點（自有的地端模型，docs/PLAN.md 第 18 節）：
+#     LOCUTUS_KEYSTORE_PASSWORD  必填（加密變數，至少 16 個字元）。節點金鑰 keystore 的密碼；沒設定時節點起不來，
+#                                換了密碼舊的金鑰就打不開（節點地址會變，要在後臺重新登錄）。請在 Caloud 之外另存一份。
+#     LOCUTUS_HUB_NAME           選填。集線器的名稱，預設是 AIHUB_PUBLIC_ORIGIN 的主機名稱；有設定時 locutus 服務下面的值要改成一樣。
 # - ${CALOUD_DB_PASSWORD} 由 Caloud 在第一次部署時產生並注入
 # - ${CALOUD_GEN_JWT_SECRET} 同樣由 Caloud 自動產生，作為 AIHUB_SECRET_KEY（上游金鑰的主金鑰）注入 web 與 gateway。
 #   後臺「供應商與模型」儲存的上游 API Key 以它加密，資料庫裡只有密文。它若改變，已存的上游金鑰會解不開，
@@ -59,6 +63,38 @@ services:
       gateway:
         condition: service_started
 
+  # Locutus 節點：Borg 的 locutusd 加推論後端。它主動連到 gateway 的集線器（/locutus/link），不對外、不開任何 port。
+  # 第一次啟動在 volume 產生節點金鑰，log 有一行「locutus: node 0x…」，把這個地址登錄到後臺的「Locutus 節點」。
+  # 目前是 mock 預設檔：映像內的假後端，不需要 GPU、不下載權重，用來確認連線、登錄、派單與收據。
+  locutus:
+    image: ghcr.io/cafeca-io/borg-locutus:l001
+    environment:
+      LOCUTUS_HUB: ws://gateway:8080/locutus/link
+      # 節點只簽給這個名稱的集線器；要和 gateway 的集線器名稱（對外網址的主機名稱）相同
+      LOCUTUS_HUB_NAME: aihub.caloud.tw
+      LOCUTUS_MODEL: mock
+      # Caloud 的加密專案變數；直接拉映像的服務要在這裡寫出名稱才拿得到
+      LOCUTUS_KEYSTORE_PASSWORD: ${LOCUTUS_KEYSTORE_PASSWORD}
+    volumes:
+      - locutus:/data
+    # 推論引擎（Strata）的要求；mock 用不到，先設好，換成真的模型時不必再改
+    ulimits:
+      memlock: -1
+    shm_size: 2g
+    stop_grace_period: 3m
+    depends_on:
+      gateway:
+        condition: service_started
+    # 換成 LOCUTUS_MODEL: qwen4-35b-a3b 時再加（docs/PLAN.md 18.7）：
+    #   mem_limit: 64g          # Caloud 沒宣告的服務只有 1 GB；要先請管理者提高專案的記憶體上限，數值與 Borg 確認
+    #   deploy:
+    #     resources:
+    #       reservations:
+    #         devices:
+    #           - capabilities: [gpu]
+    #   x-caloud:
+    #     gpu_memory: 40g       # 注入 CALOUD_GPU_MEMORY_MB=40960
+
   postgres:
     image: postgres:17-alpine
     command: ["postgres", "-c", "shared_buffers=192MB", "-c", "max_connections=60"]
@@ -83,3 +119,4 @@ services:
 volumes:
   pgdata:
   redisdata:
+  locutus:
