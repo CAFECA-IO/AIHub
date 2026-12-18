@@ -105,7 +105,9 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U aihub -d aihub"]
+      # 以 TCP 檢查：第一次啟動時 postgres 會先起一個只聽 unix socket 的暫時伺服器來建立資料庫，
+      # 走 socket 的 pg_isready 會在那時就回報就緒，gateway 連上去卻發現資料庫還沒建好、隨後連線被拒而重啟。
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U aihub -d aihub"]
       interval: 5s
       timeout: 3s
       retries: 20
