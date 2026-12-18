@@ -893,7 +893,7 @@ Borg 的回覆全文：`docs/reference/REF-borg-locutus-reply-2026-12-17.md`。�
 | `data.chunk` 可能切在一個 SSE 事件中間 | 既有的解析會跨訊框緩衝；已補測試 |
 | 取消後仍可能收到已送出的訊框；收尾時已送過 `head` 的請求可能收到 `fail 503` | 集線器原本就丟掉不認得的編號；`head` 之後的 `fail` 讓串流以錯誤結束 |
 | 集線器要以自己的名稱驗證 hello | 原本就是；節點設 `LOCUTUS_HUB_NAME=aihub.caloud.tw` |
-| hello 與收據的 `sha256` 是檔案清單的雜湊；`qwen4-35b-a3b` 是 `8fad4007…596e`，`mock` 是預設檔 id 的 sha256 | 同步模型時記在模型的備註；換預設檔後收據的雜湊會跟著變 |
+| hello 與收據的 `sha256` 是檔案清單的雜湊；`qwen4-35b-a3b` 是 `79878507…457d`（`l004` 起，加入 tokenizer），`mock` 是預設檔 id 的 sha256 | 同步模型時記在模型的備註；換預設檔後收據的雜湊會跟著變 |
 | 容器以 root 啟動（`locutusd` 降為 uid 10001）；Strata 在容器內聽所有位址的 8080，以每次啟動隨機產生的金鑰保護 | compose 不對 `locutus` 開任何 port，也不設為對外服務 |
 | keystore 密碼由環境變數 `LOCUTUS_KEYSTORE_PASSWORD` 提供（至少 16 個字元）；節點地址在 log 的 `locutus: node 0x…` | 在 Caloud 設為加密專案變數；備份 volume 裡的 `node/key.json` 與密碼 |
 
@@ -909,7 +909,7 @@ Caloud 的確認（Caloud `3480c68`，使用者轉述）：
 
 ```yaml
   locutus:
-    image: ghcr.io/cafeca-io/borg-locutus:l003
+    image: ghcr.io/cafeca-io/borg-locutus:l004
     environment:
       LOCUTUS_HUB: ws://gateway:8080/locutus/link
       LOCUTUS_HUB_NAME: aihub.caloud.tw
@@ -941,6 +941,7 @@ Caloud 的確認（Caloud `3480c68`，使用者轉述）：
 - 2026-12-18 Borg 推送 `l002`：健康檢查由「模型載入完成才健康（最多等 2 小時）」改為存活檢查，下載與載入期間也回報健康，後端或 `locutusd` 結束才不健康。compose 改用 `l002`。逾時的原因沒有直接證據，推測是 `l001` 的健康檢查或第一次拉映像；`l002` 部署後才知道是否解決。
 - 2026-12-19 `l002` 以 `qwen4-35b-a3b`（GPU 40 GB）在 `cafeca-aihub-001` 啟動失敗：啟動腳本產生的 `locutus.toml` 有一行 `ready_match = ""id""`（預設檔的值帶雙引號、寫入時沒有跳脫），`locutusd` 讀不了設定檔而結束，容器不斷重啟。`mock` 預設檔的值沒有引號，不受影響。這次啟動確認了：加密變數 `LOCUTUS_KEYSTORE_PASSWORD` 拿得到、容器內 `nvidia-smi` 可用（整張卡 49,140 MB）、`CALOUD_GPU_MEMORY_MB` 是 40960。
 - 2026-12-19 Borg 推送 `l003`（設定檔改用 TOML 的單引號字串），compose 改用 `l003`。真的 Strata 載入與推論仍未驗證。
+- 2026-12-19 `l003` 下載完權重後，Strata 停在「could not be prepared for the engine」並讓容器重啟。Borg 查 Strata 0.2.33 原始碼：以 `MODEL_PATH` 指定檔案時不會自己下載 tokenizer。`l004` 的預設檔加上 tokenizer 的四個檔案（約 13 MB），**模型的 sha256 因此改為 `79878507…457d`**（原本 `8fad4007…596e`）；後端結束時把 Strata 安裝紀錄的結尾印到 log。compose 改用 `l004`。已下載的 50 GB 權重留在 volume，不會重新下載。
 - Postgres 的健康檢查改為走 TCP（`pg_isready -h 127.0.0.1`），避免第一次啟動時暫時伺服器讓 gateway 提早連線而重啟一次；效果待下一次通過「啟動」階段的驗證確認。
 
 還沒有答案、部署時觀察：AIHub 每次推送是否重啟 `locutus`（重新載入權重）；Caloud 的驗證環境會不會啟動 `locutus`、沒有密碼變數時會不會讓驗證失敗；`mock` 的節點地址與 `qwen4-35b-a3b` 相同（同一個 volume），但模型的 sha256 不同，換預設檔後要重新同步模型。
