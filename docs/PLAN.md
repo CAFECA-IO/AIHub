@@ -909,7 +909,7 @@ Caloud 的確認（Caloud `3480c68`，使用者轉述）：
 
 ```yaml
   locutus:
-    image: ghcr.io/cafeca-io/borg-locutus:l002
+    image: ghcr.io/cafeca-io/borg-locutus:l003
     environment:
       LOCUTUS_HUB: ws://gateway:8080/locutus/link
       LOCUTUS_HUB_NAME: aihub.caloud.tw
@@ -939,6 +939,8 @@ Caloud 的確認（Caloud `3480c68`，使用者轉述）：
 
 - 2026-12-18 `0eeff66`（`l001`、`mock`）：Caloud 驗證的「啟動」階段跑滿 600 秒逾時（`dcf312ed`），沒有留下該階段的紀錄；正式站維持 `d64f149`。同一次驗證確認相依套件弱點已清除（`ws` 8.23.3、`tmp` 0.2.7 的 overrides）。
 - 2026-12-18 Borg 推送 `l002`：健康檢查由「模型載入完成才健康（最多等 2 小時）」改為存活檢查，下載與載入期間也回報健康，後端或 `locutusd` 結束才不健康。compose 改用 `l002`。逾時的原因沒有直接證據，推測是 `l001` 的健康檢查或第一次拉映像；`l002` 部署後才知道是否解決。
+- 2026-12-19 `l002` 以 `qwen4-35b-a3b`（GPU 40 GB）在 `cafeca-aihub-001` 啟動失敗：啟動腳本產生的 `locutus.toml` 有一行 `ready_match = ""id""`（預設檔的值帶雙引號、寫入時沒有跳脫），`locutusd` 讀不了設定檔而結束，容器不斷重啟。`mock` 預設檔的值沒有引號，不受影響。這次啟動確認了：加密變數 `LOCUTUS_KEYSTORE_PASSWORD` 拿得到、容器內 `nvidia-smi` 可用（整張卡 49,140 MB）、`CALOUD_GPU_MEMORY_MB` 是 40960。
+- 2026-12-19 Borg 推送 `l003`（設定檔改用 TOML 的單引號字串），compose 改用 `l003`。真的 Strata 載入與推論仍未驗證。
 - Postgres 的健康檢查改為走 TCP（`pg_isready -h 127.0.0.1`），避免第一次啟動時暫時伺服器讓 gateway 提早連線而重啟一次；效果待下一次通過「啟動」階段的驗證確認。
 
 還沒有答案、部署時觀察：AIHub 每次推送是否重啟 `locutus`（重新載入權重）；Caloud 的驗證環境會不會啟動 `locutus`、沒有密碼變數時會不會讓驗證失敗；`mock` 的節點地址與 `qwen4-35b-a3b` 相同（同一個 volume），但模型的 sha256 不同，換預設檔後要重新同步模型。
