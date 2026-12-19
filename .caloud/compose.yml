@@ -69,17 +69,16 @@ services:
   locutus:
     # Info: (20261219 - Luphia) l002 起映像的健康檢查是存活檢查：下載權重與載入模型期間也算健康，部署不會等到逾時；
     # Info: (20261219 - Luphia) 是否就緒看 log 的「locutus: backend ready」與後臺「Locutus 節點」的連線狀態。
-    image: ghcr.io/cafeca-io/borg-locutus:l004
+    image: ghcr.io/cafeca-io/borg-locutus:l005
     environment:
       LOCUTUS_HUB: ws://gateway:8080/locutus/link
       # Info: (20261219 - Luphia) 節點只簽給這個名稱的集線器；要和 gateway 的集線器名稱（對外網址的主機名稱）相同
       LOCUTUS_HUB_NAME: aihub.caloud.tw
-      LOCUTUS_MODEL: mock
+      LOCUTUS_MODEL: qwen4-35b-a3b
       # Info: (20261219 - Luphia) Caloud 的加密專案變數；直接拉映像的服務要在這裡寫出名稱才拿得到
       LOCUTUS_KEYSTORE_PASSWORD: ${LOCUTUS_KEYSTORE_PASSWORD}
     volumes:
       - locutus:/data
-    # Info: (20261219 - Luphia) 推論引擎（Strata）的要求；mock 用不到，先設好，換成真的模型時不必再改
     ulimits:
       memlock: -1
     shm_size: 2g
@@ -87,15 +86,14 @@ services:
     depends_on:
       gateway:
         condition: service_started
-    # Info: (20261219 - Luphia) 換成 LOCUTUS_MODEL: qwen4-35b-a3b 時再加（docs/PLAN.md 18.7）：
-    # Info: (20261219 - Luphia)   mem_limit: 64g          # Caloud 沒宣告的服務只有 1 GB；要先請管理者提高專案的記憶體上限，數值與 Borg 確認
-    # Info: (20261219 - Luphia)   deploy:
-    # Info: (20261219 - Luphia)     resources:
-    # Info: (20261219 - Luphia)       reservations:
-    # Info: (20261219 - Luphia)         devices:
-    # Info: (20261219 - Luphia)           - capabilities: [gpu]
-    # Info: (20261219 - Luphia)   x-caloud:
-    # Info: (20261219 - Luphia)     gpu_memory: 40g       # 注入 CALOUD_GPU_MEMORY_MB=40960
+    mem_limit: 64g          # Caloud 沒宣告的服務只有 1 GB；要先請管理者提高專案的記憶體上限，數值與 Borg 確認
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+    x-caloud:
+      gpu_memory: 40g       # 注入 CALOUD_GPU_MEMORY_MB=40960
 
   postgres:
     image: postgres:17-alpine
