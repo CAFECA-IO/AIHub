@@ -6,7 +6,7 @@
  *
  * 這個檔案不碰網路：連線以 `LinkSocket` 表示，WebSocket 的接法在 `ws.ts`，測試可以直接餵訊框。
  */
-import { locutusSupply } from "@aihub/providers";
+import { locutusDiagnostics, locutusReady, locutusSupply } from "@aihub/providers";
 import { randomBytes, randomUUID } from "node:crypto";
 import { verifyMessage } from "viem";
 import {
@@ -318,7 +318,7 @@ export class LocutusHub {
     for (const n of this.nodes.values()) {
       if (allowed && !allowed.includes(n.address)) continue;
       if (n.hello.reports && (n.reportedAt === null || this.now() - n.reportedAt > REPORT_TTL_MS)) continue;
-      if (!n.hello.models.some((m) => m.id === req.model && (!m.state || m.state === "ready") && m.formats.includes(format))) continue;
+      if (!n.hello.models.some((m) => m.id === req.model && locutusReady(m) && m.formats.includes(format))) continue;
       serving = true;
       if (!hasCapacity(n)) continue;
       if (!best || n.jobs.size < best.jobs.size) best = n;
@@ -403,11 +403,13 @@ export class LocutusHub {
       const models = parseModels(o.models, true);
       if (typeof models === "string") return this.drop(node, models, true);
       if (node.reportedAt === null || this.now() - node.reportedAt > REPORT_TTL_MS || JSON.stringify(models) !== JSON.stringify(node.hello.models)) {
-        const states = { ready: "就緒", loading: "載入中", unloaded: "卸載", unhealthy: "健康異常", expired: "逾時" };
         this.record(
           node,
           models
-            .map((m) => m.id + " · " + states[m.state!])
+            .map((m) => {
+              const { engine, load } = locutusDiagnostics(m);
+              return m.id + " · " + load + (m.engine ? " · 引擎" + engine : "");
+            })
             .join("、")
             .slice(0, 500) || "已停止接單",
         );

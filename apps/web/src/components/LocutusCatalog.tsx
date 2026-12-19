@@ -1,3 +1,4 @@
+import { locutusDiagnostics, locutusReady } from "@aihub/providers";
 import Link from "next/link";
 import { liveSupply, type LiveSupply } from "@/server/locutus";
 import { fmtTime } from "@/server/cluster";
@@ -13,7 +14,7 @@ export function sourceStatus(g: Group, address: string, enabled: boolean) {
   const m = source.model;
   if (g.test) return "測試模型";
   if (!g.valid || !/^[a-f0-9]{64}$/i.test(m.sha256)) return "代號或雜湊無效";
-  if (m.state && m.state !== "ready") return { loading: "載入中", expired: "回報逾時", unhealthy: "健康檢查失敗", unloaded: "已卸載" }[m.state];
+  if (!locutusReady(m)) return m.engine === "unhealthy" && m.state !== "expired" && !m.issue ? "引擎異常" : m.state === "expired" ? "回報逾時" : locutusDiagnostics(m).load;
   if (!m.formats.includes("openai")) return "協定不相容";
   if (g.hash !== m.sha256) return "版本隔離";
   if (!enabled) return "暫停派送";
@@ -76,6 +77,9 @@ export async function LocutusCatalog({ enabled, history }: { enabled: boolean; h
               </h3>
               <CopyModel id={id} />
             </div>
+            {g.sources.some((x) => x.model.state !== "expired" && x.model.issue === "id_mismatch") && (
+              <p className="text-sm text-warn">模型識別不符。請對照節點日誌的 expected 與 actual，檢查後端模型代號。</p>
+            )}
             {g.conflict && <p className="text-sm text-warn">同名模型版本衝突，已隔離雜湊不同的節點。</p>}
             <dl className="grid grid-cols-2 gap-3 border-y border-line py-3 xl:grid-cols-4">
               {[
@@ -107,6 +111,8 @@ export async function LocutusCatalog({ enabled, history }: { enabled: boolean; h
                     </div>
                     <dl className="grid gap-x-6 gap-y-2 lg:grid-cols-2">
                       {[
+                        ["引擎健康", locutusDiagnostics(m).engine],
+                        ["模型載入", locutusDiagnostics(m).load],
                         ["支援協定", m.formats.join(" · ")],
                         ["上下文", tokens(m.context)],
                         ["最大輸出", tokens(m.maxOutputTokens)],

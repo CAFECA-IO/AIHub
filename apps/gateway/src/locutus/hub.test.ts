@@ -420,3 +420,19 @@ it("派送限於授權集合，卸載不改變已派工作的收據驗證", asyn
   client.say({ t: "end", id, receipt: await node.receipt(id, BODY) });
   expect(await (await work).receipt).toMatchObject({ valid: true });
 });
+
+it("錯誤代號不當成模型卸載，也不接受引擎異常的派單", async()=>{
+ const {hub}=setup();
+ const client=link(hub), node=testNode();
+ client.say({...await node.hello(client.sent[0] as {hub:string;nonce:string}),reports:true});
+ await client.frame("welcome");
+ client.say({t:"report",models:[{...MODEL,state:"unhealthy",engine:"healthy",issue:"id_mismatch"}]});
+ expect(hub.recentEvents()[0]?.message).toContain("模型識別不符");
+ expect(hub.status()[0]?.models[0]).toMatchObject({engine:"healthy",issue:"id_mismatch"});
+ client.say({t:"report",models:[{...MODEL,state:"ready",engine:"unhealthy"}]});
+ await expect(hub.dispatch({model:MODEL.id,path:"chat/completions",body:BODY})).rejects.toMatchObject({reason:"no_node"});
+ client.say({t:"report",models:[{...MODEL,state:"ready",engine:"healthy"}]});
+ expect(hub.availableModels(new Set([node.address])).has(MODEL.id)).toBe(true);
+ client.say({t:"report",models:[{...MODEL,state:"ready",issue:"toString"}]});
+ expect(client.isClosed()).toBe(true);
+});

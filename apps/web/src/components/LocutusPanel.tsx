@@ -9,7 +9,7 @@ import { num } from "./ui";
 
 export interface LocutusNodeView {
   address: string;
-  models: { id: string; status: string; test: boolean }[];
+  models: { id: string; status: string; test: boolean; engine: string; load: string; mismatch: boolean }[];
   reported: string;
   name: string;
   enabled: boolean;
@@ -217,28 +217,13 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summa
       {nodes.map((n) => {
         const active = Math.min(n.inFlight ?? 0, n.slots ?? 0);
         const queued = (n.inFlight ?? 0) - active;
-        const accepts = n.models.some((m) => m.status === "可接單");
-        const status = !n.enabled
-          ? "已停用"
-          : n.online === null
-            ? "狀態不明"
-            : !n.online
-              ? n.lastSeenAt
-                ? "離線"
-                : "等待連線"
-              : !providerEnabled
-                ? "暫停派送"
-                : accepts
-                  ? active === n.slots
-                    ? "排隊中"
-                    : "可接單"
-                  : (n.models[0]?.status ?? "無模型");
+        const status = !n.enabled ? "已停用" : n.online === null ? "連線不明" : n.online ? "已連線" : n.lastSeenAt ? "離線" : "等待連線";
         return (
           <article key={n.address} className="card grid min-w-0 gap-3 p-4 [overflow-wrap:anywhere] sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex flex-wrap items-center gap-2 font-semibold">
                 {n.name}
-                <span className={`chip ${accepts && active !== n.slots ? "chip-ok" : !n.enabled ? "chip-mute" : "chip-warn"}`}>{status}</span>
+                <span className={`chip ${n.online ? "chip-ok" : !n.enabled ? "chip-mute" : "chip-warn"}`}>{status}</span>
               </h3>
               <button type="button" className={`btn btn-sm btn-ghost ${n.enabled ? "text-bad" : ""}`} disabled={busy} onClick={() => void toggleNode(n, !n.enabled)}>
                 {n.enabled ? "停用節點" : "恢復授權"}
@@ -276,15 +261,36 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summa
             {n.online && (
               <div className="grid gap-2 text-sm">
                 <span className="text-xs text-mut">模型回報 · {n.reported}</span>
-                {n.models.map((m) => (
-                  <div key={m.id} className="flex flex-wrap items-center justify-between gap-2">
-                    <code>{m.id}</code>
-                    <div className="flex flex-wrap gap-3">
-                      <span>{m.status}</span>
-                      {!m.test && <Link href={"/admin/providers?provider=locutus#" + m.id}>模型規格 →</Link>}
-                    </div>
-                  </div>
-                ))}
+                {!n.models.length && <span className="text-mut">目前未宣告模型 · 不派送</span>}
+                {n.models.map((m) => {
+                  const ready = m.status === "可接單";
+                  const dispatch = !providerEnabled ? "全域暫停" : ready ? (active === n.slots ? "排隊中" : "可接單") : m.status === m.load ? "不派送" : m.status;
+                  return (
+                    <section key={m.id} className="grid gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <code className="break-all">{m.id}</code>
+                        {!m.test && (
+                          <Link className="inline-flex min-h-11 items-center" href={"/admin/providers?provider=locutus#" + m.id}>
+                            模型規格 →
+                          </Link>
+                        )}
+                      </div>
+                      <dl className="grid gap-2 rounded-lg bg-accb/50 p-3 sm:grid-cols-3">
+                        {[
+                          ["引擎健康", m.engine],
+                          ["模型載入", m.load],
+                          ["派送狀態", dispatch],
+                        ].map(([key, v]) => (
+                          <div key={key} className="flex flex-wrap justify-between gap-2 sm:block">
+                            <dt className="text-mut">{key}</dt>
+                            <dd className="font-semibold">{v}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      {m.mismatch && <p className="text-warn">請比對節點日誌的 expected 與 actual。確認後端模型代號後再派送。</p>}
+                    </section>
+                  );
+                })}
               </div>
             )}
           </article>

@@ -12,10 +12,15 @@ const bin = process.argv[2]!;
 const address = testNode(HARDHAT1).address;
 const seen: string[] = [];
 let aborted = 0;
-// Info: (20261219 - Luphia) 假後端：模型名稱是 backend-name；串流把一個中文字切在兩次寫入之間
+// Info: (20261219 - Luphia) 假後端：模型名稱是 qwen4-35b-a3b-ultra；串流把一個中文字切在兩次寫入之間
+let actualId="qwen4-35b-a3b-ultra";
 const backend = createServer(async (req, res) => {
+  if (req.url === "/health") {
+    res.end(JSON.stringify({status:"ok",loaded:true,service:"strata",model:actualId}));
+    return;
+  }
   if(req.url === "/v1/models"){
-    res.end(JSON.stringify({data:[{id:"backend-name",max_output_tokens:8192,supported_parameters:["tools"],capabilities:{reasoning:false}}]}));
+    res.end(JSON.stringify({data:[{id:actualId,owned_by:"strata",status:{value:"loaded"},limit:{context:32768,output:32760},architecture:{input_modalities:["text"]}}]}));
     return;
   }
   let raw = "";
@@ -58,7 +63,7 @@ listen = []
 model = "qwen4-35b-a3b"
 model_sha256 = "${"cd".repeat(32)}"
 backend_url = "http://127.0.0.1:18090/v1"
-backend_model = "backend-name"
+backend_model = "qwen4-35b-a3b-ultra"
 reasoning_effort = "low"
 meter_file = "meter.json"
 timeout_s = 60
@@ -82,9 +87,9 @@ try {
   registered = true;
   await until("link", () => Boolean(hub.status()[0]?.reportedAt));
   const st = hub.status()[0]!;
-  ok("hello 內容", st.address === address && st.slots === 2 && st.models[0]!.id === "qwen4-35b-a3b" && st.models[0]!.context === 262144 && st.models[0]!.formats.join() === "openai,anthropic", JSON.stringify(st.models));
+  ok("Strata 回報與平台代號", st.address === address && st.slots === 2 && st.models[0]!.id === "qwen4-35b-a3b" && st.models[0]!.context === 32768 && st.models[0]!.formats.join() === "openai,anthropic", JSON.stringify(st.models));
 
-  ok("收到實際後端能力",st.models[0]?.maxOutputTokens===8192 && st.models[0]?.tools===true && st.models[0]?.reasoning===false);
+  ok("收到實際後端能力",st.models[0]?.maxOutputTokens===32760 && st.models[0]?.engine==="healthy" && st.models[0]?.state==="ready");
   console.log("2. 串流");
   const body = JSON.stringify({ model: "qwen4-35b-a3b", stream: true, messages: [{ role: "user", content: "嗨" }] });
   let res = await hub.dispatch({ model: "qwen4-35b-a3b", path: "chat/completions", body });
@@ -93,7 +98,7 @@ try {
   ok("內容原樣（含被切開的中文字）", text === 'data: {"choices":[{"delta":{"content":"你好"}}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens":21,"completion_tokens":8}}\n\ndata: [DONE]\n\n');
   let rc = await res.receipt;
   ok("收據有效、用量正確", rc?.valid === true && rc.receipt.prompt === 21 && rc.receipt.output === 8, JSON.stringify(rc?.receipt && { p: rc.receipt.prompt, o: rc.receipt.output }));
-  ok("後端收到自己的模型名稱與預設思考等級", seen.at(-1) === "/v1/chat/completions model=backend-name effort=low", seen.at(-1));
+  ok("後端收到自己的模型名稱與預設思考等級", seen.at(-1) === "/v1/chat/completions model=qwen4-35b-a3b-ultra effort=low", seen.at(-1));
 
   console.log("3. 非串流、Anthropic 格式");
   res = await hub.dispatch({ model: "qwen4-35b-a3b", path: "chat/completions", body: JSON.stringify({ model: "qwen4-35b-a3b", reasoning_effort: "high", messages: [] }) });
@@ -106,6 +111,7 @@ try {
   rc = await res.receipt;
   ok("messages 收據（輸入含快取）", rc?.valid === true && rc.receipt.prompt === 10 && rc.receipt.output === 2);
 
+  ok("messages 使用相同後端代號",seen.at(-1)?.includes("model=qwen4-35b-a3b-ultra ")===true);
   console.log("4. 節點不供應的模型");
   const e = await hub.dispatch({ model: "other", path: "chat/completions", body: "{}" }).catch((x) => x);
   ok("no_node", e.reason === "no_node");
@@ -134,6 +140,12 @@ try {
   await new Response(res.body).text();
   ok("重連後可派單", (await res.receipt)?.valid === true);
   ok("保存的收據全部有效", receipts.length === 6 && receipts.every((r) => r.valid && r.nodeAddress === address && r.modelSha256 === "cd".repeat(32)), `n=${receipts.length}`);
+  actualId="another-model";
+  await until("mismatch",()=>hub.status()[0]?.models[0]?.issue==="id_mismatch",16000);
+  ok("模型識別不符仍保持連線，禁止派送",hub.status()[0]?.models[0]?.engine==="healthy" && !hub.availableModels(new Set([address])).size);
+  actualId="qwen4-35b-a3b-ultra";
+  await until("ready",()=>hub.availableModels(new Set([address])).has("qwen4-35b-a3b"),16000);
+  ok("名稱恢復後自動接單",hub.status()[0]?.models[0]?.state==="ready");
 } finally {
   node.kill();
   detach(); server.close(); backend.close();

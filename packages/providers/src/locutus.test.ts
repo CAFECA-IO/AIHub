@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { locutusSupply } from "./locutus";
+import { locutusSupply, locutusDiagnostics } from "./locutus";
 const model = { id: "qwen", sha256: "a".repeat(64), formats: ["openai"], context: 8192, tools: true, maxOutputTokens: 2048 };
 const a = { address: "a", name: "a", linkedAt: 1, models: [model], accepting: true };
 const b = { ...a, linkedAt: 2, address: "b", models: [{ ...model, tools: false, context: 4096 }] };
@@ -13,4 +13,12 @@ it("不派送測試模型、無效版本、無相容協定及未就緒模型", (
   for (const patch of [{ id: "mock" }, { sha256: "" }, { formats: ["anthropic"] }, { state: "loading" as const }, { state: "expired" as const }, { state: "unhealthy" as const }]) {
     expect(locutusSupply([{ ...a, models: [{ ...model, ...patch }] }], true)[0]?.allowed).toEqual([]);
   }
+});
+
+it("分開呈現引擎、識別失敗與卸載，逾時撤回健康狀態", () => {
+  const mismatch = { ...model, engine: "healthy", state: "unhealthy", issue: "id_mismatch" } as const;
+  expect(locutusDiagnostics(mismatch)).toEqual({ engine: "正常", load: "模型識別不符" });
+  expect(locutusDiagnostics({ ...model, engine: "healthy", state: "unloaded" }).load).toBe("已卸載");
+  expect(locutusDiagnostics({ ...mismatch, state: "expired" })).toEqual({ engine: "回報逾時", load: "未知" });
+  for (const m of [mismatch, { ...model, engine: "unhealthy" as const, state: "ready" as const }]) expect(locutusSupply([{ ...a, models: [m] }], true)[0]?.allowed).toEqual([]);
 });

@@ -1,3 +1,4 @@
+import { locutusDiagnostics } from "@aihub/providers";
 import { listLocutusNodesWithStats, getProvider, recentLocutusReceipts } from "@aihub/db";
 import type { Metadata } from "next";
 import { short } from "@/components/admin";
@@ -48,7 +49,11 @@ export default async function AdminLocutus() {
             models: live
               ? data.supply
                   .filter((g) => g.sources.some((x) => x.node.address === n.address))
-                  .map((g) => ({ id: "locutus/" + g.id, status: sourceStatus(g, n.address, Boolean(provider?.enabled)), test: g.test }))
+                  .map((g) => {
+                    const report = g.sources.find((x) => x.node.address === n.address)!.model;
+                    const status = sourceStatus(g, n.address, Boolean(provider?.enabled));
+                    return { id: "locutus/" + g.id, status, test: g.test, ...locutusDiagnostics(report), mismatch: report.state !== "expired" && report.issue === "id_mismatch" };
+                  })
               : [],
             name: n.name,
             enabled: n.enabled,

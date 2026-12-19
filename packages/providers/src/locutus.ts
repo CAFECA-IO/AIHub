@@ -7,7 +7,44 @@ export interface LocutusReport extends Partial<ModelCapabilities> {
   vision?: boolean;
   context: number | null;
   maxOutputTokens?: number;
+  engine?: "healthy" | "unhealthy";
+  issue?: keyof typeof locutusIssues;
   state?: "ready" | "loading" | "unloaded" | "unhealthy" | "expired";
+}
+
+export const locutusIssues = {
+  id_mismatch: "模型識別不符",
+  probe_failed: "後端檢查失敗",
+  empty_list: "模型清單為空",
+  invalid_response: "模型回應格式異常",
+  not_ready: "引擎尚未載入模型",
+  model_failed: "模型運行異常",
+} as const;
+
+/** Info: (20261220 - Luphia) 舊版沒有獨立引擎狀態。失效後不沿用最後一次健康結果。 */
+export function locutusDiagnostics(m: LocutusReport) {
+  const stale = m.state === "expired";
+  const engine = stale ? "回報逾時" : m.engine === "healthy" ? "正常" : m.engine === "unhealthy" ? "異常" : "未回報";
+  const load = stale
+    ? "未知"
+    : m.issue
+      ? locutusIssues[m.issue]
+      : m.state === "unloaded"
+        ? m.engine
+          ? "已卸載"
+          : "未確認載入（舊版回報）"
+        : m.state === "loading"
+          ? "載入中"
+          : m.state === "unhealthy"
+            ? "健康檢查失敗"
+            : m.state === "ready"
+              ? "已載入"
+              : "僅連線宣告";
+  return { engine, load };
+}
+
+export function locutusReady(m: LocutusReport) {
+  return !m.issue && m.engine !== "unhealthy" && (!m.state || m.state === "ready");
 }
 
 interface Source {
@@ -31,7 +68,7 @@ export function locutusSupply(nodes: Source[], enabled: boolean) {
   return [...groups].map(([id, sources]) => {
     const test = /^(mock|test|fake)([._:-]|$)/i.test(id);
     const valid = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(id);
-    const ready = sources.filter(({ model: m }) => (!m.state || m.state === "ready") && m.formats.includes("openai") && /^[a-f0-9]{64}$/i.test(m.sha256));
+    const ready = sources.filter(({ model: m }) => locutusReady(m) && m.formats.includes("openai") && /^[a-f0-9]{64}$/i.test(m.sha256));
     const hash = ready[0]?.model.sha256;
     const same = ready.filter((x) => x.model.sha256 === hash);
     const allowed = enabled && valid && !test ? same.filter((x) => x.node.accepting) : [];
