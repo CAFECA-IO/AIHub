@@ -97,11 +97,31 @@ export const internalKeys = pgTable(
     budgetMicro: micro("budget_micro"),
     /** Info: (20261219 - Luphia) 建立者（管理者帳號） */
     createdBy: text("created_by").notNull(),
+    pausedAt: timestamp("paused_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("internal_keys_key_hash_uq").on(t.keyHash)],
+);
+
+/** Info: (20261219 - Luphia) 只記錄內部金鑰的管理操作與閘道拒絕結果，不儲存金鑰、請求內容或網址參數。 */
+export const internalKeyEvents = pgTable(
+  "internal_key_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    keyId: uuid("key_id").notNull().references(() => internalKeys.id),
+    action: text("action").notNull(),
+    actor: text("actor"),
+    requestId: uuid("request_id"),
+    status: integer("status"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("internal_key_events_key_time_idx").on(t.keyId, t.createdAt),
+    index("internal_key_events_time_idx").on(t.createdAt),
+  ],
 );
 
 /** Info: (20261219 - Luphia) chain-worker 的處理進度與入金合約的設定快照（供主控台顯示，不需要自己連 RPC） */

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { gatewayInternalToken, decryptSecret, knowledgeKey, parseSecretKey, sealJson, signInNonceKey } from "@aihub/auth";
 import { DEFAULT_DEPOSIT_POLICY } from "@aihub/billing";
 import { DEPOSIT_SNAPSHOT_KEY, RpcDepositSource, borgchainConfig, parseSnapshot } from "@aihub/borgchain";
-import { listLocutusNodes, findEnabledLocutusNode, insertLocutusReceipt, touchLocutusNode, beginRequest, createDb, expireCouponGrants, insertKnowledge, runPlanJobs, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey, createAgentApiKey, findDepositsByTx, getChainState, listRecentDeposits, revokeApiKey } from "@aihub/db";
+import { listLocutusNodes, findEnabledLocutusNode, insertLocutusReceipt, touchLocutusNode, beginRequest, createDb, expireCouponGrants, insertKnowledge, runPlanJobs, lookupGatewayKey, recordInternalRejection, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey, createAgentApiKey, findDepositsByTx, getChainState, listRecentDeposits, revokeApiKey } from "@aihub/db";
 import { createApp } from "./app";
 import { createCatalog } from "./catalog";
 import { UPSTREAM_TIMEOUT_MS } from "./chat";
@@ -76,7 +76,8 @@ const app = createApp({
   locutusAdmin: { token: internalToken, status: () => locutusHub.status(), disconnect: (address) => locutusHub.disconnect(address, "disabled by the platform") },
   pingDb: ping,
   enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1",
-  findApiKey: (hash) => findActiveApiKey(db, hash),
+  findApiKey: (hash) => lookupGatewayKey(db, hash),
+  recordRejection: (keyId, requestId, status) => recordInternalRejection(db, keyId, requestId, status),
   onApiKeyUsed: (key) => void touchApiKey(db, key.id, Boolean(key.internal)).catch((e) => console.error("touchApiKey failed", e)),
   // Info: (20261219 - Luphia) 內部金鑰：本月剩餘預算（不限時為 null）；使用者金鑰：帳號餘額
   getBalanceMicro: async (key) => {

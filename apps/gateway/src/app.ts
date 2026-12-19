@@ -26,7 +26,8 @@ export interface AppDeps {
   /** Info: (20261219 - Luphia) 是否開啟 /debug/sse 串流測試端點 */
   enableDebugSse?: boolean;
   /** Info: (20261219 - Luphia) 以金鑰雜湊找出可用的 API Key；找不到或已停用回傳 null */
-  findApiKey?: (keyHash: string) => Promise<ApiKeyInfo | null>;
+  findApiKey?: (keyHash: string) => Promise<ApiKeyInfo | { pausedKeyId: string } | null>;
+  recordRejection?: (keyId: string, requestId: string, status: number) => Promise<void>;
   /** Info: (20261219 - Luphia) 驗證通過後呼叫（更新最後使用時間）；失敗不影響請求 */
   onApiKeyUsed?: (key: ApiKeyInfo) => void;
   /** Info: (20261219 - Luphia) 這把金鑰目前可用的額度：使用者金鑰為帳號餘額；內部金鑰為本月剩餘預算（不限時為 null） */
@@ -46,7 +47,7 @@ export interface AppDeps {
   locutusAdmin?: { token: string | null; status: () => unknown; disconnect: (address: string) => boolean };
 }
 
-type Env = { Variables: { apiKey: ApiKeyInfo } };
+type Env = { Variables: { apiKey: ApiKeyInfo; pausedKeyId?: string } };
 
 /** Info: (20261219 - Luphia) OpenAI 相容的錯誤格式 */
 const apiError = (message: string, type: string, code: string) => ({ error: { message, type, code } });
@@ -69,7 +70,8 @@ export function createApp(deps: AppDeps = {}) {
   const requireKey = (format: "openai" | "anthropic") =>
     createMiddleware<Env>(async (c, next) => {
       const key = await lookupKey(c.req.header("authorization"), c.req.header("x-api-key"));
-      if (!key) {
+      if (!key || "pausedKeyId" in key) {
+        if (key) c.set("pausedKeyId", key.pausedKeyId);
         if (format === "anthropic") return c.json(anthropicError("authentication_error", "Invalid or missing API key."), 401);
         c.header("WWW-Authenticate", "Bearer");
         return c.json(apiError("Invalid or missing API key.", "authentication_error", "invalid_api_key"), 401);
@@ -96,6 +98,16 @@ export function createApp(deps: AppDeps = {}) {
       c.res.headers.set("x-request-id", id);
     }
     if (c.res.status < 400) return;
+    const key = c.get("apiKey") as ApiKeyInfo | undefined;
+    const keyId = c.get("pausedKeyId") ?? (key?.internal ? key.id : undefined);
+    // Info: (20261219 - Luphia) 只記錄尚未寫入 requests 的閘道拒絕，沿用呼叫端收到的識別碼。
+    if (keyId && c.res.status < 500 && deps.recordRejection) {
+      try {
+        await deps.recordRejection(keyId, id, c.res.status);
+      } catch {
+        console.error("internal rejection recording failed", id);
+      }
+    }
     let code: unknown = null;
     let message: unknown = null;
     try {
@@ -107,11 +119,10 @@ export function createApp(deps: AppDeps = {}) {
     }
     let model: unknown = null;
     try {
-      model = ((await c.req.json()) as { model?: unknown } | null)?.model ?? null;
+      if (!c.get("pausedKeyId")) model = ((await c.req.json()) as { model?: unknown } | null)?.model ?? null;
     } catch {
       // Info: (20261219 - Luphia) 沒有本文或不是 JSON
     }
-    const key = c.get("apiKey") as ApiKeyInfo | undefined;
     console.log(JSON.stringify({ event: "request_rejected", requestId: id, path: c.req.path, status: c.res.status, account: key?.account ?? null, model, code, message }));
   });
 
@@ -133,6 +144,11 @@ export function createApp(deps: AppDeps = {}) {
     c.header("Cache-Control", "private, no-store");
     c.header("Vary", "Authorization, X-API-Key");
     const key = await lookupKey(c.req.header("authorization"), c.req.header("x-api-key"));
+    if (key && "pausedKeyId" in key) {
+      c.set("pausedKeyId", key.pausedKeyId);
+      c.header("WWW-Authenticate", "Bearer");
+      return c.json(apiError("Invalid or missing API key.", "authentication_error", "invalid_api_key"), 401);
+    }
     if (key) deps.onApiKeyUsed?.(key);
     const availability = key?.internal && deps.chat?.locutus ? deps.availableLocutus : undefined;
     return c.json(listModels(deps.chat ? await deps.chat.catalog.list(availability) : []));

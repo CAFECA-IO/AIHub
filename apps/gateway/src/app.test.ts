@@ -81,9 +81,11 @@ describe("gateway", () => {
     const begun: BeginRequest[] = [];
     let remaining: bigint | null = 30_000_000n;
     const used: ApiKeyInfo[] = [];
+    const rejections: unknown[][] = [];
     const app = createApp({
       findApiKey: async (hash) => (hash === issued.hash ? record : null),
       onApiKeyUsed: (k) => used.push(k),
+      recordRejection: async (...args) => { rejections.push(args); },
       getBalanceMicro: async (k) => (k.internal ? remaining : 0n),
       chat: {
         catalog: staticCatalog({ apiKey: "sk-ant", baseUrl: "https://upstream.test" }),
@@ -114,6 +116,7 @@ describe("gateway", () => {
       expect(res.status).toBe(403);
       const body = (await res.json()) as { error: { code: string; message: string } };
       expect(body.error.code).toBe("budget_exceeded");
+      expect(rejections).toEqual([[record.id, res.headers.get("x-request-id"), 403]]);
       expect(body.error.message).toContain("monthly budget");
     });
 
@@ -157,5 +160,29 @@ describe("內部端點 /internal/locutus/*", () => {
   it("主金鑰不可用時回 503；沒有設定時不註冊", async () => {
     expect((await make(null).app.request("/internal/locutus/status", { headers: auth("x") })).status).toBe(503);
     expect((await createApp().request("/internal/locutus/status")).status).toBe(404);
+  });
+});
+
+describe("內部金鑰暫停", () => {
+  it("拒絕兩種標頭與模型查詢，回傳可核對的請求 ID，恢復後沿用原金鑰", async () => {
+    const issued = newInternalKey();
+    const recorded: unknown[][] = [];
+    let paused = true;
+    const app = createApp({
+      findApiKey: async (hash) => hash !== issued.hash ? null : paused ? { pausedKeyId: "k" } : {
+        id: "k", account: "internal", name: "service", keyPrefix: issued.prefix, limitMicro: null, internal: { budgetMicro: null },
+      },
+      recordRejection: async (...args) => { recorded.push(args); },
+    });
+    const headers = { authorization: `Bearer ${issued.key}` };
+    const first = await app.request("/v1/key", { headers });
+    const second = await app.request("/v1/models", { headers: { "x-api-key": issued.key } });
+    expect([first.status, second.status]).toEqual([401, 401]);
+    expect(first.headers.get("x-request-id")).toBeTruthy();
+    expect(recorded).toEqual([first, second].map((r) => ["k", r.headers.get("x-request-id"), 401]));
+    paused = false;
+    expect((await app.request("/v1/key", { headers })).status).toBe(200);
+    expect((await app.request("/v1/key")).status).toBe(401);
+    expect(recorded).toHaveLength(2);
   });
 });

@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AIHub · 內部服務金鑰｜互動設計稿</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#0b2645;--mut:#506981;--blue:#036db6;--line:#dce5ee;--tint:#edf6ff;--green:#08734c}
+body{margin:0;color:var(--ink);background:#f4f8fc;font:14px/1.55 system-ui,"PingFang TC",sans-serif;font-variant-numeric:tabular-nums}
+.wrap,main{width:min(1160px,92%);margin:auto}header{background:white;border-bottom:1px solid var(--line)}
+.wrap,.row,.group,nav,footer{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.wrap,.row,footer{justify-content:space-between}.wrap{min-height:66px;padding:10px 0}
+.logo{font-size:22px;letter-spacing:-.8px;display:flex;align-items:center;gap:8px}.logo em{font-style:normal;color:#019bea}
+nav{gap:24px;color:var(--mut);font-weight:550}nav b{color:var(--blue);box-shadow:0 2px var(--blue);padding:6px 0}
+main{padding:30px 0 48px}h1,h2,p{margin:0}h1{font-size:28px;letter-spacing:-.5px}h2{font-size:17px}p,small,.mut,footer,summary{color:var(--mut)}small{font-size:13px}code{font:13px ui-monospace,monospace;color:var(--mut);overflow-wrap:anywhere}
+button,input,select{background:white;font:inherit;border:1px solid #c8d6e4;color:var(--ink);border-radius:9px;min-height:42px;padding:0 13px;max-width:100%}
+button,select,summary{cursor:pointer}button{color:var(--blue);font-weight:600}button:hover{background:var(--tint)}button.primary{background:var(--blue);color:white;border-color:var(--blue);padding:0 18px;min-height:46px}button.primary:hover{background:#005d9f}
+button:disabled{cursor:default;background:#e9eff5;color:#617488;border-color:#dce5ee}:focus-visible{outline:3px solid #329be0;outline-offset:3px}
+section,details,dialog{border:1px solid var(--line);border-radius:15px;background:white;margin-top:18px;box-shadow:0 2px 6px #12365a04}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);padding:20px 0}.metrics div{padding:0 24px;color:var(--mut)}.metrics div+div{border-left:1px solid var(--line)}
+.metrics strong{display:block;color:var(--ink);font-size:30px;line-height:1.45;letter-spacing:-1px}.metrics div:first-child strong{color:var(--blue)}
+.tools{padding:18px 22px}.tools input{width:238px}.tools b{font-size:13px;color:var(--mut)}
+table{border-collapse:collapse;width:100%;table-layout:fixed;text-align:left}th,td{padding:18px 10px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+th{background:#f7fafc;color:var(--mut);font-size:13px;font-weight:550;padding-block:11px}
+th:first-child,td:first-child{width:24%;padding-left:22px}th:nth-child(2){width:12%}th:nth-child(3){width:19%}th:nth-child(4){width:11%}th:nth-child(5){width:10%}th:last-child,td:last-child{width:12%;text-align:right;padding-right:22px}
+td strong,td code,td small{display:block}td strong{font-size:15px}td code{margin:4px 0}td button{min-height:38px}
+.pill{font-weight:600;font-size:12px;border-radius:20px;padding:4px 10px;display:inline-block;background:#e6f6ef;color:var(--green)}.muted{background:#edf2f7;color:var(--mut)}.warn{background:#fff1da;color:#895400}
+progress{appearance:none;border:0;width:100%;height:6px;display:block;margin-top:8px;border-radius:5px;overflow:hidden}progress::-webkit-progress-bar{background:#dfebf5}progress::-webkit-progress-value{background:var(--blue)}progress.limit::-webkit-progress-value{background:#c77908}
+#empty{padding:30px;text-align:center}.hint{padding:14px 22px;border-top:1px solid var(--line);font-size:13px}
+details{padding:0 22px}summary{padding:17px 0;font-weight:600}details p{margin-bottom:16px;max-width:78ch}
+footer{font-size:13px;margin-top:24px}footer button{font-size:13px;min-height:36px}
+dialog{margin:auto;width:min(440px,93%);padding:24px;color:var(--ink);box-shadow:0 24px 80px #0b26452b}dialog::backdrop{background:#051e3e66}
+dialog label,dialog p{display:block;margin:14px 0}dialog input{width:100%;margin-top:5px}.danger{color:#bb302b}.alarm{background:#b42626;color:white;border-color:#b42626}.alarm:hover{background:#9d2323}
+dialog .group{justify-content:flex-end;margin-top:22px}.box{padding:14px;background:var(--tint);border-radius:10px;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+@media(max-width:960px){nav{display:none}.metrics{grid-template-columns:1fr 1fr;gap:18px 0}.metrics div:nth-child(3){border-left:0}
+table,tbody{display:block}thead{display:none}tr{border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:16px;padding:18px}td,td:first-child,td:last-child{padding:0;width:auto;text-align:left;border:0}td:first-child{grid-column:1/-1}td:before{content:attr(data-label);display:block;color:var(--mut);font-size:12px;margin-bottom:3px}td:last-child{grid-column:1/-1}td:last-child button{width:100%;min-height:44px}.tools .group{flex:1 1 100%}.tools input{flex:1 1 180px;min-width:0}.tools select{flex:1 1 100px}}
+@media(max-width:560px){.metrics div{padding:0 14px}.metrics strong{font-size:24px}.metrics small{font-size:12px}.tools,details,.hint{padding-inline:16px}.intro button{width:100%}h1{font-size:24px}main{padding-top:20px}.wrap .pill{display:none}footer select{flex:1}}
+
+#inspect{border-color:#9ccceb;padding:18px 22px}
+#inspect h2,#inspect p{overflow-wrap:anywhere}
+#inspect p{margin:6px 0 12px}
+#inspect .group{margin-top:10px}
+#events{padding:0 0 16px;list-style:none;margin:0}
+#events li{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+.paused{color:#075b9a;background:#dceeff}
+button.pause{color:#895400;border-color:#eac58a;background:#fff8ec}
+button.resume{background:var(--blue);color:white;border-color:var(--blue)}
+#feedback:not(:empty){padding:12px 16px;background:#e6f6ef;color:var(--green);border-radius:10px;margin-top:16px;overflow-wrap:anywhere}
+#feedback.rejected:not(:empty){color:#895400;background:#fff1da}
+#demo{margin:0 0 22px}
+#demo select{background:transparent}
+.actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.actions button{padding:0 10px}
+@media(min-width:961px){
+th:first-child,td:first-child{width:20%}th:nth-child(2){width:12%}th:nth-child(3){width:17%}th:nth-child(4){width:11%}th:nth-child(5){width:10%}th:last-child,td:last-child{width:17%}
+}
+@media(max-width:960px){.actions{display:grid;grid-template-columns:1fr 1fr}.actions button:only-child{grid-column:1/-1}}
+</style>
+<header><div class="wrap"><div class="group"><div class="logo"><img width="26" src="../brand/aihub-mark.svg" alt=""><b><em>AI</em>Hub</b></div><span class="pill muted">管理後臺</span></div><nav>營運總覽　 用量統計　 供應商與模型　 使用者　 成本與收入 <b>內部服務金鑰</b> Locutus 節點</nav><span>@luphia</span></div></header>
+<main>
+<footer id="demo"><span>互動設計稿 · 模擬操作只在本頁生效</span><div class="group"><label for="scenario">示例</label><select id="scenario"><option>原始清單</option><option>接近預算上限</option><option>預算已用完</option><option selected>異常流量排查</option></select><button id="reset">重設</button></div></footer>
+<div class="row intro"><div><h1>內部服務金鑰</h1><p>由平臺負擔成本，不扣使用者額度。成功的呼叫會保存為知識經驗。</p></div><button class="primary" id="new">＋ 建立金鑰</button></div>
+<section class="metrics">
+<div>已啟用 / 全部<strong id="active"></strong><small id="disabled"></small></div>
+<div>本月內部成本<strong id="cost"></strong><small>USD · 上游原價</small></div>
+<div>本月請求<strong id="requests"></strong><small>台北時間 · 12 月</small></div>
+<div>占全站上游成本<strong id="share"></strong><small>使用者成本 $4.92</small></div>
+</section>
+<p id="feedback" role="status"></p>
+<section id="inspect" hidden>
+<div class="row"><h2 id="focusKey"></h2><button id="closeInspect">收合</button></div>
+<p id="observation"></p>
+<div class="group"><button id="probe">模擬服務送出請求</button><button id="toggle"></button><button class="danger" id="direct">刪除金鑰…</button></div>
+</section>
+<section>
+<div class="row tools"><div class="group"><h2>服務金鑰</h2><b id="count" aria-live="polite"></b></div>
+<div class="group"><input id="search" type="search" placeholder="搜尋服務、備註或金鑰前綴" aria-label="搜尋服務、備註或金鑰前綴"><select id="filter" aria-label="篩選狀態"><option>全部狀態</option><option>啟用中</option><option>預算已用完</option><option>已暫停</option><option>已永久停用</option></select></div></div>
+<table aria-label="服務金鑰"><thead><tr><th>服務 / 金鑰前綴</th><th>狀態</th><th>預算用量 / 每月上限</th><th>本月成本</th><th>本月請求</th><th>近 5 分鐘</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table>
+<p id="empty" hidden>沒有符合條件的金鑰。<button id="clear">清除篩選</button></p>
+<p class="hint">預算用量包含進行中的預扣金額。額度用完後，當月請求會收到 403，次月自動恢復。</p>
+</section>
+<details><summary>操作與排查紀錄 · 本次模擬</summary><ul id="events"><li>尚無操作</li></ul></details>
+<details><summary>用量分析　·　近 7 日成本與本月模型用量</summary><p id="usage"></p></details>
+<details><summary>計費與知識經驗保存規則</summary><p>每月預算依台北時間計算。已結算成本與預扣金額分開呈現，預算留空代表不限額。內部請求不納入預設的使用者用量統計。管理者可依金鑰下載保存的知識經驗。</p></details>
+
+<details><summary>截圖檢視與調整依據</summary>
+<p>原頁先顯示長說明與完整建立表單，查看現有金鑰需要向下找。將建立入口移到標題旁，規則分別放到預算欄與相關操作附近。</p>
+<p>同名服務難以區分，停用列缺少操作時整列錯位。統一欄寬、固定狀態與操作欄，保留金鑰前綴並提供搜尋。手機改成兩欄資料卡，先呈現識別資訊。</p>
+<p>暫停可隨時恢復原金鑰，刪除則永久撤銷。既有永久停用金鑰不開放恢復。預算用完與手動暫停分開顯示，跨月不自動解除手動暫停。排查時請比對服務端日誌與請求 ID，共用金鑰可能影響多個服務。</p>
+</details>
+</main>
+<dialog id="modal" aria-labelledby="title">
+<form id="edit">
+<h2 id="title"></h2><p id="identity" class="box"></p>
+<label id="nameRow">服務名稱（必填）<input id="service" maxlength="60" placeholder="例如 Unimatrix 文件摘要"></label>
+<label id="budgetRow">每月預算（USD，選填）<input type="number" id="budget" min="0.000001" max="1000000" step="0.000001" placeholder="留空表示不限"><small>含進行中的預扣，台北時間每月 1 日重算。</small></label>
+<label id="noteRow">負責人或備註（選填）<input id="note" maxlength="200" placeholder="例如知識庫團隊"></label>
+<p id="notice"></p>
+<button id="remove" type="button" class="danger">刪除金鑰…</button>
+<button id="observe" type="button">查看流量</button>
+<div class="group"><button id="cancel" type="button">取消</button><button class="primary" id="submit">建立金鑰</button></div>
+</form>
+</dialog>
+<script>
+const el=id=>document.getElementById(id), money=v=>'$'+v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6})
+let keys,current,mode,serial=0,total,calls,focusKey,probeId=0
+const exhausted=k=>k.budget!==null&&k.used>=k.budget
+const time=()=>new Date().toLocaleTimeString('zh-TW',{hour12:false,timeZone:'Asia/Taipei'})
+function record(k,text){
+ const entry=document.createElement('li')
+ entry.textContent=time()+' · '+k.name+' · '+k.prefix+' · '+text
+ if(!el('events').firstElementChild?.dataset.event)el('events').replaceChildren()
+ entry.dataset.event='1';el('events').prepend(entry)
+ el('feedback').textContent=entry.textContent
+ el('feedback').className=/401|403/.test(text)?'rejected':''
+}
+function inspect(k){
+ focusKey=k
+ el('inspect').hidden=!k
+ if(!k)return
+ el('focusKey').textContent=k.name+' · '+k.prefix+'…　'+status(k)
+ const traffic=k.recent?'最近 5 分鐘 '+k.recent+' 次，前 5 分鐘 4 次。':'最近 5 分鐘 0 次。'
+ el('observation').textContent=traffic+(k.paused?'暫停於 '+k.paused+'。暫停期間已拒絕 '+k.rejected+' 次。':'')+(k.last?'最近模擬結果為 '+k.last+'。':'')+'請用請求 ID 比對服務端日誌。共用金鑰可能影響多個服務。'
+ el('toggle').textContent=k.paused?'恢復使用':'暫停使用'
+ el('toggle').className=k.paused?'resume':'pause'
+}
+el('probe').onclick=()=>{
+ const k=focusKey
+ if(k.paused)k.rejected++
+ k.last=(k.paused?'401 已拒絕':exhausted(k)?'403 預算已用完':'200 成功')+' · req-demo-'+(++probeId)
+ record(k,k.last);inspect(k);render()
+}
+el('toggle').onclick=()=>openForm(focusKey.paused?'resume':'pause',focusKey)
+el('direct').onclick=()=>openForm('delete',focusKey)
+el('closeInspect').onclick=()=>inspect(null)
+function reset(){
+ inspect(null);el('feedback').textContent='';el('events').innerHTML='<li>尚無操作</li>'
+ const s=el('scenario').selectedIndex
+ keys=['DEMO-A01','DEMO-B02'].map((prefix,i)=>({prefix,name:'Unimatrix',disabled:!!i,note:'',cost:s&&!i?8.5:0,used:s&&!i?(s===2?10:9):0,recent:s===3&&!i?96:0,budget:s&&!i?10:null,calls:s&&!i?128:0}))
+ total=keys[0].cost;calls=keys[0].calls
+ el('search').value='';el('filter').selectedIndex=0;render()
+}
+function status(k){return k.disabled?'已永久停用':k.paused?'已暫停':exhausted(k)?'預算已用完':'啟用中'}
+function render(){
+ const active=keys.filter(k=>!k.disabled&&!k.paused).length
+ el('active').textContent=active+' / '+keys.length
+ el('disabled').textContent='暫停 '+keys.filter(k=>k.paused).length+' · 永久停用 '+keys.filter(k=>k.disabled).length
+ el('cost').textContent=money(total);el('requests').textContent=calls
+ el('share').textContent=(100*total/(total+4.92)).toFixed(1)+'%'
+ el('usage').textContent=total?'示例 · 12/19 內部成本 $8.50，其餘六日為 $0.00。本月示例模型共 128 次請求。':'近 7 日沒有內部成本，本月尚無模型請求。'
+ const query=el('search').value.toLowerCase().trim(),filter=el('filter')
+ const items=keys.filter(k=>[k.name,k.note,k.prefix].join(' ').toLowerCase().includes(query)&&(!filter.selectedIndex||filter.value===status(k)||(filter.value==='預算已用完'&&!k.disabled&&exhausted(k))))
+ el('count').textContent=items.length+' / '+keys.length+' 把'
+ el('empty').hidden=items.length>0;el('empty').firstChild.textContent=keys.length?'沒有符合條件的金鑰。':'目前沒有金鑰。';el('clear').hidden=!keys.length;el('rows').replaceChildren()
+ for(const k of items){
+  const tr=el('rows').insertRow()
+  function cell(label,text=''){const c=tr.insertCell();c.dataset.label=label;c.textContent=text;return c}
+  function add(c,tag,text){const n=document.createElement(tag);n.textContent=text;c.append(n);return n}
+  const service=cell('');add(service,'strong',k.name);add(service,'code',k.prefix+'…');if(k.note)add(service,'small',k.note)
+  const state=cell('狀態');add(state,'span',status(k)).className='pill '+(k.disabled?'muted':k.paused?'paused':status(k)==='啟用中'?'':'warn')
+  if(k.paused&&exhausted(k))add(state,'small','預算已用完')
+  if(k.paused)add(state,'small',k.paused+' 起')
+  add(service,'small',k.calls?'最後使用 12/19 08:31':'尚未使用')
+  const budget=cell('預算用量 / 每月上限',money(k.used)+' / '+(k.budget===null?'不限':money(k.budget)))
+  if(k.budget!==null){const bar=add(budget,'progress','');bar.max=k.budget;bar.value=k.used;bar.setAttribute('aria-label','預算用量');if(k.used/k.budget>=.8)bar.className='limit';add(budget,'small','含預扣 '+money(k.used-k.cost))}
+  cell('本月成本',money(k.cost));cell('本月請求',k.calls)
+  const traffic=cell('近 5 分鐘')
+  if(k.recent)add(traffic,'span',k.recent+' 次 · ↑24 倍').className='pill warn'
+  else traffic.textContent='0 次'
+  if(k.paused)add(traffic,'small','暫停後拒絕 '+k.rejected+' 次')
+  const actions=add(cell(''),'div','');actions.className='actions'
+  if(!k.disabled){
+   const btn=add(actions,'button',k.paused?'恢復':'暫停')
+   btn.className=k.paused?'resume':'pause'
+   btn.onclick=()=>openForm(k.paused?'resume':'pause',k)
+  }
+  add(actions,'button',k.disabled?'詳情':'管理').onclick=()=>openForm(k.disabled?'view':'manage',k)
+ }
+}
+function openForm(next,k){
+ mode=next;current=k
+ const create=next==='create', pause=next==='pause', resume=next==='resume', remove=next==='delete', view=next==='view', done=next==='done'
+ el('title').textContent={create:'建立內部金鑰',manage:'管理金鑰',view:'金鑰詳情',pause:'暫停這把金鑰？',resume:'恢復使用原金鑰？',delete:'刪除這把金鑰？',done:'模擬建立完成'}[next]
+ el('identity').hidden=create;el('identity').textContent=k?k.name+' · '+k.prefix+'…':''
+ el('nameRow').hidden=el('noteRow').hidden=!create;el('service').required=create;el('service').value=el('note').value=''
+ el('budgetRow').hidden=remove||pause||resume||view||done;el('budget').value=k?.budget??''
+ el('notice').textContent=remove?(k.disabled||k.paused?'':'服務將立即無法使用這把金鑰。')+'金鑰會從清單移除，無法復原。歷史用量、費用與知識經驗會保留。':pause?'所有共用這把金鑰的服務都將無法發送新請求。已受理的請求可能繼續執行。暫停後可手動恢復原金鑰。':resume?'所有持有原金鑰的服務都能再次使用它。若懷疑外洩，請刪除並換發新金鑰。'+(exhausted(k)?'本月預算已用完，恢復後仍受預算限制。':''):done?'正式版會在此顯示一次完整金鑰，請立即保存。設計稿不產生有效金鑰。':view?'已永久停用，保留歷史用量供查閱。':create?'成功的呼叫會保存為知識經驗。完整金鑰只會顯示一次。':'本月已結算 '+money(k.cost)+'，預扣 '+money(k.used-k.cost)+'。'
+ el('remove').hidden=!(next==='manage'||view)
+ el('observe').hidden=next!=='manage';el('submit').hidden=view||done
+ el('submit').className=remove?'alarm':pause?'pause':'primary';el('submit').textContent=remove?'確認刪除':pause?'確認暫停':resume?'確認恢復':create?'建立金鑰':'儲存預算'
+ el('cancel').textContent=view||done?'關閉':'取消'
+ if(!el('modal').open)el('modal').showModal()
+ el(create?'service':next==='manage'?'budget':'cancel').focus()
+}
+el('edit').onsubmit=e=>{
+ e.preventDefault()
+ const raw=el('budget').value,budget=raw===''?null:Number(raw)
+ if(mode==='create'){
+  const name=el('service').value.trim();if(!name){el('service').focus();return}
+  const key={name,note:el('note').value.trim(),prefix:'DEMO-NEW'+(++serial),disabled:false,budget,cost:0,used:0,calls:0}
+  keys.unshift(key);el('search').value='';el('filter').selectedIndex=0;render();openForm('done',key);return
+ }
+ if(mode==='delete'){
+  keys=keys.filter(k=>k!==current);record(current,'已刪除，無法復原')
+  if(focusKey===current)inspect(null)
+ }
+ if(mode==='pause'||mode==='resume'){
+  current.paused=mode==='pause'?time():null
+  current.rejected=0;current.last=''
+  record(current,current.paused?'已暫停':'已恢復原金鑰')
+  inspect(current);el('filter').selectedIndex=0
+ }
+ if(mode==='manage'){current.budget=budget;inspect(focusKey)}
+ el('modal').close();render();if(mode==='pause'||mode==='resume')el('inspect').scrollIntoView({block:'center'})
+}
+el('new').onclick=()=>openForm('create')
+el('remove').onclick=()=>openForm('delete',current)
+el('observe').onclick=()=>{el('modal').close();inspect(current);el('inspect').scrollIntoView({block:'center'})}
+el('cancel').onclick=()=>el('modal').close()
+el('clear').onclick=()=>{el('search').value='';el('filter').selectedIndex=0;render()}
+el('search').oninput=el('filter').onchange=render
+el('scenario').onchange=reset;el('reset').onclick=()=>{el('scenario').selectedIndex=0;reset()};reset()
+</script>
+</html>

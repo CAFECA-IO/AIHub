@@ -20,6 +20,12 @@ export interface ActiveApiKey {
 
 /** Info: (20261219 - Luphia) 以金鑰雜湊找出可用的 API Key（使用者金鑰或內部金鑰）；金鑰或帳號被停用時回傳 null */
 export async function findActiveApiKey(db: Db, keyHash: string): Promise<ActiveApiKey | null> {
+  const key = await lookupGatewayKey(db, keyHash);
+  return key && "pausedKeyId" in key ? null : key;
+}
+
+/** Info: (20261219 - Luphia) 暫停時只回傳用於拒絕統計的識別碼，不提供可授權的金鑰物件。 */
+export async function lookupGatewayKey(db: Db, keyHash: string): Promise<ActiveApiKey | { pausedKeyId: string } | null> {
   const capture = sql<boolean>`exists (select 1 from subscriptions s where s.account = ${apiKeys.account} and s.knowledge_enabled and s.period_end > now())`;
   const [row] = await db
     .select({ id: apiKeys.id, account: apiKeys.account, name: apiKeys.name, keyPrefix: apiKeys.keyPrefix, limitMicro: apiKeys.limitMicro, captureKnowledge: capture })
@@ -29,11 +35,12 @@ export async function findActiveApiKey(db: Db, keyHash: string): Promise<ActiveA
     .limit(1);
   if (row) return row;
   const [ik] = await db
-    .select({ id: internalKeys.id, name: internalKeys.name, keyPrefix: internalKeys.keyPrefix, budgetMicro: internalKeys.budgetMicro })
+    .select({ id: internalKeys.id, name: internalKeys.name, keyPrefix: internalKeys.keyPrefix, budgetMicro: internalKeys.budgetMicro, pausedAt: internalKeys.pausedAt })
     .from(internalKeys)
     .where(and(eq(internalKeys.keyHash, keyHash), isNull(internalKeys.disabledAt)))
     .limit(1);
   if (!ik) return null;
+  if (ik.pausedAt) return { pausedKeyId: ik.id };
   return { id: ik.id, account: INTERNAL_ACCOUNT, name: ik.name, keyPrefix: ik.keyPrefix, limitMicro: null, internal: { budgetMicro: ik.budgetMicro }, captureKnowledge: true };
 }
 
