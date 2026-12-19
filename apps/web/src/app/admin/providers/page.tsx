@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { PerformanceReport } from "@/components/PerformanceReport";
 import type { Search } from "@/server/performance";
 import { listCatalogEvents, loadCatalog } from "@aihub/db";
 import { toCapabilities } from "@aihub/providers";
@@ -28,82 +27,23 @@ const ACTION: Record<string, string> = {
 export default async function AdminProviders({ searchParams }: { searchParams: Promise<Search> }) {
   await requireAdminPage();
   const sp = await searchParams;
-  const settings = sp.view === "settings";
-  const header = (
-    <PageHeader
-      title="供應商與模型"
-      sub={settings ? "管理上游金鑰、價格及開放模型。異動最慢 15 秒後生效。" : "比較使用者流量、服務品質與估算獲利。內部服務另計。"}
-      actions={
-        <>
-          <Link href="/admin/providers" className={settings ? "btn btn-ghost" : "btn"}>
-            營運表現
-          </Link>
-          <Link href="/admin/providers?view=settings" className={settings ? "btn" : "btn btn-ghost"}>
-            供應商設定
-          </Link>
-        </>
-      }
-    />
-  );
-  if (!settings)
+  const { providers, models } = await loadCatalog(db());
+  const p = providers.find((item) => item.id === sp.provider) ?? providers.find((item) => item.enabled && item.kind !== "locutus") ?? providers[0];
+  if (!p) return <PageHeader title="供應商與模型" sub="尚未設定供應商。" />;
+  const path = (id: string) => "/admin/providers?provider=" + encodeURIComponent(id);
+  if (sp.view === "history") {
+    const events = await listCatalogEvents(db(), 30);
     return (
       <>
-        {header}
-        <PerformanceReport sp={sp} providerPage />
-      </>
-    );
-  const [{ providers, models }, events] = await Promise.all([loadCatalog(db()), listCatalogEvents(db(), 30)]);
-  const problem = secretKeyProblem();
-
-  return (
-    <>
-      {header}
-      <div className="flex flex-col gap-[18px]">
-        {problem && (
-          <p role="alert" className="note m-0 bg-warnb">
-            {problem}。設定前無法在這裡儲存上游金鑰。Caloud 上由 compose 檔的 <Mono>{"${CALOUD_GEN_JWT_SECRET}"}</Mono> 自動產生；本機開發請在{" "}
-            <Mono>.env</Mono> 設定（至少 32 個字元，例如 <Mono>openssl rand -hex 32</Mono> 的輸出）。
-          </p>
-        )}
-        {providers.some((p) => keyState(p) === "undecryptable") && (
-          <p role="alert" className="note m-0 bg-badb">
-            有供應商的金鑰無法以目前的主金鑰解開，通常是主金鑰（AIHUB_SECRET_KEY）換過了。這些供應商的模型目前無法呼叫，請重新輸入它們的金鑰。
-          </p>
-        )}
-        {providers.map((p) => (
-          <div key={p.id} id={"provider-" + p.id} className="scroll-mt-20">
-            <ProviderCard
-              canSaveKey={!problem}
-              provider={{
-                id: p.id,
-                name: p.name,
-                kind: p.kind,
-                baseUrl: p.baseUrl,
-                enabled: p.enabled,
-                keyLast4: p.keyLast4,
-                hasKey: keyState(p) === "ok" || keyState(p) === "env",
-                envKey: keyState(p) === "env",
-                keyBroken: keyState(p) === "undecryptable",
-                checkedAt: p.checkedAt ? fmtTime(p.checkedAt) : null,
-                checkOk: p.checkOk,
-                checkMessage: p.checkMessage,
-              }}
-              models={models
-                .filter((m) => m.providerId === p.id)
-                .map((m) => ({
-                  id: m.id,
-                  upstreamId: m.upstreamId,
-                  name: m.name,
-                  contextWindow: m.contextWindow,
-                  maxOutputTokens: m.maxOutputTokens,
-                  prices: m.prices,
-                  enabled: m.enabled,
-                  note: m.note,
-                  capabilities: toCapabilities(m.capabilities),
-                }))}
-            />
-          </div>
-        ))}
+        <PageHeader
+          title="供應商異動紀錄"
+          sub="所有供應商最近 30 筆異動"
+          actions={
+            <Link className="btn btn-ghost" href={path(p.id)}>
+              返回模型管理
+            </Link>
+          }
+        />
         <Section title="異動紀錄">
           <DataTable
             columns={[{ label: "時間" }, { label: "操作者" }, { label: "對象" }, { label: "動作" }, { label: "說明" }]}
@@ -117,6 +57,87 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
             empty="還沒有異動。"
           />
         </Section>
+      </>
+    );
+  }
+  const external = providers.filter((item) => item.kind !== "locutus");
+  const enabled = external.filter((item) => item.enabled).length;
+  const problem = secretKeyProblem(),
+    state = keyState(p);
+  return (
+    <>
+      <PageHeader
+        title="供應商與模型"
+        sub={`外部供應商 · ${enabled} 家啟用，${external.length - enabled} 家停用`}
+        actions={
+          <Link className="btn btn-ghost btn-sm" href={path(p.id) + "&view=history"}>
+            異動紀錄
+          </Link>
+        }
+      />
+      <div className="grid items-start gap-4 md:grid-cols-[minmax(185px,23%)_minmax(0,1fr)]">
+        <nav aria-label="選擇供應商" className="card grid grid-cols-2 gap-1 p-2 sm:grid-cols-3 md:grid-cols-1">
+          {providers.map((item) => {
+            const active = item.id === p.id,
+              broken = keyState(item) === "undecryptable";
+            return (
+              <Link
+                key={item.id}
+                href={path(item.id)}
+                aria-current={active ? "page" : undefined}
+                className={`flex min-h-11 items-center gap-1 rounded-lg px-1.5 md:gap-2 md:px-3 py-2 hover:bg-accb ${active ? "bg-accb font-semibold" : "text-ink2"}`}
+              >
+                <span aria-hidden className={`size-2 shrink-0 rounded-full ${broken ? "bg-bad" : item.enabled ? "bg-ok" : "bg-mut"}`} />
+                {item.name}
+                <span className="ml-auto text-xs text-mut">{broken ? "金鑰異常" : item.kind === "locutus" ? "內部" : item.enabled ? "啟用" : "停用"}</span>
+              </Link>
+            );
+          })}
+        </nav>
+        <div className="flex min-w-0 flex-col gap-3">
+          {problem && p.kind !== "locutus" && (
+            <p role="alert" className="note m-0 bg-warnb">
+              {problem}。設定前無法在這裡儲存上游金鑰。Caloud 上由 compose 檔的 <Mono>{"${CALOUD_GEN_JWT_SECRET}"}</Mono> 自動產生；本機開發請在{" "}
+              <Mono>.env</Mono> 設定（至少 32 個字元，例如 <Mono>openssl rand -hex 32</Mono> 的輸出）。
+            </p>
+          )}
+          <ProviderCard
+            key={p.id}
+            canSaveKey={!problem}
+            provider={{
+              id: p.id,
+              name: p.name,
+              kind: p.kind,
+              baseUrl: p.baseUrl,
+              enabled: p.enabled,
+              keyLast4: p.keyLast4,
+              hasKey: state === "ok" || state === "env",
+              envKey: state === "env",
+              keyBroken: state === "undecryptable",
+              checkedAt: p.checkedAt ? fmtTime(p.checkedAt) : null,
+              checkOk: p.checkOk,
+              checkMessage: p.checkMessage,
+            }}
+            models={models
+              .filter((m) => m.providerId === p.id)
+              .map((m) => ({
+                id: m.id,
+                upstreamId: m.upstreamId,
+                name: m.name,
+                contextWindow: m.contextWindow,
+                maxOutputTokens: m.maxOutputTokens,
+                prices: m.prices,
+                enabled: m.enabled,
+                note: m.note,
+                capabilities: toCapabilities(m.capabilities),
+              }))}
+          />
+
+          <div className="flex flex-wrap justify-between gap-2 text-xs text-mut">
+            <span>異動最慢 15 秒後生效</span>
+            <Link href={"/admin/usage?provider=" + encodeURIComponent(p.id) + (p.kind === "locutus" ? "&source=internal" : "")}>查看用量 →</Link>
+          </div>
+        </div>
       </div>
     </>
   );

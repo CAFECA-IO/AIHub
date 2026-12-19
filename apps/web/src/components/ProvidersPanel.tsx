@@ -51,7 +51,9 @@ const RESPONSE_FORMAT: [Capabilities["responseFormat"], string][] = [
 ];
 const capsSummary = (c: Capabilities) =>
   [
-    c.tools ? `工具呼叫${c.toolChoice === "any" ? "" : c.toolChoice === "required" ? "（強制只能 required）" : "（不能強制）"}${c.parallelToolCalls ? "" : "，不能平行"}` : "不支援工具呼叫",
+    c.tools
+      ? `工具呼叫${c.toolChoice === "any" ? "" : c.toolChoice === "required" ? "（強制只能 required）" : "（不能強制）"}${c.parallelToolCalls ? "" : "，不能平行"}`
+      : "不支援工具呼叫",
     c.responseFormat === "json_schema" ? "結構化輸出" : c.responseFormat === "json_object" ? "只有 JSON 模式" : "不支援 JSON 輸出",
     c.reasoning ? "會思考" : null,
   ]
@@ -94,6 +96,8 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [page, setPage] = useState(0);
+  const [connection, setConnection] = useState(false);
   const [keyOpen, setKeyOpen] = useState(false);
   const [key, setKey] = useState("");
   /** Info: (20261219 - Luphia) 正在編輯的模型 id；"new" 表示新增 */
@@ -118,6 +122,11 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
     if (ask && !(await confirm(ask))) return;
     void run(async () => {
       const j = await post(`/api/admin/providers/${p.id}`, { action });
+      if (action === "clear_key") {
+        setKey("");
+        setKeyOpen(false);
+        setOptimistic({});
+      }
       return action === "test" ? { ok: Boolean(j.ok), text: String(j.message) } : done;
     });
   };
@@ -127,6 +136,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
       await post(`/api/admin/providers/${p.id}`, { action: "set_key", key });
       setKey("");
       setKeyOpen(false);
+      setOptimistic({});
       return "金鑰已儲存。建議按「測試連線」確認。";
     });
   };
@@ -150,18 +160,44 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   };
   const modelOn = (m: ModelView) => optimistic[m.id] ?? m.enabled;
   const toggleModel = async (m: ModelView, next: boolean) => {
-    const body = locutus ? "Locutus 的模型只有內部服務金鑰可以呼叫，不會出現在對外的模型清單。" : "請先確認價格與上游目前的牌價一致：使用者會照這裡的價格被扣款。";
+    const body = locutus
+      ? "Locutus 的模型只有內部服務金鑰可以呼叫，不會出現在對外的模型清單。"
+      : "請先確認價格與上游目前的牌價一致：使用者會照這裡的價格被扣款。";
     if (next && !(await confirm({ title: `開放 ${m.id}？`, body, confirmLabel: "開放" }))) return;
     await flip(m.id, next, () => post("/api/admin/models", { action: next ? "enable" : "disable", id: m.id }), next ? `${m.id} 已開放。` : `${m.id} 已停用。`);
   };
   const providerOn = optimistic[`provider:${p.id}`] ?? p.enabled;
   const toggleProvider = async (next: boolean) => {
     if (!next && !(await confirm({ title: `停用 ${p.name}？`, body: "它的所有模型會立刻無法呼叫。", confirmLabel: "停用", danger: true }))) return;
-    await flip(`provider:${p.id}`, next, () => post(`/api/admin/providers/${p.id}`, { action: next ? "enable" : "disable" }), next ? `${p.name} 已啟用。` : `${p.name} 已停用。`);
+    await flip(
+      `provider:${p.id}`,
+      next,
+      () => post(`/api/admin/providers/${p.id}`, { action: next ? "enable" : "disable" }),
+      next ? `${p.name} 已啟用。` : `${p.name} 已停用。`,
+    );
   };
 
-  const status = locutus ? <span className="chip chip-acc">僅限內部金鑰</span> : p.keyBroken ? <span className="chip chip-bad">金鑰無法解開</span> : !p.hasKey ? <span className="chip chip-mute">未設定金鑰</span> : null;
+  const status = locutus ? (
+    <span className="chip chip-acc">僅限內部金鑰</span>
+  ) : p.keyBroken ? (
+    <span className="chip chip-bad">金鑰無法解開</span>
+  ) : !p.hasKey ? (
+    <span className="chip chip-mute">未設定金鑰</span>
+  ) : null;
   const open = models.filter(modelOn).length;
+  const selected = models.find((m) => m.id === editing);
+  const pageSize = 7;
+  const shown = models.slice(page * pageSize, (page + 1) * pageSize);
+  const saveModel = (body: Record<string, unknown>) =>
+    run(async () => {
+      if (selected) {
+        await post("/api/admin/models", { action: "update", id: selected.id, ...body });
+      } else {
+        await post("/api/admin/models", { action: "create", providerId: p.id, ...body });
+      }
+      setEditing(null);
+      return selected ? selected.id + " 已更新。" : "模型已新增（預設未開放）。";
+    });
 
   return (
     <section className="card flex flex-col gap-4 p-5" aria-label={p.name}>
@@ -170,53 +206,108 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
           <h2 className="m-0 flex flex-wrap items-center gap-2 text-[16px] font-[650]">
             {p.name} {status}
           </h2>
-          {!locutus && <p className="m-0 mt-1 break-all font-mono text-xs text-mut">{p.baseUrl}</p>}
-          <p className="m-0 mt-1 text-[13px] text-mut">
+          <p className="mt-1 text-xs text-mut">
             {locutus ? (
-              <>
-                自有的地端模型，經閘道派給 <Link href="/admin/locutus">Locutus 節點</Link>；不需要金鑰，模型由節點的宣告同步
-              </>
+              <Link href="/admin/locutus">前往 Locutus 節點同步模型 →</Link>
+            ) : p.checkedAt ? (
+              <span className={p.checkOk ? "text-ok" : "text-bad"}>
+                上次測試{p.checkOk ? "通過" : "失敗"} · {p.checkedAt}
+              </span>
             ) : (
-              <>金鑰：</>
+              "尚未測試連線"
             )}
-            {!locutus && (<>{p.keyBroken ? <span className="text-bad">••••{p.keyLast4}（無法解開，請重新輸入）</span> : p.keyLast4 ? <span className="font-mono text-ink2">••••{p.keyLast4}</span> : p.envKey ? "沿用環境變數 ANTHROPIC_API_KEY" : "未設定"}</>)}
-            {p.checkedAt && (
-              <>
-                {" · "}
-                <span className={p.checkOk ? "text-ok" : "text-bad"}>{p.checkMessage}</span>（{p.checkedAt}）
-              </>
-            )}
-            {" · "}開放 {open}／{models.length} 個模型
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-3">
           {!locutus && (
-            <>
-              <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !canSaveKey} onClick={() => setKeyOpen((v) => !v)}>
-                {p.keyLast4 ? "更換金鑰" : "設定金鑰"}
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !p.hasKey} onClick={() => act("test", "")}>
-                測試連線
-              </button>
-            </>
+            <button
+              className="btn btn-ghost btn-sm"
+              disabled={busy}
+              aria-expanded={connection}
+              onClick={() => {
+                setConnection(!connection);
+                setKeyOpen(false);
+                setKey("");
+              }}
+            >
+              連線設定 {connection ? "−" : "＋"}
+            </button>
           )}
-          <Switch checked={providerOn} label="啟用" ariaLabel={`啟用 ${p.name}`} disabled={!providerOn && !p.hasKey && !locutus} onChange={(next) => void toggleProvider(next)} />
+          <Switch
+            checked={providerOn}
+            label={providerOn ? "啟用" : "停用"}
+            ariaLabel={`啟用 ${p.name}`}
+            disabled={!providerOn && !p.hasKey && !locutus}
+            onChange={(next) => void toggleProvider(next)}
+          />
         </div>
       </div>
 
+      {connection && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+          <div className="min-w-0 text-sm">
+            <p className="break-all font-mono text-xs">{p.baseUrl}</p>
+            <p>金鑰　{p.keyLast4 ? "••••" + p.keyLast4 : p.envKey ? "沿用環境變數 ANTHROPIC_API_KEY" : "未設定"}</p>
+            {p.checkMessage && <p className="break-all text-xs text-mut">{p.checkMessage}</p>}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {!locutus && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={busy || !canSaveKey}
+                  onClick={() => {
+                    setKeyOpen(!keyOpen);
+                    setKey("");
+                  }}
+                >
+                  {p.keyLast4 ? "更換金鑰" : "設定金鑰"}
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !p.hasKey} onClick={() => act("test", "")}>
+                  測試連線
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
       {keyOpen && (
         <form onSubmit={saveKey} className="flex flex-wrap items-end gap-3 border-t border-line pt-4">
           <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1.5">
             <label htmlFor={`key-${p.id}`} className="label">
               {p.name} 的 API 金鑰
             </label>
-            <input id={`key-${p.id}`} type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} required minLength={8} maxLength={500} className="input w-full font-mono" />
+            <input
+              id={`key-${p.id}`}
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              required
+              minLength={8}
+              maxLength={500}
+              className="input w-full font-mono"
+            />
           </div>
           <button type="submit" className="btn" disabled={busy}>
             儲存金鑰
           </button>
           {p.keyLast4 && (
-            <button type="button" className="btn btn-danger" disabled={busy} onClick={() => act("clear_key", "金鑰已清除。", { title: `清除 ${p.name} 的金鑰？`, body: p.id === "anthropic" ? "之後改用環境變數 ANTHROPIC_API_KEY（若有設定）。" : "供應商會一併停用，它的模型會立刻無法呼叫。", confirmLabel: "清除金鑰", danger: true })}>
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={busy}
+              onClick={() =>
+                act("clear_key", "金鑰已清除。", {
+                  title: `清除 ${p.name} 的金鑰？`,
+                  body: p.id === "anthropic" ? "之後改用環境變數 ANTHROPIC_API_KEY（若有設定）。" : "供應商會一併停用，它的模型會立刻無法呼叫。",
+                  confirmLabel: "清除金鑰",
+                  danger: true,
+                })
+              }
+            >
               清除金鑰
             </button>
           )}
@@ -230,52 +321,101 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
         </p>
       )}
 
-      <ul className="m-0 flex list-none flex-col p-0">
-        {models.map((m) => (
-          <li key={m.id} className="border-t border-line py-3">
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <div className="min-w-0 flex-[1_1_300px]">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="break-all font-mono text-[13px]">{m.id}</span>
-                </div>
-                <div className="mt-1 text-[13px] text-mut">
-                  {m.prices.map((t) => (
-                    <div key={t.minPromptTokens}>
-                      {t.minPromptTokens > 0 && `提示達 ${t.minPromptTokens.toLocaleString("en-US")} token：`}輸入 {price(t.input)} · 輸出 {price(t.output)} · 快取讀取 {price(t.cacheRead)}
-                    </div>
-                  ))}
-                  <div>
-                    上下文 {tokens(m.contextWindow)} · 輸出上限 {tokens(m.maxOutputTokens)}
-                  </div>
-                  <div>{capsSummary(m.capabilities)}</div>
-                  {m.note && <div className="text-xs">{m.note}</div>}
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditing(editing === m.id ? null : m.id)}>
-                  {editing === m.id ? "取消" : "編輯"}
-                </button>
-                <Switch checked={modelOn(m)} label="開放" ariaLabel={`開放 ${m.id}`} onChange={(next) => void toggleModel(m, next)} />
-              </div>
-            </div>
-            {editing === m.id && <ModelForm providerId={p.id} model={m} busy={busy} onSubmit={(body) => run(async () => (await post("/api/admin/models", { action: "update", id: m.id, ...body }), setEditing(null), `${m.id} 已更新。`))} />}
-          </li>
-        ))}
-        <li className="border-t border-line pt-3">
-          {editing === "new" ? (
-            <ModelForm providerId={p.id} model={null} busy={busy} onSubmit={(body) => run(async () => (await post("/api/admin/models", { action: "create", providerId: p.id, ...body }), setEditing(null), "模型已新增（預設未開放）。"))} />
-          ) : (
-            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditing("new")}>
-              新增模型
+      {editing ? (
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="break-all font-semibold">{selected?.id ?? "新增模型"}</h3>
+            <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setEditing(null)}>
+              取消編輯
             </button>
+          </div>
+          {selected && (
+            <p className="text-xs text-mut">
+              上下文 {tokens(selected.contextWindow)} · 輸出上限 {tokens(selected.maxOutputTokens)} · {capsSummary(selected.capabilities)}
+            </p>
           )}
-        </li>
-      </ul>
+          <ModelForm key={editing} providerId={p.id} model={selected ?? null} busy={busy} onSubmit={saveModel} />
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+            <h3 className="font-semibold">
+              模型管理
+              <span className="ml-3 text-xs font-normal text-mut">
+                已開放 {open} / {models.length}
+              </span>
+            </h3>
+            <span className="text-xs text-mut">每百萬 Token · USD{locutus ? "" : " · 多階價格顯示首階"}</span>
+          </div>
+          <div>
+            <div className="hidden grid-cols-[minmax(0,1fr)_75px_75px_110px] gap-3 pb-2 text-right text-xs text-mut lg:grid">
+              <span className="text-left">模型</span>
+              <span>輸入</span>
+              <span>輸出</span>
+              <span>開放設定</span>
+            </div>
+            {shown.map((m) => (
+              <div
+                key={m.id}
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-line py-2 lg:grid-cols-[minmax(0,1fr)_75px_75px_110px]"
+              >
+                <button
+                  className="min-h-10 break-all text-left font-medium text-acc hover:underline"
+                  disabled={busy}
+                  onClick={() => setEditing(m.id)}
+                  aria-label={"編輯 " + m.id}
+                >
+                  {m.name || m.id} ›<span className="block font-mono text-xs text-mut">{m.id}</span>
+                </button>
+                {(["input", "output"] as const).map((k) => (
+                  <span key={k} className="hidden text-right tabular-nums lg:block">
+                    {m.prices[0] ? price(m.prices[0][k]) : "—"}
+                    {m.prices.length > 1 ? " 起" : ""}
+                  </span>
+                ))}
+                <div className="justify-self-end">
+                  <Switch checked={modelOn(m)} label={modelOn(m) ? "開放" : "停用"} ariaLabel={"開放 " + m.id} onChange={(next) => void toggleModel(m, next)} />
+                </div>
+                <span className="col-span-2 text-xs text-mut lg:hidden">
+                  {m.prices[0] ? "輸入 " + price(m.prices[0].input) + " · 輸出 " + price(m.prices[0].output) : "尚無價格"}
+                </span>
+              </div>
+            ))}
+            {!models.length && <p className="text-mut">尚無模型。</p>}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditing("new")}>
+              ＋ 新增模型
+            </button>
+            {models.length > pageSize && (
+              <div className="flex items-center gap-2">
+                <button className="btn btn-ghost btn-sm" disabled={!page} onClick={() => setPage(page - 1)}>
+                  上一頁
+                </button>
+                {page + 1} / {Math.ceil(models.length / pageSize)}
+                <button className="btn btn-ghost btn-sm" disabled={(page + 1) * pageSize >= models.length} onClick={() => setPage(page + 1)}>
+                  下一頁
+                </button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
     </section>
   );
 }
 
-function ModelForm({ providerId, model, busy, onSubmit }: { providerId: string; model: ModelView | null; busy: boolean; onSubmit: (body: Record<string, unknown>) => void }) {
+function ModelForm({
+  providerId,
+  model,
+  busy,
+  onSubmit,
+}: {
+  providerId: string;
+  model: ModelView | null;
+  busy: boolean;
+  onSubmit: (body: Record<string, unknown>) => void;
+}) {
   const [upstreamId, setUpstreamId] = useState("");
   const [name, setName] = useState(model?.name ?? "");
   const [contextWindow, setContextWindow] = useState(model?.contextWindow?.toString() ?? "");
@@ -297,7 +437,15 @@ function ModelForm({ providerId, model, busy, onSubmit }: { providerId: string; 
       <div className="flex flex-wrap gap-3">
         {!model && (
           <Field id={`up-${uid}`} label="上游模型代號" grow>
-            <input id={`up-${uid}`} value={upstreamId} onChange={(e) => setUpstreamId(e.target.value)} required maxLength={120} placeholder="上游文件裡的 model 名稱" className="input w-full font-mono" />
+            <input
+              id={`up-${uid}`}
+              value={upstreamId}
+              onChange={(e) => setUpstreamId(e.target.value)}
+              required
+              maxLength={120}
+              placeholder="上游文件裡的 model 名稱"
+              className="input w-full font-mono"
+            />
           </Field>
         )}
         <Field id={`name-${uid}`} label="顯示名稱" grow>
@@ -316,22 +464,45 @@ function ModelForm({ providerId, model, busy, onSubmit }: { providerId: string; 
         {tiers.map((t, i) => (
           <div key={i} className="flex flex-wrap items-end gap-2">
             <Field id={`min-${uid}-${i}`} label={i === 0 ? "提示達幾個 token 起適用" : "門檻"} small>
-              <input id={`min-${uid}-${i}`} value={t.minPromptTokens} onChange={(e) => setTier(i, { minPromptTokens: Number(e.target.value.replace(/\D/g, "")) || 0 })} inputMode="numeric" className="input w-full" />
+              <input
+                id={`min-${uid}-${i}`}
+                value={t.minPromptTokens}
+                onChange={(e) => setTier(i, { minPromptTokens: Number(e.target.value.replace(/\D/g, "")) || 0 })}
+                inputMode="numeric"
+                className="input w-full"
+              />
             </Field>
             {PRICE_FIELDS.map(([f, label]) => (
               <Field key={f} id={`${f}-${uid}-${i}`} label={label} small>
-                <input id={`${f}-${uid}-${i}`} value={t[f]} onChange={(e) => setTier(i, { [f]: e.target.value })} required inputMode="decimal" className="input w-full" />
+                <input
+                  id={`${f}-${uid}-${i}`}
+                  value={t[f]}
+                  onChange={(e) => setTier(i, { [f]: e.target.value })}
+                  required
+                  inputMode="decimal"
+                  className="input w-full"
+                />
               </Field>
             ))}
             {tiers.length > 1 && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTiers((ts) => ts.filter((_, j) => j !== i))} aria-label={`移除第 ${i + 1} 列價格`}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setTiers((ts) => ts.filter((_, j) => j !== i))}
+                aria-label={`移除第 ${i + 1} 列價格`}
+              >
                 移除
               </button>
             )}
           </div>
         ))}
         <div>
-          <button type="button" className="btn btn-ghost btn-sm" disabled={tiers.length >= 6} onClick={() => setTiers((ts) => [...ts, { ...EMPTY_TIER, minPromptTokens: 200_000 }])}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={tiers.length >= 6}
+            onClick={() => setTiers((ts) => [...ts, { ...EMPTY_TIER, minPromptTokens: 200_000 }])}
+          >
             加一列長提示價格
           </button>
         </div>
@@ -355,7 +526,13 @@ function ModelForm({ providerId, model, busy, onSubmit }: { providerId: string; 
         </div>
         <div className="flex flex-wrap gap-3">
           <Field id={`tc-${uid}`} label="強制呼叫工具">
-            <select id={`tc-${uid}`} value={caps.toolChoice} disabled={!caps.tools} onChange={(e) => setCap({ toolChoice: e.target.value as Capabilities["toolChoice"] })} className="input w-full">
+            <select
+              id={`tc-${uid}`}
+              value={caps.toolChoice}
+              disabled={!caps.tools}
+              onChange={(e) => setCap({ toolChoice: e.target.value as Capabilities["toolChoice"] })}
+              className="input w-full"
+            >
               {TOOL_CHOICE.map(([v, l]) => (
                 <option key={v} value={v}>
                   {l}
@@ -364,7 +541,12 @@ function ModelForm({ providerId, model, busy, onSubmit }: { providerId: string; 
             </select>
           </Field>
           <Field id={`rf-${uid}`} label="結構化輸出（response_format）">
-            <select id={`rf-${uid}`} value={caps.responseFormat} onChange={(e) => setCap({ responseFormat: e.target.value as Capabilities["responseFormat"] })} className="input w-full">
+            <select
+              id={`rf-${uid}`}
+              value={caps.responseFormat}
+              onChange={(e) => setCap({ responseFormat: e.target.value as Capabilities["responseFormat"] })}
+              className="input w-full"
+            >
               {RESPONSE_FORMAT.map(([v, l]) => (
                 <option key={v} value={v}>
                   {l}

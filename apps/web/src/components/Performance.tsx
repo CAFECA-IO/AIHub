@@ -1,55 +1,19 @@
 "use client";
 import type { PerformanceRow as Row } from "@aihub/db";
+import { fields, value, chartScale, rankRows, type Field } from "./performance-data";
 import Link from "next/link";
-import { useState } from "react";
-import { DataTable, Kpi, Section, compact, num, usd } from "./ui";
+import { useEffect, useRef, useState } from "react";
+import { DataTable, compact, num, usd } from "./ui";
 
-const money = (x: number) => usd(BigInt(Math.round(x)), 6);
+const money = (x: number) => usd(BigInt(Math.round(x)), Math.abs(x) < 10000 ? 6 : 2);
 const pct = (a: number, b: number) => (b ? ((100 * a) / b).toFixed(1) + "%" : "—");
-const change = (a: number, b: number) =>
-  b === 0 ? (a === 0 ? "持平" : "新增") : a === b ? "持平" : (a > b ? "↑ " : "↓ ") + pct(Math.abs(a - b), Math.abs(b));
-const fields = { ok: "完成次數", users: "活躍使用者", requests: "請求數", tokens: "Token", cost: "上游成本", profit: "估算貢獻", error: "失敗率" };
-type Field = keyof typeof fields;
-function value(r: Row | undefined, k: Field): number {
-  if (!r) return 0;
-  switch (k) {
-    case "tokens":
-      return r.input + r.output;
-    case "profit":
-      return r.fee + r.plan - r.points - r.fx - r.internal;
-    case "error":
-      return r.requests ? (100 * r.failed) / r.requests : 0;
-    default:
-      return r[k];
-  }
-}
+const change = (a: number, b: number) => (b === 0 ? (a === 0 ? "持平" : "新增") : a === b ? "持平" : (a > b ? "↑ " : "↓ ") + pct(Math.abs(a - b), Math.abs(b)));
 const show = (v: number, k: Field) => (k === "cost" || k === "profit" ? money(v) : k === "error" ? v.toFixed(1) + "%" : num(v));
-const spark = (values: number[]) => {
-  const min = Math.min(0, ...values),
-    max = Math.max(1, ...values);
-  return (
-    <svg viewBox="0 0 120 24" className="mt-2 h-6 w-full text-acc" preserveAspectRatio="none" aria-hidden>
-      <polyline
-        stroke="currentColor"
-        strokeWidth="2"
-        vectorEffect="non-scaling-stroke"
-        fill="none"
-        points={values.map((v, i) => [(i * 120) / Math.max(1, values.length - 1), 22 - (20 * (v - min)) / (max - min)].join(",")).join(" ")}
-      />
-    </svg>
-  );
-};
 function Switch<T extends string>({ items, selected, set }: { items: [T, string][]; selected: T; set: (v: T) => void }) {
   return (
     <div className="flex flex-wrap gap-1">
       {items.map(([k, label]) => (
-        <button
-          key={k}
-          type="button"
-          aria-pressed={selected === k}
-          className={selected === k ? "btn btn-sm" : "btn btn-sm btn-ghost"}
-          onClick={() => set(k)}
-        >
+        <button key={k} type="button" aria-pressed={selected === k} className={selected === k ? "btn btn-sm" : "btn btn-sm btn-ghost"} onClick={() => set(k)}>
           {label}
         </button>
       ))}
@@ -62,15 +26,16 @@ type Props = {
   dates: string[];
   step: number;
   names: Record<string, string>;
-  providerPage: boolean;
+  previousDates: string[];
+  concentration: number;
   source: string;
   fx: string;
 };
-export function Performance({ rows, query, dates, step, names, providerPage, source, fx }: Props) {
+export function Performance({ rows, query, dates, step, names, previousDates, concentration, source, fx }: Props) {
   const [metric, setMetric] = useState<Field>("requests");
   const [sort, setSort] = useState<Field>("ok");
-  const [group, setGroup] = useState<"provider" | "model">(providerPage ? "provider" : "model");
-  const [hover, setHover] = useState(dates.length - 1);
+  const [group, setGroup] = useState<"provider" | "model">("model");
+
   const current = rows.filter((r) => r.current),
     prior = rows.filter((r) => !r.current);
   const total = (rs: Row[]) => rs.find((r) => r.bucket === null && !r.provider);
@@ -82,9 +47,21 @@ export function Performance({ rows, query, dates, step, names, providerPage, sou
   };
   const a = buckets(current),
     b = buckets(prior);
-  const max = Math.max(1, ...[...a, ...b].map((r) => value(r, metric)));
-  const x = (i: number) => ((i + 0.5) * 100) / dates.length;
-  const y = (r: Row | undefined) => 96 - (92 * value(r, metric)) / max;
+  const { peak, max } = chartScale(a, b, metric);
+  const [picked, setPicked] = useState<number | null>(null);
+  const idx = Math.min(picked ?? peak, dates.length - 1);
+  const dense = dates.length > 10;
+  const stride = Math.ceil(dates.length / 6);
+  const [selectedId, select] = useState<string | null>(null);
+
+  const [full, setFull] = useState(false);
+  const plot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = plot.current;
+    if (!el) return;
+    const center = ((idx + 0.5) * el.scrollWidth) / dates.length;
+    if (center < el.scrollLeft + 28 || center > el.scrollLeft + el.clientWidth - 28) el.scrollLeft = center - el.clientWidth / 2;
+  }, [idx, dates.length, full]);
   const internal = source === "internal";
   const options = (keys: Field[]): [Field, string][] => keys.filter((k) => !internal || !["users", "profit"].includes(k)).map((k) => [k, fields[k]]);
   const link = (params: Record<string, string>) => {
@@ -93,23 +70,13 @@ export function Performance({ rows, query, dates, step, names, providerPage, sou
     for (const [k, v] of Object.entries(params)) q.set(k, v);
     return "/admin/usage?" + q;
   };
-  const ranking = current
-    .filter((r) => r.provider && (group === "model" ? r.model : !r.model))
-    .sort((r, s) => value(s, sort) - value(r, sort) || s.requests - r.requests || (r.model ?? r.provider!).localeCompare(s.model ?? s.provider!));
+  const ranking = rankRows(current, group, sort);
+  const selected = ranking.find((r) => (r.model ?? r.provider) === selectedId);
   const old = new Map(prior.filter((r) => r.provider).map((r) => [JSON.stringify([r.provider, r.model]), r]));
   const maxRank = Math.max(1, ...ranking.map((r) => Math.abs(value(r, sort))));
-  const largest = (k: Field) => ranking.reduce<Row | undefined>((best, r) => (value(r, k) > value(best, k) ? r : best), undefined);
   const title = (r: Row) => r.model ?? (Object.hasOwn(names, r.provider!) ? names[r.provider!]! : r.provider!);
-  const hot = largest("ok"),
-    spend = largest("cost"),
-    earn = largest("profit");
   const [view, setView] = useState<"volume" | "finance">("volume");
   const financial = view === "finance" && !internal;
-  const idx = Math.min(hover, dates.length - 1);
-  const biggest = current
-    .filter((r) => r.model)
-    .map((r) => ({ name: r.model, delta: r.requests - (old.get(JSON.stringify([r.provider, r.model]))?.requests ?? 0) }))
-    .sort((a, b) => b.delta - a.delta)[0];
   const exportReport = () => {
     const csv = [
       ["供應商", "模型", "完成", "請求", "活躍帳號", "輸入 Token", "輸出 Token", "成本 USD", "估算貢獻 USD"],
@@ -137,182 +104,65 @@ export function Performance({ rows, query, dates, step, names, providerPage, sou
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
-  const summary: Field[] = internal ? ["requests", "ok", "tokens", "cost"] : ["requests", "users", "cost", "profit"];
+  const summary: Field[] = internal ? ["requests", "tokens", "cost"] : ["requests", "users", "profit"];
+  const desc = (r: Row) => ({ model: r.model ?? "", provider: r.provider! });
+  const tick = (n: number) => (metric === "cost" ? money(n) : metric === "error" ? n.toFixed(1) + "%" : compact(Math.round(n * 10) / 10));
+  const at = (r: Row | undefined) => (metric === "error" && !r ? "—" : show(value(r, metric), metric));
+  const sortPicker = (
+    <select
+      aria-label="排行依據"
+      className="input"
+      value={sort}
+      onChange={(e) => {
+        const k = e.target.value as Field;
+        setSort(k);
+        setView(k === "profit" ? "finance" : "volume");
+        select(null);
+      }}
+    >
+      {options(["ok", "profit", "users", "requests", "tokens", "cost"]).map(([k, label]) => (
+        <option key={k} value={k}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+  const controls = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Switch
+        items={[
+          ["model", "模型"],
+          ["provider", "供應商"],
+        ]}
+        selected={group}
+        set={(k) => {
+          setGroup(k);
+          select(null);
+        }}
+      />
+      {sortPicker}
+    </div>
+  );
+  const caption =
+    sort === "profit"
+      ? "估算貢獻已扣優惠、換匯與內部成本，未扣固定硬體費。"
+      : sort === "users"
+        ? "活躍帳號在各組內去重，跨組可重複。"
+        : "完成次數包含結束異常的回應。";
   const cols = financial
     ? ["用量扣款", "優惠補貼", "手續費", "月費", "換匯", "內部成本", "估算貢獻"]
     : ["完成 / 請求", "完成率", "活躍使用者", "輸入 / 輸出 Token", "P95 延遲", "上游成本"];
-  return (
-    <>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 [&>div:last-child]:col-span-2 lg:[&>div:last-child]:col-span-1">
-        {summary.map((k) => {
-          const v = value(now, k),
-            prev = value(before, k);
-          return (
-            <Kpi
-              key={k}
-              label={fields[k]}
-              value={<span className="break-all">{show(v, k)}</span>}
-              sub={
-                <>
-                  {k === "profit" ? "較前期 " + money(v - prev) : change(v, prev)} · 前期 {show(prev, k)}
-                  {spark(a.map((r) => value(r, k)))}
-                </>
-              }
-            />
-          );
-        })}
-        <Kpi
-          label="完成率"
-          value={pct(now?.ok ?? 0, now?.requests ?? 0)}
-          sub={
-            <>
-              前期 {pct(before?.ok ?? 0, before?.requests ?? 0)} · 失敗 {num(now?.failed ?? 0)} 筆
-              {spark(a.map((r) => (r ? (r.ok * 100) / r.requests : 0)))}
-            </>
-          }
-        />
-      </div>
-      <div className="card p-4">
+  if (full)
+    return (
+      <>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-bold">使用趨勢 · 每{step === 1 ? "小時" : step === 24 ? "日" : " 7 日"}</h2>
-          <Switch items={options(["requests", "users", "tokens", "cost", "error"])} selected={metric} set={setMetric} />
-        </div>
-        {biggest && biggest.delta > 0 && (
-          <p className="mt-2 break-all text-sm text-mut">
-            請求增量最多的模型為 {biggest.name}，較前期增加 {num(biggest.delta)} 次。其他模型合計變化{" "}
-            {num((now?.requests ?? 0) - (before?.requests ?? 0) - biggest.delta)} 次。
-          </p>
-        )}
-        <div className="my-3 flex flex-wrap gap-4 text-sm tabular-nums" aria-live="polite">
-          <strong>{dates[idx]}</strong>
-          <span className="text-acc">━ 本期 {show(value(a[idx], metric), metric)}</span>
-          <span className="text-mut">┄ 前期 {show(value(b[idx], metric), metric)}</span>
-          <span className="ml-auto text-xs text-mut">選取時段查看紀錄</span>
-        </div>
-        <div className="flex gap-3">
-          <div className="flex flex-col justify-between py-1 text-right text-xs text-mut">
-            {[1, 0.5, 0].map((n) => (
-              <span key={n}>{metric === "cost" || metric === "error" ? show(max * n, metric) : compact(Math.round(max * n * 10) / 10)}</span>
-            ))}
-          </div>
-          <div className="relative h-44 min-w-0 flex-1">
-            <svg className="h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
-              {[4, 27, 50, 73, 96].map((t) => (
-                <line key={t} x2="100" y1={t} y2={t} stroke="var(--line)" vectorEffect="non-scaling-stroke" />
-              ))}
-              <line x1={x(idx)} x2={x(idx)} y2="100" stroke="var(--line2)" vectorEffect="non-scaling-stroke" />
-              {[b, a].map((series, j) => (
-                <polyline
-                  key={j}
-                  points={series.map((r, i) => x(i) + "," + y(r)).join(" ")}
-                  fill="none"
-                  stroke={j ? "var(--acc)" : "var(--mut)"}
-                  strokeWidth="2.5"
-                  strokeDasharray={j ? undefined : "5 5"}
-                  vectorEffect="non-scaling-stroke"
-                />
-              ))}
-            </svg>
-            {[b, a].map((s, j) => (
-              <span
-                key={j}
-                className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-card"
-                style={{ background: j ? "var(--acc)" : "var(--mut)", left: x(idx) + "%", top: y(s[idx]) + "%" }}
-              />
-            ))}
-            <div className="absolute inset-0 flex">
-              {dates.map((d, i) => (
-                <Link
-                  prefetch={false}
-                  className="flex-1 hover:bg-accb"
-                  key={d}
-                  onFocus={() => setHover(i)}
-                  onMouseEnter={() => setHover(i)}
-                  aria-label={d + " " + fields[metric] + " " + show(value(a[i], metric), metric) + " 前期 " + show(value(b[i], metric), metric)}
-                  href={link({ slot: String(i) }) + "#records"}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-        <div className="mt-1 flex justify-between pl-10 text-xs text-mut">
-          {dates
-            .filter((_, i) => i === 0 || i === dates.length - 1 || (i % Math.ceil(dates.length / 5) === 0 && i < dates.length - 2))
-            .map((d) => (
-              <span key={d}>{d.slice(5)}</span>
-            ))}
-        </div>
-      </div>
-      <Section
-        title="人氣與獲利排行"
-        right={
-          <Switch
-            items={[
-              ["provider", "供應商"],
-              ["model", "模型"],
-            ]}
-            selected={group}
-            set={setGroup}
-          />
-        }
-      >
-        <div className="card mb-3 p-4">
-          <div className="flex flex-wrap justify-between gap-2">
-            <Switch
-              items={options(["ok", "users", "requests", "tokens", "cost", "profit"])}
-              selected={sort}
-              set={(k) => {
-                setSort(k);
-                setView(k === "profit" ? "finance" : "volume");
-              }}
-            />
-            <button className="btn btn-sm btn-ghost" disabled={!ranking.length} onClick={exportReport}>
-              匯出排行 CSV
-            </button>
-          </div>
-          {!internal && now && !earn && <p className="mt-3 text-sm text-mut">本期沒有正貢獻的{group === "model" ? "模型" : "供應商"}。</p>}
-          <div className="my-4 grid gap-3 text-sm md:grid-cols-3">
-            {(
-              [
-                [hot, "完成最多", "ok"],
-                [spend, "成本最高", "cost"],
-                [earn, "正貢獻最高", "profit"],
-              ] as const
-            ).map(
-              ([r, label, k]) =>
-                r && (
-                  <div className="min-w-0 border-l-2 border-acc pl-3" key={k}>
-                    <span className="text-xs text-mut">
-                      {label} · {show(value(r, k), k)}
-                    </span>
-                    <div className="break-all font-semibold">{title(r)}</div>
-                  </div>
-                ),
-            )}
-          </div>
-          {ranking.slice(0, 5).map((r, i) => {
-            const v = value(r, sort),
-              last = value(old.get(JSON.stringify([r.provider, r.model])), sort);
-            return (
-              <div key={title(r)} className="my-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-sm md:grid-cols-[minmax(0,2fr)_3fr_1fr_1fr]">
-                <Link className="break-all" href={link(r.model ? { model: r.model } : { provider: r.provider! })}>
-                  {i + 1}　{title(r)}
-                </Link>
-                <div className="hidden h-2 rounded-full bg-mutb md:block">
-                  <div className={"h-full rounded-full " + (v < 0 ? "bg-bad" : "bg-acc")} style={{ width: (100 * Math.abs(v)) / maxRank + "%" }} />
-                </div>
-                <span className="text-right tabular-nums">{show(v, sort)}</span>
-                <span className="col-span-2 text-right text-xs text-mut md:col-span-1">
-                  {sort !== "profit" && pct(v, value(now, sort)) + " · "}
-                  {sort === "profit" ? money(v - last) : change(v, last)}
-                </span>
-              </div>
-            );
-          })}
-          <p className="text-xs text-mut">
-            依{fields[sort]}排序 · {sort === "profit" ? "金額與較前期差額" : "占總量比例與前期變化"}
-            。活躍使用者為至少一次完成請求的帳號，跨模型會重複。完成含結束異常。
-          </p>
+          <button className="btn btn-ghost btn-sm" onClick={() => setFull(false)}>
+            ← 返回摘要
+          </button>
+          {controls}
+          <button className="btn btn-sm btn-ghost" disabled={!ranking.length} onClick={exportReport}>
+            匯出排行 CSV
+          </button>
         </div>
         {!internal && (
           <div className="mb-3">
@@ -330,7 +180,7 @@ export function Performance({ rows, query, dates, step, names, providerPage, sou
           minWidth={1000}
           columns={[{ label: group === "model" ? "模型" : "供應商" }, ...cols.map((label) => ({ label, align: "right" as const }))]}
           rows={ranking.map((r) => [
-            <Link key="name" className="break-all" href={link(r.model ? { model: r.model } : { provider: r.provider! })}>
+            <Link key="name" className="break-all" href={link(desc(r))}>
               {title(r)}
             </Link>,
             ...(financial
@@ -356,7 +206,233 @@ export function Performance({ rows, query, dates, step, names, providerPage, sou
             </p>
           </details>
         )}
-      </Section>
+      </>
+    );
+  return (
+    <>
+      <div className="card grid grid-cols-3 divide-x divide-line py-4">
+        {summary.map((k) => {
+          const v = value(now, k),
+            prev = value(before, k);
+          const content = (
+            <>
+              <div className="text-xs font-medium text-mut md:text-sm">{fields[k]}</div>
+              <div className="my-1 flex flex-col items-baseline gap-x-3 md:flex-row md:flex-wrap">
+                <strong className="break-all text-base font-semibold tabular-nums md:text-[26px]">{show(v, k)}</strong>
+                <span className={`text-xs font-medium ${v === prev || k === "cost" ? "text-mut" : v > prev ? "text-ok" : "text-bad"}`}>
+                  {k === "profit" ? (v > prev ? "+" : "") + money(v - prev) : change(v, prev)}
+                </span>
+              </div>
+              <span className="break-all text-xs text-mut">前期 {show(prev, k)}</span>
+            </>
+          );
+          const cls = "flex min-w-0 flex-col px-2 text-left md:px-5";
+          return k === "profit" ? (
+            <button
+              className={cls + " hover:bg-accb"}
+              key={k}
+              onClick={() => {
+                setSort("profit");
+                setView("finance");
+                setFull(true);
+              }}
+            >
+              {content}
+            </button>
+          ) : (
+            <Link key={k} className={cls + " hover:bg-accb"} style={{ color: "var(--ink)" }} href={link({ view: k === "users" ? "accounts" : "records" })}>
+              {content}
+            </Link>
+          );
+        })}
+      </div>
+      {concentration >= 0.5 && <div className="text-sm text-warn">單一帳號占請求 {(concentration * 100).toFixed(1)}%，請搭配活躍帳號數判讀成長。</div>}
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <section aria-label="用量趨勢" className="card flex min-w-0 flex-col gap-4 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="font-semibold">每{step === 1 ? "小時" : step === 24 ? "日" : " 7 日"}</h2>
+              <select
+                aria-label="趨勢指標"
+                className="input"
+                value={metric}
+                onChange={(e) => {
+                  setMetric(e.target.value as Field);
+                  setPicked(null);
+                }}
+              >
+                {options(["requests", "users", "tokens", "cost", "error"]).map(([k, l]) => (
+                  <option key={k} value={k}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center gap-2 text-xs text-mut">
+              <span className="size-2.5 rounded-sm bg-mut opacity-50" />
+              前期
+              <span className="size-2.5 rounded-sm bg-acc" />
+              本期
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <div className="mt-4 mb-7 flex flex-col justify-between text-right text-[11px] text-mut">
+              {[1, 0.75, 0.5, 0.25, 0].map((f) => (
+                <span key={f}>{tick(max * f)}</span>
+              ))}
+            </div>
+            <div ref={plot} className="min-w-0 flex-1 overflow-x-auto">
+              <div className="relative mt-6 mb-9 flex h-48" style={{ minWidth: dates.length * (dense ? 15 : 34) }}>
+                {[0, 25, 50, 75, 100].map((f) => (
+                  <div key={f} className="absolute inset-x-0 border-t border-line" style={{ bottom: f + "%" }} />
+                ))}
+                {dates.map((date, i) => (
+                  <button
+                    key={date}
+                    aria-pressed={idx === i}
+                    aria-label={date + " " + fields[metric] + " " + at(a[i]) + "，前期 " + at(b[i])}
+                    onClick={() => setPicked(i)}
+                    className={"relative flex flex-1 cursor-pointer items-end justify-center gap-0.5 rounded-t hover:bg-accb " + (i === idx ? "bg-accb" : "")}
+                  >
+                    {i === idx && (
+                      <span
+                        className="pointer-events-none absolute z-10 whitespace-nowrap rounded bg-card px-1 text-xs font-semibold text-acc"
+                        style={{
+                          bottom: (Math.max(value(b[i], metric), value(a[i], metric)) * 100) / max + "%",
+                          ...(i < stride ? { left: 0 } : i >= dates.length - stride ? { right: 0 } : {}),
+                        }}
+                      >
+                        {at(a[i])}
+                      </span>
+                    )}
+                    {[b[i], a[i]].map((r, j) => (
+                      <span
+                        key={j}
+                        className={"w-1/4 max-w-7 rounded-t-sm " + (j ? "bg-acc" : "bg-mut opacity-50")}
+                        style={{ height: (value(r, metric) * 100) / max + "%" }}
+                      />
+                    ))}
+                    <span
+                      className={
+                        "absolute top-full mt-2 whitespace-nowrap text-[11px] text-mut " +
+                        (dense ? (i % stride !== 0 ? "hidden" : i === 0 ? "left-0" : "") : "")
+                      }
+                    >
+                      {step === 1 ? date.slice(-5) : date.slice(5, 10).replace("-", "/")}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-1 rounded-lg bg-accb px-3 py-2 text-xs" aria-live="polite">
+            <span>
+              <b>
+                {idx === peak && value(a[idx], metric) > 0 ? "高峰 · " : ""}
+                {dates[idx]?.slice(5).replace("-", "/")}　{at(a[idx])}
+              </b>
+              <span className="ml-3">
+                前期 {previousDates[idx]?.slice(5).replace("-", "/")}　{at(b[idx])}
+              </span>
+              　{metric === "error" ? null : change(value(a[idx], metric), value(b[idx], metric))}
+            </span>
+            <Link href={link({ view: "records", slot: String(idx) })}>查看紀錄 →</Link>
+          </div>
+        </section>
+        <section className="card flex min-w-0 flex-col gap-3 p-4" aria-label="人氣與獲利排行">
+          {controls}
+          {selected ? (
+            <div className="flex flex-1 flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="break-all font-semibold">{title(selected)}</h2>
+                <button className="btn btn-sm btn-ghost" onClick={() => select(null)}>
+                  返回排行
+                </button>
+              </div>
+              {[
+                [fields.ok, num(selected.ok)],
+                ["完成率", pct(selected.ok, selected.requests)],
+                ["上游成本", money(selected.cost)],
+                ...(internal
+                  ? []
+                  : [
+                      ["手續費與月費分攤", money(selected.fee + selected.plan)],
+                      ["補貼、換匯與內部成本", money(selected.points + selected.fx + selected.internal)],
+                      ["估算貢獻", money(value(selected, "profit"))],
+                    ]),
+              ].map(([name, v]) => (
+                <div key={name} className="flex justify-between gap-2 text-sm">
+                  <span className="text-mut">{name}</span>
+                  <b>{v}</b>
+                </div>
+              ))}
+              <div className="mt-auto flex flex-wrap justify-between gap-2 text-sm">
+                <Link href={link(desc(selected))}>查看趨勢 →</Link>
+                <Link href={"/admin/providers?provider=" + encodeURIComponent(selected.provider!)}>管理供應商 →</Link>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex-1">
+                {!ranking.length && <p className="py-8 text-center text-mut">本期沒有符合條件的請求。</p>}
+                {ranking.slice(0, 4).map((r, i) => {
+                  const v = value(r, sort),
+                    last = value(old.get(JSON.stringify([r.provider, r.model])), sort);
+                  return (
+                    <button
+                      key={r.model ?? r.provider}
+                      className="block w-full cursor-pointer rounded-lg px-1 py-2.5 text-left hover:bg-accb"
+                      onClick={() => select(r.model ?? r.provider)}
+                    >
+                      <div className="flex items-baseline justify-between gap-2 text-sm">
+                        <span className="break-all">
+                          <span className="mr-2 text-xs text-mut">{i + 1}</span>
+                          {title(r)}
+                        </span>
+                        <span className="shrink-0 text-right">
+                          <span className="mr-2 text-xs text-mut">{sort === "profit" ? (v > last ? "+" : "") + money(v - last) : change(v, last)}</span>
+                          <b>{show(v, sort)}</b>
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2 rounded-full bg-mutb">
+                        <div
+                          className={"h-full rounded-full " + (v < 0 ? "bg-bad" : i === 0 ? "bg-acc" : "bg-acc opacity-60")}
+                          style={{ width: (100 * Math.abs(v)) / maxRank + "%" }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-mut">
+                <span>
+                  {ranking[0]
+                    ? sort === "profit"
+                      ? value(ranking[0], sort) > 0
+                        ? "估算貢獻已扣除補貼與換匯"
+                        : "本期沒有正貢獻"
+                      : value(now, sort)
+                        ? "第一名占 " + pct(value(ranking[0], sort), value(now, sort))
+                        : "本期此指標為零"
+                    : ""}
+                </span>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => {
+                    setView(sort === "profit" ? "finance" : "volume");
+                    setFull(true);
+                  }}
+                >
+                  完整排行與匯出 →
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+      <p className="text-xs text-mut">
+        {caption}　完成率 {pct(now?.ok ?? 0, now?.requests ?? 0)} · 失敗 {num(now?.failed ?? 0)} 筆 · 上游成本 {money(now?.cost ?? 0)}
+      </p>
     </>
   );
 }
