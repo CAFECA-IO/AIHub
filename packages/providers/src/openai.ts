@@ -1,4 +1,4 @@
-/** OpenAI Chat Completions 的請求與回應型別（只列出 AIHub 會讀寫的欄位） */
+/** Info: (20261219 - Luphia) OpenAI Chat Completions 的請求與回應型別（只列出 AIHub 會讀寫的欄位） */
 
 export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } } | { type: string; [k: string]: unknown };
 
@@ -27,7 +27,7 @@ export interface ToolCall {
   function: { name: string; arguments: string };
 }
 
-/** 串流中的工具呼叫片段：同一個 index 的片段依序接起來 */
+/** Info: (20261219 - Luphia) 串流中的工具呼叫片段：同一個 index 的片段依序接起來 */
 export interface ToolCallDelta {
   index: number;
   id?: string;
@@ -35,7 +35,7 @@ export interface ToolCallDelta {
   function?: { name?: string; arguments?: string };
 }
 
-/** 思考內容（OpenRouter 慣例），呼叫端在下一輪原樣帶回 */
+/** Info: (20261219 - Luphia) 思考內容（OpenRouter 慣例），呼叫端在下一輪原樣帶回 */
 export type ReasoningDetailOut = { type: string; format: string; index?: number; [k: string]: unknown };
 
 export interface AssistantMessage {
@@ -72,7 +72,7 @@ export interface ChatCompletionChunk {
   usage?: ChatUsage | null;
 }
 
-/** 請求內容有問題（回 400）。message 會原樣回給呼叫端。 */
+/** Info: (20261219 - Luphia) 請求內容有問題（回 400）。message 會原樣回給呼叫端。 */
 export class BadRequestError extends Error {
   constructor(
     message: string,

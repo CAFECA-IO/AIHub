@@ -1,11 +1,11 @@
 /**
- * 知識經驗的內容整理：把一次成功呼叫的輸入與輸出整理成一筆紀錄。
+ * Info: (20261219 - Luphia) 知識經驗的內容整理：把一次成功呼叫的輸入與輸出整理成一筆紀錄。
  * 圖片等內嵌的二進位資料以「[省略]」取代，避免單筆過大；網址形式的圖片保留網址。
  */
 
 const OMITTED = "[binary data omitted]";
 
-/** 深複製並移除內嵌的二進位資料（data: URI、Anthropic 的 base64 來源） */
+/** Info: (20261219 - Luphia) 深複製並移除內嵌的二進位資料（data: URI、Anthropic 的 base64 來源） */
 export function scrubBinary<T>(value: T): T {
   if (typeof value === "string") return (value.length > 256 && value.startsWith("data:") ? OMITTED : value) as T;
   if (Array.isArray(value)) return value.map((v) => scrubBinary(v)) as T;
@@ -18,7 +18,7 @@ export function scrubBinary<T>(value: T): T {
   return value;
 }
 
-/** 列表用的摘要：最後一則使用者訊息的文字開頭 */
+/** Info: (20261219 - Luphia) 列表用的摘要：最後一則使用者訊息的文字開頭 */
 export function previewOf(messages: unknown, max = 120): string {
   if (!Array.isArray(messages)) return "";
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -43,14 +43,14 @@ export function previewOf(messages: unknown, max = 120): string {
 const PASS_CHAT = ["tools", "tool_choice", "response_format"] as const;
 const PASS_MESSAGES = ["system", "tools", "tool_choice"] as const;
 
-/** OpenAI 相容格式的一筆知識經驗：請求的 messages 後面接上模型的回覆 */
+/** Info: (20261219 - Luphia) OpenAI 相容格式的一筆知識經驗：請求的 messages 後面接上模型的回覆 */
 export function chatRecord(req: Record<string, unknown>, model: string, assistant: Record<string, unknown>) {
   const rec: Record<string, unknown> = { format: "chat", model, created: new Date().toISOString(), messages: [...((req.messages as unknown[]) ?? []), assistant] };
   for (const k of PASS_CHAT) if (req[k] !== undefined && req[k] !== null) rec[k] = req[k];
   return scrubBinary(rec);
 }
 
-/** Anthropic 原生格式的一筆知識經驗：content 維持 Anthropic 的內容區塊 */
+/** Info: (20261219 - Luphia) Anthropic 原生格式的一筆知識經驗：content 維持 Anthropic 的內容區塊 */
 export function messagesRecord(req: Record<string, unknown>, model: string, content: unknown[]) {
   const rec: Record<string, unknown> = { format: "messages", model, created: new Date().toISOString() };
   for (const k of PASS_MESSAGES) if (req[k] !== undefined && req[k] !== null) rec[k] = req[k];
@@ -58,7 +58,7 @@ export function messagesRecord(req: Record<string, unknown>, model: string, cont
   return scrubBinary(rec);
 }
 
-/** 從 OpenAI 相容的串流事件組回完整的 assistant 訊息（文字、思考、工具呼叫） */
+/** Info: (20261219 - Luphia) 從 OpenAI 相容的串流事件組回完整的 assistant 訊息（文字、思考、工具呼叫） */
 export class CompatCollector {
   private content = "";
   private reasoning = "";
@@ -91,7 +91,7 @@ export class CompatCollector {
   }
 }
 
-/** 從 Anthropic 原生串流事件組回內容區塊 */
+/** Info: (20261219 - Luphia) 從 Anthropic 原生串流事件組回內容區塊 */
 export class NativeCollector {
   private blocks: Record<string, unknown>[] = [];
   private partialJson: string[] = [];

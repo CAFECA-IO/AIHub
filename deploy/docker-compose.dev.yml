@@ -1,4 +1,4 @@
-# 本機開發用的基礎設施：pnpm dev:infra
+# Info: (20261219 - Luphia) 本機開發用的基礎設施：pnpm dev:infra
 name: aihub-dev
 services:
   postgres:

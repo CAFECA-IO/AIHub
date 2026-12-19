@@ -10,7 +10,7 @@ export interface LocutusNodeView {
   address: string;
   name: string;
   enabled: boolean;
-  /** 目前連在集線器上；讀不到閘道時為 null */
+  /** Info: (20261219 - Luphia) 目前連在集線器上；讀不到閘道時為 null */
   online: boolean | null;
   agent: string | null;
   slots: number | null;
@@ -52,7 +52,7 @@ export function LocutusPanel({ nodes, providerEnabled, canSync, hubName }: { nod
       setBusy(false);
     }
   };
-  /** 開關先顯示新狀態，失敗時還原 */
+  /** Info: (20261219 - Luphia) 開關先顯示新狀態，失敗時還原 */
   const flip = async (id: string, next: boolean, send: () => Promise<string>) => {
     if (busy) return;
     setOptimistic((o) => ({ ...o, [id]: next }));

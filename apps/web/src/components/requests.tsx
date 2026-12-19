@@ -9,7 +9,7 @@ export const STATUS: Record<string, { label: string; kind: "ok" | "bad" | "warn"
   pending: { label: "進行中", kind: "mute" },
 };
 
-/** 完成但結束得不正常的結束原因（requests.finish_reason）；正常的 stop、tool_calls 不另外標示 */
+/** Info: (20261219 - Luphia) 完成但結束得不正常的結束原因（requests.finish_reason）；正常的 stop、tool_calls 不另外標示 */
 export const FINISH: Record<string, { label: string; title: string }> = {
   empty: { label: "空回應", title: "模型正常結束，但沒有寫出任何文字或工具呼叫" },
   length_empty: { label: "上限用完、沒有內容", title: "輸出上限被思考用完，沒有寫出任何文字或工具呼叫；請提高 max_tokens" },
@@ -17,7 +17,7 @@ export const FINISH: Record<string, { label: string; title: string }> = {
   content_filter: { label: "拒絕回答", title: "模型或上游的內容政策拒絕回答" },
 };
 
-/** 狀態標籤：完成但結束得不正常時以警告色標出原因 */
+/** Info: (20261219 - Luphia) 狀態標籤：完成但結束得不正常時以警告色標出原因 */
 export function StatusChip({ status, finishReason, errorCode }: { status: string; finishReason?: string | null; errorCode?: string | null }) {
   const f = status !== "error" && finishReason ? FINISH[finishReason] : undefined;
   return (

@@ -1,5 +1,5 @@
 /**
- * 系統金鑰部署與管理合約的整合測試：需要一個本機的 EVM 節點（Prague），以 BORGCHAIN_TEST_RPC 指定，例如
+ * Info: (20261219 - Luphia) 系統金鑰部署與管理合約的整合測試：需要一個本機的 EVM 節點（Prague），以 BORGCHAIN_TEST_RPC 指定，例如
  *   npx hardhat node（chainId 28222，hardfork prague）→ BORGCHAIN_TEST_RPC=http://127.0.0.1:8545 pnpm test
  * 沒有設定時略過。節點的第一個帳戶要有足夠的原生幣，用來撥給測試用的系統金鑰。
  */
@@ -12,7 +12,7 @@ import { AdminActionError, DepositContractAdmin, borgchain, encodeDeposit } from
 const RPC = process.env.BORGCHAIN_TEST_RPC;
 const cfg = { rpcUrl: RPC ?? "", chainId: 28222 };
 const chain = borgchain(cfg);
-// Hardhat 預設助記詞的第一個帳戶
+// Info: (20261219 - Luphia) Hardhat 預設助記詞的第一個帳戶
 const funder = mnemonicToAccount("test test test test test test test test test test test junk");
 
 describe.skipIf(!RPC)("DepositContractAdmin（本機節點）", () => {
@@ -68,7 +68,7 @@ describe.skipIf(!RPC)("DepositContractAdmin（本機節點）", () => {
   });
 
   it("金庫變更：收不下 BOLT 的位址被拒；48 小時前不能套用；之後把累積的 BOLT 轉到新金庫", async () => {
-    // 入金合約本身沒有 receive，不能當金庫
+    // Info: (20261219 - Luphia) 入金合約本身沒有 receive，不能當金庫
     expect(await code(admin.proposeTreasury(contract, contract))).toBe("treasury_cannot_receive");
     expect(await code(admin.sweepToTreasury(contract))).toBe("treasury_is_operator");
 
@@ -97,7 +97,7 @@ describe.skipIf(!RPC)("DepositContractAdmin（本機節點）", () => {
     expect((await admin.state(contract)).admin).toBe(cafeca.address.toLowerCase());
 
     expect(await code(admin.setPaused(contract, true))).toBe("revert_NotAdmin");
-    // 上一次改牌價已超過一天（前一個測試把時間往後推了 48 小時）：可以調整；之後一天內不能再改數值，只能延長有效期限
+    // Info: (20261219 - Luphia) 上一次改牌價已超過一天（前一個測試把時間往後推了 48 小時）：可以調整；之後一天內不能再改數值，只能延長有效期限
     await admin.setRate(contract, 125_000n);
     expect(await code(admin.setRate(contract, 130_000n))).toBe("revert_RateChangeTooSoon");
     await admin.setRate(contract, 125_000n);

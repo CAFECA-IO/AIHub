@@ -4,9 +4,9 @@ import { logAdminAction, requireAdminApi } from "@/server/admin";
 import { db } from "@/server/db";
 import { jsonError, requireSameOrigin } from "@/server/http";
 
-const MAX_ADJUST_MICRO = 100_000n * 1_000_000n; // 單次上限 100,000 USD，防止打錯位數
+const MAX_ADJUST_MICRO = 100_000n * 1_000_000n; // Info: (20261219 - Luphia) 單次上限 100,000 USD，防止打錯位數
 
-/** 管理者手動調整額度（正數加值、負數扣回）。在入金功能上線前用來測試，之後用於人工更正。 */
+/** Info: (20261219 - Luphia) 管理者手動調整額度（正數加值、負數扣回）。在入金功能上線前用來測試，之後用於人工更正。 */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   }
   if (amountMicro === 0n || amountMicro > MAX_ADJUST_MICRO || amountMicro < -MAX_ADJUST_MICRO) return jsonError(400, "invalid_amount", "金額不可為 0，且單次不可超過 100,000 USD");
 
-  // 分錄的備註記下是誰調整的
+  // Info: (20261219 - Luphia) 分錄的備註記下是誰調整的
   const ok = await adjustBalance(db(), { account, amountMicro, note: `${note}（由 ${s.account} 調整）` });
   if (!ok) return jsonError(404, "account_not_found", "找不到這個帳號；對方需要先登入過一次");
   logAdminAction(s.account, "adjust_balance", { account, amountMicro: amountMicro.toString() });

@@ -1,30 +1,30 @@
 import type { ModelRow, ProviderRow } from "@aihub/db";
 import { MODELS, toCapabilities, toPriceTiers, type ModelInfo } from "@aihub/providers";
 
-/** 一個可呼叫的模型與它的上游設定 */
+/** Info: (20261219 - Luphia) 一個可呼叫的模型與它的上游設定 */
 export interface ResolvedModel {
   model: ModelInfo;
-  /** 上游協定；locutus 是經集線器派給 Locutus 節點的 OpenAI 相容格式（沒有網址與金鑰） */
+  /** Info: (20261219 - Luphia) 上游協定；locutus 是經集線器派給 Locutus 節點的 OpenAI 相容格式（沒有網址與金鑰） */
   kind: "anthropic" | "openai" | "locutus";
-  /** 只有內部服務金鑰可以呼叫，不列在 /v1/models（Locutus 節點的模型） */
+  /** Info: (20261219 - Luphia) 只有內部服務金鑰可以呼叫，不列在 /v1/models（Locutus 節點的模型） */
   internalOnly?: boolean;
   baseUrl: string;
-  /** 沒設定金鑰時為 undefined；端點回 503 */
+  /** Info: (20261219 - Luphia) 沒設定金鑰時為 undefined；端點回 503 */
   apiKey?: string;
   maxTokensParam: string;
 }
 
 export interface Catalog {
-  /** 目前可呼叫的模型：供應商與模型都啟用，且供應商已設定金鑰 */
+  /** Info: (20261219 - Luphia) 目前可呼叫的模型：供應商與模型都啟用，且供應商已設定金鑰 */
   list(): Promise<ModelInfo[]>;
-  /** 以對外名稱找模型；停用或不存在回傳 null。anthropicAlias 為 true 時也接受 Anthropic 的上游代號（claude-…）。 */
+  /** Info: (20261219 - Luphia) 以對外名稱找模型；停用或不存在回傳 null。anthropicAlias 為 true 時也接受 Anthropic 的上游代號（claude-…）。 */
   resolve(id: unknown, o?: { anthropicAlias?: boolean }): Promise<ResolvedModel | null>;
 }
 
-/** Locutus 供應商沒有上游金鑰；填這個值讓「沒有金鑰就不可用」的檢查通過 */
+/** Info: (20261219 - Luphia) Locutus 供應商沒有上游金鑰；填這個值讓「沒有金鑰就不可用」的檢查通過 */
 export const LOCUTUS_NO_KEY = "locutus";
 
-/** 這把金鑰看不看得到這個模型：僅限內部的模型對一般金鑰等同不存在 */
+/** Info: (20261219 - Luphia) 這把金鑰看不看得到這個模型：僅限內部的模型對一般金鑰等同不存在 */
 export const visibleTo = (m: ResolvedModel, key: { internal?: unknown }): boolean => !m.internalOnly || Boolean(key.internal);
 
 interface Snapshot {
@@ -34,17 +34,17 @@ interface Snapshot {
 
 export interface CatalogOptions {
   load: () => Promise<{ providers: ProviderRow[]; models: ModelRow[] }>;
-  /** 解開資料庫裡的上游金鑰；失敗時丟出例外 */
+  /** Info: (20261219 - Luphia) 解開資料庫裡的上游金鑰；失敗時丟出例外 */
   decrypt: (cipher: string, providerId: string) => string;
-  /** 環境變數提供的金鑰與網址（資料庫沒設定金鑰時使用），以供應商 id 為鍵 */
+  /** Info: (20261219 - Luphia) 環境變數提供的金鑰與網址（資料庫沒設定金鑰時使用），以供應商 id 為鍵 */
   env?: Record<string, { apiKey?: string; baseUrl?: string } | undefined>;
-  /** 快取秒數；後臺的異動最慢這麼久後生效 */
+  /** Info: (20261219 - Luphia) 快取秒數；後臺的異動最慢這麼久後生效 */
   ttlMs?: number;
   now?: () => number;
   onError?: (message: string, e?: unknown) => void;
 }
 
-/** 資料庫的模型目錄，帶短時間快取；讀取失敗時沿用上一份 */
+/** Info: (20261219 - Luphia) 資料庫的模型目錄，帶短時間快取；讀取失敗時沿用上一份 */
 export function createCatalog(o: CatalogOptions): Catalog {
   const ttl = o.ttlMs ?? 15_000;
   const now = o.now ?? Date.now;
@@ -93,7 +93,7 @@ export function createCatalog(o: CatalogOptions): Catalog {
       .catch((e) => {
         onError("catalog load failed", e);
         if (!snap) throw e;
-        // 沿用舊資料，過一個快取週期再試
+        // Info: (20261219 - Luphia) 沿用舊資料，過一個快取週期再試
         return (snap = { ...snap, at: now() });
       })
       .finally(() => {
@@ -112,7 +112,7 @@ export function createCatalog(o: CatalogOptions): Catalog {
   };
 }
 
-/** 測試用：固定的 Anthropic 模型目錄 */
+/** Info: (20261219 - Luphia) 測試用：固定的 Anthropic 模型目錄 */
 export function staticCatalog(upstream: { apiKey?: string; baseUrl: string }, extra: ResolvedModel[] = []): Catalog {
   const entries: ResolvedModel[] = [...MODELS.map((model) => ({ model, kind: "anthropic" as const, baseUrl: upstream.baseUrl, apiKey: upstream.apiKey, maxTokensParam: "max_tokens" })), ...extra];
   return {

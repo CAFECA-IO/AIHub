@@ -1,6 +1,6 @@
 import { usdToMicro } from "@aihub/billing";
 
-/** 選填的美元金額：空字串為 null；格式錯誤或超出範圍回傳錯誤訊息字串 */
+/** Info: (20261219 - Luphia) 選填的美元金額：空字串為 null；格式錯誤或超出範圍回傳錯誤訊息字串 */
 export function optionalUsd(raw: unknown, label: string): bigint | null | { error: string } {
   const v = typeof raw === "string" ? raw.trim() : typeof raw === "number" ? String(raw) : "";
   if (v === "") return null;

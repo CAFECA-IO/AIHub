@@ -1,5 +1,5 @@
 /**
- * OpenAI 相容上游（OpenAI、Gemini、Grok、DeepSeek、Qwen、Kimi）：
+ * Info: (20261219 - Luphia) OpenAI 相容上游（OpenAI、Gemini、Grok、DeepSeek、Qwen、Kimi）：
  * /v1/chat/completions 的請求大致原樣轉給上游，另外做這些調整：
  * - 換模型代號、補上輸出上限與用量回報
  * - 對話歷史整理成這家上游接受的格式（別家的工具呼叫 ID、思考簽章、思考內容，見 interop.ts）
@@ -12,13 +12,13 @@ import { capsOf, type ModelInfo } from "./catalog";
 import { dropOpenRouterFields, inlineSchemaRefs, legacyFunctionsToTools, normalizeCompatMessages, openaiStrictSchema, planResponseFormat, planToolChoice } from "./interop";
 import { BadRequestError, type ChatCompletionRequest } from "./openai";
 
-/** 一張圖片的保守估計；實際依解析度而定 */
+/** Info: (20261219 - Luphia) 一張圖片的保守估計；實際依解析度而定 */
 const IMAGE_TOKEN_ESTIMATE = 5_000;
 
 const present = (v: unknown) => v !== undefined && v !== null && v !== false;
 
 /**
- * 會讓上游另外收費、或改用另一張價目表的選項，目前的計費無法涵蓋，一律拒絕：
+ * Info: (20261219 - Luphia) 會讓上游另外收費、或改用另一張價目表的選項，目前的計費無法涵蓋，一律拒絕：
  * 加速／優先層級、上游代為執行的搜尋、語音輸出。
  */
 const BLOCKED: Record<string, string> = {
@@ -34,9 +34,9 @@ const BLOCKED: Record<string, string> = {
 export interface CompatRequest {
   body: Record<string, unknown>;
   stream: boolean;
-  /** 呼叫端是否要求在串流結尾附上用量 */
+  /** Info: (20261219 - Luphia) 呼叫端是否要求在串流結尾附上用量 */
   includeUsage: boolean;
-  /** 送給上游的輸出上限欄位名稱 */
+  /** Info: (20261219 - Luphia) 送給上游的輸出上限欄位名稱 */
   maxTokensParam: string;
   maxTokens: number;
   maxTokensExplicit: boolean;
@@ -51,7 +51,7 @@ export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInf
   }
   if (typeof req.n === "number" && req.n !== 1) throw new BadRequestError("Only n = 1 is supported.", "n");
   if (Array.isArray(req.modalities) && req.modalities.some((m) => m !== "text")) throw new BadRequestError("Only text output is supported.", "modalities");
-  // 上游代為執行的內建工具（搜尋、程式執行等）按次另計；只接受由呼叫端自己執行的 function 工具
+  // Info: (20261219 - Luphia) 上游代為執行的內建工具（搜尋、程式執行等）按次另計；只接受由呼叫端自己執行的 function 工具
   if (present(req.tools)) {
     if (!Array.isArray(req.tools)) throw new BadRequestError("`tools` must be an array.", "tools");
     req.tools.forEach((t, i) => {
@@ -105,7 +105,7 @@ export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInf
           : send;
   } else delete body.response_format;
   if (format.instruction) {
-    // 說明放在開頭的 system 訊息之後，不打斷對話歷史
+    // Info: (20261219 - Luphia) 說明放在開頭的 system 訊息之後，不打斷對話歷史
     const at = messages.findIndex((m) => m?.role !== "system" && m?.role !== "developer");
     messages.splice(at === -1 ? messages.length : at, 0, { role: "system", content: format.instruction });
   }
@@ -113,8 +113,8 @@ export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInf
   delete body.max_tokens;
   delete body.max_completion_tokens;
   delete body.service_tier;
-  // 一律改用這家供應商設定的欄位，不沿用呼叫端寫的名稱：OpenAI 的新模型不接受 max_tokens（2026-12-13 實測），
-  // 而 DeepSeek、Qwen、Kimi 用 max_tokens。一定要送，計費的預扣額以它為上限。
+  // Info: (20261219 - Luphia) 一律改用這家供應商設定的欄位，不沿用呼叫端寫的名稱：OpenAI 的新模型不接受 max_tokens（2026-12-13 實測），
+  // Info: (20261219 - Luphia) 而 DeepSeek、Qwen、Kimi 用 max_tokens。一定要送，計費的預扣額以它為上限。
   const param = maxTokensParam;
   body[param] = maxTokens;
   const stream = req.stream === true;
@@ -125,7 +125,7 @@ export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInf
   return { body, stream, includeUsage, maxTokensParam: param, maxTokens, maxTokensExplicit: explicitParam !== null, estimatedInputTokens: estimateInput(req) };
 }
 
-/** 保守估計輸入 token：文字每 2 個 UTF-8 位元組算 1 個；圖片以固定值計，不看 base64 長度 */
+/** Info: (20261219 - Luphia) 保守估計輸入 token：文字每 2 個 UTF-8 位元組算 1 個；圖片以固定值計，不看 base64 長度 */
 export function estimateInput(req: ChatCompletionRequest): number {
   let bytes = 0;
   let images = 0;
@@ -141,7 +141,7 @@ export function estimateInput(req: ChatCompletionRequest): number {
       }
     }
     const { content: _c, ...rest } = (m ?? {}) as Record<string, unknown>;
-    bytes += Buffer.byteLength(JSON.stringify(rest)); // 角色、工具呼叫等
+    bytes += Buffer.byteLength(JSON.stringify(rest)); // Info: (20261219 - Luphia) 角色、工具呼叫等
   }
   if (present(req.tools)) bytes += Buffer.byteLength(JSON.stringify(req.tools));
   if (present(req.response_format)) bytes += Buffer.byteLength(JSON.stringify(req.response_format));
@@ -151,7 +151,7 @@ export function estimateInput(req: ChatCompletionRequest): number {
 const int = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 
 /**
- * 上游回報的用量 → 計費用量；沒有可用的用量時回傳 null。
+ * Info: (20261219 - Luphia) 上游回報的用量 → 計費用量；沒有可用的用量時回傳 null。
  * - 快取命中：prompt_tokens_details.cached_tokens（OpenAI、Gemini、Grok、Qwen、Kimi）或 prompt_cache_hit_tokens（DeepSeek）
  * - 快取寫入：prompt_tokens_details.cache_write_tokens／cache_creation_tokens（有回報才計）
  * - 輸出：有些上游的 completion_tokens 不含思考 token，但 total_tokens 有算進去；取兩種算法中較大的
@@ -171,15 +171,15 @@ export function parseCompatUsage(raw: unknown): Usage | null {
 export interface CompatStreamState {
   usage: Usage | null;
   upstreamId: string | null;
-  /** 已送出的文字、思考與工具參數位元組數；拿不到用量時用來估算輸出 token */
+  /** Info: (20261219 - Luphia) 已送出的文字、思考與工具參數位元組數；拿不到用量時用來估算輸出 token */
   emittedBytes: number;
-  /** 是否收到結束原因或 [DONE] */
+  /** Info: (20261219 - Luphia) 是否收到結束原因或 [DONE] */
   finished: boolean;
-  /** 是否送出過工具呼叫（用來修正結束原因） */
+  /** Info: (20261219 - Luphia) 是否送出過工具呼叫（用來修正結束原因） */
   sawToolCalls: boolean;
-  /** 是否送出過非空白文字 */
+  /** Info: (20261219 - Luphia) 是否送出過非空白文字 */
   sawText: boolean;
-  /** 上游的結束原因（修正後） */
+  /** Info: (20261219 - Luphia) 上游的結束原因（修正後） */
   finishReason: string | null;
   error: { type: string; message: string } | null;
 }
@@ -187,13 +187,13 @@ export interface CompatStreamState {
 export const newCompatStreamState = (): CompatStreamState => ({ usage: null, upstreamId: null, emittedBytes: 0, finished: false, sawToolCalls: false, sawText: false, finishReason: null, error: null });
 
 /**
- * 處理上游串流的一筆 data：更新 state，回傳要轉給呼叫端的 data（null 表示不轉發）。
+ * Info: (20261219 - Luphia) 處理上游串流的一筆 data：更新 state，回傳要轉給呼叫端的 data（null 表示不轉發）。
  * 模型代號換回對外名稱；呼叫端沒要求用量時，拿掉為了計費而多要的用量。
  */
 export function relayCompatEvent(data: string, state: CompatStreamState, o: { model: string; includeUsage: boolean }): string | null {
   if (data === "[DONE]") {
     state.finished = true;
-    return null; // 結算後由閘道送出 [DONE]
+    return null; // Info: (20261219 - Luphia) 結算後由閘道送出 [DONE]
   }
   let ev: Record<string, unknown>;
   try {
@@ -221,7 +221,7 @@ export function relayCompatEvent(data: string, state: CompatStreamState, o: { mo
       state.emittedBytes += Buffer.byteLength(JSON.stringify(d.tool_calls));
       state.sawToolCalls = true;
     }
-    // Gemini 的串流有工具呼叫時結束原因仍是 stop；統一成 tool_calls，呼叫端才會去執行工具
+    // Info: (20261219 - Luphia) Gemini 的串流有工具呼叫時結束原因仍是 stop；統一成 tool_calls，呼叫端才會去執行工具
     if (typeof d.content === "string" && d.content.trim() !== "") state.sawText = true;
     if (ch?.finish_reason === "stop" && state.sawToolCalls) ch.finish_reason = "tool_calls";
     if (ch?.finish_reason) {
@@ -232,13 +232,13 @@ export function relayCompatEvent(data: string, state: CompatStreamState, o: { mo
 
   if ("model" in ev) ev.model = o.model;
   if (!o.includeUsage) {
-    if (choices.length === 0) return null; // 只帶用量的結尾事件
+    if (choices.length === 0) return null; // Info: (20261219 - Luphia) 只帶用量的結尾事件
     delete ev.usage;
   }
   return JSON.stringify(ev);
 }
 
-/** 非串流回應：有工具呼叫但結束原因是 stop 時改成 tool_calls（與串流一致） */
+/** Info: (20261219 - Luphia) 非串流回應：有工具呼叫但結束原因是 stop 時改成 tool_calls（與串流一致） */
 export function fixCompatFinishReason(body: Record<string, unknown>): void {
   if (!Array.isArray(body.choices)) return;
   for (const ch of body.choices as { message?: { tool_calls?: unknown[] }; finish_reason?: unknown }[]) {
@@ -246,7 +246,7 @@ export function fixCompatFinishReason(body: Record<string, unknown>): void {
   }
 }
 
-/** 拿不到上游用量時的估算：輸入用請求的估計值，輸出每 2 個位元組算 1 個 token */
+/** Info: (20261219 - Luphia) 拿不到上游用量時的估算：輸入用請求的估計值，輸出每 2 個位元組算 1 個 token */
 export function estimateCompatUsage(state: CompatStreamState, estimatedInputTokens: number): Usage {
   return { ...ZERO_USAGE, inputTokens: estimatedInputTokens, outputTokens: Math.ceil(state.emittedBytes / 2) };
 }

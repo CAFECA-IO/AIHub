@@ -20,7 +20,7 @@ export function createDb(databaseUrl: string, options: { max?: number } = {}) {
 
 export type Db = ReturnType<typeof createDb>["db"];
 
-/** 套用 migrationsFolder 內尚未執行的 migration */
+/** Info: (20261219 - Luphia) 套用 migrationsFolder 內尚未執行的 migration */
 export async function runMigrations(databaseUrl: string, migrationsFolder: string): Promise<void> {
   const client = postgres(databaseUrl, { max: 1, onnotice: () => {} });
   try {

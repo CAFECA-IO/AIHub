@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: "模型與價格" };
 export const dynamic = "force-dynamic";
 
 export default async function Models() {
-  // 有級距的模型每個級距一列
+  // Info: (20261219 - Luphia) 有級距的模型每個級距一列
   const rows = (await availableModels()).flatMap((m) =>
     [...m.prices]
       .sort((a, b) => a.minPromptTokens - b.minPromptTokens)

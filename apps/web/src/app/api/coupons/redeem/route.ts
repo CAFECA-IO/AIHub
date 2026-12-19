@@ -5,7 +5,7 @@ import { hit } from "@/server/ratelimit";
 import { getSession } from "@/server/session";
 
 const REASON: Record<string, [number, string]> = {
-  // 不存在與已停用回同樣的訊息，不透露代碼是否存在
+  // Info: (20261219 - Luphia) 不存在與已停用回同樣的訊息，不透露代碼是否存在
   not_found: [404, "找不到這張優惠券，或它已無法兌換"],
   disabled: [404, "找不到這張優惠券，或它已無法兌換"],
   closed: [410, "這張優惠券已過兌換期限"],
@@ -13,7 +13,7 @@ const REASON: Record<string, [number, string]> = {
   already_redeemed: [409, "你已經兌換過這張優惠券"],
 };
 
-/** 兌換優惠券。每個帳號 10 分鐘內最多嘗試 10 次。 */
+/** Info: (20261219 - Luphia) 兌換優惠券。每個帳號 10 分鐘內最多嘗試 10 次。 */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;

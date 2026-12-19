@@ -6,7 +6,7 @@ import { HARDHAT0, HARDHAT1, MODEL, testNode } from "./testnode";
 
 type Frame = Record<string, any>;
 
-/** 記憶體內的連線：集線器送出的訊框收在 sent */
+/** Info: (20261219 - Luphia) 記憶體內的連線：集線器送出的訊框收在 sent */
 function link(hub: LocutusHub) {
   const sent: Frame[] = [];
   let closed = false;
@@ -30,7 +30,7 @@ function link(hub: LocutusHub) {
     session,
     isClosed: () => closed,
     say: (f: Frame) => session.message(JSON.stringify(f)),
-    /** 等到某一類訊框出現 */
+    /** Info: (20261219 - Luphia) 等到某一類訊框出現 */
     frame: async (t: string, n = 1) => (await until(() => sent.filter((f) => f.t === t).length >= n), sent.filter((f) => f.t === t)[n - 1]!),
     untilClosed: () => until(() => closed),
   };
@@ -47,7 +47,7 @@ function setup(o: Partial<HubDeps> = {}) {
     log: (e) => events.push(e),
     ...o,
   });
-  /** 連上並通過驗證 */
+  /** Info: (20261219 - Luphia) 連上並通過驗證 */
   const join = async (key: `0x${string}` = HARDHAT0, h: Parameters<ReturnType<typeof testNode>["hello"]>[1] = {}) => {
     const node = testNode(key);
     const l = link(hub);
@@ -64,7 +64,7 @@ const hubError = (p: Promise<unknown>) => p.then(() => { throw new Error("expect
 
 describe("簽章文字", () => {
   it("hello 與 Borg 的固定向量相同（viem 簽、節點驗）", async () => {
-    // crates/borg-locutus/tests/link.rs: hello_signature_matches_viem
+    // Info: (20261219 - Luphia) crates/borg-locutus/tests/link.rs: hello_signature_matches_viem
     const account = privateKeyToAccount(HARDHAT0);
     const sig = await account.signMessage({ message: helloMessage("sinobee.ai", "00ff", account.address, 1793700000) });
     expect(sig).toBe("0xe09cd565ce33333abf11e4226d416831fbc0830a25dd0fcb03decb976529e6f04c4ed40842d89251bf2115925777fc7bd5318ccc4a4572449b61cb062aca55e41c");
@@ -154,7 +154,7 @@ describe("連線與驗證", () => {
     expect(a.isClosed()).toBe(true);
     expect((await pending).reason).toBe("unlinked");
     expect(hub.status()).toHaveLength(1);
-    // 舊連線之後才回報關閉，不能把新連線移除
+    // Info: (20261219 - Luphia) 舊連線之後才回報關閉，不能把新連線移除
     a.session.closed();
     expect(hub.status()).toHaveLength(1);
     expect(b.isClosed()).toBe(false);
@@ -218,7 +218,7 @@ describe("派單", () => {
     const held = Array.from({ length: 4 }, () => hubError(hub.dispatch({ model: MODEL.id, path: "chat/completions", body: BODY })));
     await n.frame("job", 4);
     expect(await hubError(hub.dispatch({ model: MODEL.id, path: "chat/completions", body: BODY }))).toMatchObject({ status: 503, reason: "busy" });
-    // 一個結束後又能派
+    // Info: (20261219 - Luphia) 一個結束後又能派
     n.say({ t: "fail", id: n.sent.find((f) => f.t === "job")!.id, status: 503, message: "node busy" });
     expect(await held[0]).toMatchObject({ status: 503, reason: "node", message: "node busy" });
     void hub.dispatch({ model: MODEL.id, path: "chat/completions", body: BODY }).catch(() => {});

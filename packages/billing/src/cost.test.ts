@@ -18,13 +18,13 @@ describe("usdToMicro", () => {
 
 describe("computeCostMicro", () => {
   it("輸入與輸出依各自單價計算", () => {
-    // 1,000 × $2/M + 500 × $10/M = $0.002 + $0.005
+    // Info: (20261219 - Luphia) 1,000 × $2/M + 500 × $10/M = $0.002 + $0.005
     expect(computeCostMicro(sonnet, { ...ZERO_USAGE, inputTokens: 1000, outputTokens: 500 })).toBe(7_000n);
   });
 
   it("快取讀寫各有單價", () => {
     const u = { inputTokens: 100, outputTokens: 0, cacheReadTokens: 10_000, cacheWrite5mTokens: 2_000, cacheWrite1hTokens: 1_000 };
-    // 100×2 + 10,000×0.10 + 2,000×2.50 + 1,000×4 = 200 + 1,000 + 5,000 + 4,000 pico-USD ×1e6
+    // Info: (20261219 - Luphia) 100×2 + 10,000×0.10 + 2,000×2.50 + 1,000×4 = 200 + 1,000 + 5,000 + 4,000 pico-USD ×1e6
     expect(computeCostMicro(sonnet, u)).toBe(10_200n);
   });
 
@@ -43,7 +43,7 @@ describe("computeCostMicro", () => {
   it("提示長度包含快取讀寫的 token", () => {
     const u = { ...ZERO_USAGE, inputTokens: 1, cacheReadTokens: 100_000 };
     expect(selectTier(haiku, 100_001).minPromptTokens).toBe(100_001);
-    // 1×0.50 + 100,000×0.05 = 5,000.5 → 進位
+    // Info: (20261219 - Luphia) 1×0.50 + 100,000×0.05 = 5,000.5 → 進位
     expect(computeCostMicro(haiku, u)).toBe(5_001n);
   });
 });

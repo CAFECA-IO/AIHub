@@ -1,5 +1,5 @@
 /**
- * OpenAI Responses API（/v1/responses）的轉接。
+ * Info: (20261219 - Luphia) OpenAI Responses API（/v1/responses）的轉接。
  *
  * OpenAI 的 GPT-6 系列在 Chat Completions 介面不接受工具呼叫（「Function tools with reasoning_effort are not supported
  * … use /v1/responses」，且不能把 reasoning_effort 設成 none；2026-12-13 實測），所以帶 tools 的請求改走 Responses API，
@@ -21,7 +21,7 @@ export const OPENAI_REASONING_FORMAT = "openai-responses-v1";
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const present = (v: unknown) => v !== undefined && v !== null && v !== false && !(Array.isArray(v) && v.length === 0);
 
-/** 這個請求是否要改走 Responses API：OpenAI 的模型且帶了工具 */
+/** Info: (20261219 - Luphia) 這個請求是否要改走 Responses API：OpenAI 的模型且帶了工具 */
 export function wantsResponsesApi(req: ChatCompletionRequest, model: ModelInfo): boolean {
   return model.provider === "openai" && (present(req.tools) || present(req.functions));
 }
@@ -48,7 +48,7 @@ function toParts(content: unknown, role: string, at: string): string | Part[] {
 const textOf = (content: unknown): string =>
   typeof content === "string" ? content : Array.isArray(content) ? content.map((p: { type?: string; text?: unknown }) => (p?.type === "text" && typeof p.text === "string" ? p.text : "")).join("") : "";
 
-/** 呼叫端帶回的 reasoning_details → Responses API 的 reasoning 輸入項目（只還原 OpenAI 產生、帶加密內容的部分） */
+/** Info: (20261219 - Luphia) 呼叫端帶回的 reasoning_details → Responses API 的 reasoning 輸入項目（只還原 OpenAI 產生、帶加密內容的部分） */
 function reasoningItems(m: ChatMessage): Record<string, unknown>[] {
   const details = readReasoningDetails(m).filter((d) => d.format === OPENAI_REASONING_FORMAT);
   return details.flatMap((d) => {
@@ -58,7 +58,7 @@ function reasoningItems(m: ChatMessage): Record<string, unknown>[] {
   });
 }
 
-/** Chat Completions 的請求 → Responses API 的請求（欄位與 prepareCompatRequest 的回傳相同，閘道可共用計費流程） */
+/** Info: (20261219 - Luphia) Chat Completions 的請求 → Responses API 的請求（欄位與 prepareCompatRequest 的回傳相同，閘道可共用計費流程） */
 export function prepareResponsesRequest(raw: ChatCompletionRequest, model: ModelInfo, estimatedInputTokens: number): CompatRequest {
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.messages) || raw.messages.length === 0) throw new BadRequestError("`messages` must be a non-empty array.", "messages");
   if (typeof raw.n === "number" && raw.n !== 1) throw new BadRequestError("Only n = 1 is supported.", "n");
@@ -66,7 +66,7 @@ export function prepareResponsesRequest(raw: ChatCompletionRequest, model: Model
   const req: Record<string, unknown> = { ...raw };
   legacyFunctionsToTools(req);
   dropOpenRouterFields(req);
-  // dropOpenRouterFields 會把 reasoning.effort 搬到 reasoning_effort
+  // Info: (20261219 - Luphia) dropOpenRouterFields 會把 reasoning.effort 搬到 reasoning_effort
   const effort = typeof req.reasoning_effort === "string" ? req.reasoning_effort : undefined;
 
   const input: Record<string, unknown>[] = [];
@@ -98,7 +98,7 @@ export function prepareResponsesRequest(raw: ChatCompletionRequest, model: Model
 
   const body: Record<string, unknown> = { model: model.upstreamId, input, store: false, include: ["reasoning.encrypted_content"] };
 
-  // 工具：Responses API 的 function 工具是扁平的；strict 預設為 true，這裡一律明確設定，避免非 strict 的 schema 被拒絕
+  // Info: (20261219 - Luphia) 工具：Responses API 的 function 工具是扁平的；strict 預設為 true，這裡一律明確設定，避免非 strict 的 schema 被拒絕
   const tools = Array.isArray(req.tools) ? (req.tools as unknown[]) : [];
   if (tools.length && !caps.tools) throw new BadRequestError(`The model \`${model.id}\` does not support tool calling.`, "tools");
   if (tools.length) {
@@ -122,7 +122,7 @@ export function prepareResponsesRequest(raw: ChatCompletionRequest, model: Model
     if (typeof req.parallel_tool_calls === "boolean" && caps.parallelToolCalls) body.parallel_tool_calls = req.parallel_tool_calls;
   }
 
-  // 結構化輸出
+  // Info: (20261219 - Luphia) 結構化輸出
   const format = planResponseFormat(req.response_format, caps, true);
   if (format.send) {
     const send = format.send as { type: string; json_schema?: { name?: unknown; schema?: unknown; strict?: unknown; description?: unknown } };
@@ -157,7 +157,7 @@ export function prepareResponsesRequest(raw: ChatCompletionRequest, model: Model
   return { body, stream, includeUsage, maxTokensParam: "max_output_tokens", maxTokens, maxTokensExplicit: explicitParam !== null, estimatedInputTokens };
 }
 
-// ───────────────────────── 回應 ─────────────────────────
+// Info: (20261219 - Luphia) ───────────────────────── 回應 ─────────────────────────
 
 interface ResponsesUsage {
   input_tokens?: number;
@@ -167,7 +167,7 @@ interface ResponsesUsage {
 
 const int = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 
-/** Responses API 的用量 → 計費用量（output_tokens 已包含思考 token） */
+/** Info: (20261219 - Luphia) Responses API 的用量 → 計費用量（output_tokens 已包含思考 token） */
 export function parseResponsesUsage(u: ResponsesUsage | null | undefined): Usage | null {
   if (!u || typeof u.input_tokens !== "number" || typeof u.output_tokens !== "number") return null;
   const input = int(u.input_tokens);
@@ -204,7 +204,7 @@ function finishOf(r: ResponsesResult, hasTools: boolean): FinishReason {
   return hasTools ? "tool_calls" : "stop";
 }
 
-/** reasoning 輸出項目 → reasoning_details（加密內容與摘要） */
+/** Info: (20261219 - Luphia) reasoning 輸出項目 → reasoning_details（加密內容與摘要） */
 function detailsOf(item: ResponsesItem, index: number): ReasoningDetailOut[] {
   const out: ReasoningDetailOut[] = [];
   const summary = (item.summary ?? []).map((s) => s.text ?? "").join("");
@@ -213,7 +213,7 @@ function detailsOf(item: ResponsesItem, index: number): ReasoningDetailOut[] {
   return out;
 }
 
-/** 非串流的 Responses API 回應 → Chat Completions 格式 */
+/** Info: (20261219 - Luphia) 非串流的 Responses API 回應 → Chat Completions 格式 */
 export function fromResponsesResult(r: ResponsesResult, publicModel: string, id: string, created: number): { completion: ChatCompletion; usage: Usage; upstreamId: string | null } | null {
   const usage = parseResponsesUsage(r.usage);
   if (!usage || !Array.isArray(r.output)) return null;
@@ -240,16 +240,16 @@ export function fromResponsesResult(r: ResponsesResult, publicModel: string, id:
   };
 }
 
-// ───────────────────────── 串流 ─────────────────────────
+// Info: (20261219 - Luphia) ───────────────────────── 串流 ─────────────────────────
 
 export interface ResponsesStreamState {
   usage: Usage | null;
   upstreamId: string | null;
   emittedBytes: number;
-  /** 收到 response.completed 或 response.incomplete */
+  /** Info: (20261219 - Luphia) 收到 response.completed 或 response.incomplete */
   finished: boolean;
   error: { type: string; message: string } | null;
-  /** 轉成 Chat Completions 後的結束原因 */
+  /** Info: (20261219 - Luphia) 轉成 Chat Completions 後的結束原因 */
   finishReason: string | null;
   sawText: boolean;
   sawTools: boolean;
@@ -257,7 +257,7 @@ export interface ResponsesStreamState {
 
 export const newResponsesStreamState = (): ResponsesStreamState => ({ usage: null, upstreamId: null, emittedBytes: 0, finished: false, error: null, finishReason: null, sawText: false, sawTools: false });
 
-/** Responses API 的串流事件 → Chat Completions 的 chunk */
+/** Info: (20261219 - Luphia) Responses API 的串流事件 → Chat Completions 的 chunk */
 export async function* responsesToChatChunks(
   events: AsyncIterable<string>,
   state: ResponsesStreamState,
@@ -271,7 +271,7 @@ export async function* responsesToChatChunks(
     choices: [{ index: 0, delta, finish_reason: finish, logprobs: null }],
     ...(o.includeUsage ? { usage: null } : {}),
   });
-  /** 輸出項目的位置 → 工具呼叫的序號 */
+  /** Info: (20261219 - Luphia) 輸出項目的位置 → 工具呼叫的序號 */
   const tools = new Map<number, number>();
   let started = false;
 
@@ -322,7 +322,7 @@ export async function* responsesToChatChunks(
         }
         break;
       case "response.output_item.done": {
-        // 思考項目的加密內容在 done 事件才完整
+        // Info: (20261219 - Luphia) 思考項目的加密內容在 done 事件才完整
         const item = ev.item as ResponsesItem | undefined;
         if (item?.type === "reasoning") {
           const details = detailsOf(item, Number(ev.output_index));

@@ -35,7 +35,7 @@ export function LoginButton({ wallet }: { wallet: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // 把錢包交回的結果原封不動交給後端驗證；前端拿到的結果不可信任
+  // Info: (20261219 - Luphia) 把錢包交回的結果原封不動交給後端驗證；前端拿到的結果不可信任
   const finish = useCallback(async (response: unknown) => {
     const r = await fetch("/api/auth/login", {
       method: "POST",
@@ -46,7 +46,7 @@ export function LoginButton({ wallet }: { wallet: string }) {
     window.location.assign("/dashboard");
   }, []);
 
-  // 整頁導向登入回來時，結果放在網址的 #cafeca=
+  // Info: (20261219 - Luphia) 整頁導向登入回來時，結果放在網址的 #cafeca=
   useEffect(() => {
     if (!ready) return;
     const back = window.CafecaConnect?.handleRedirect();
@@ -59,7 +59,7 @@ export function LoginButton({ wallet }: { wallet: string }) {
     });
   }, [ready, finish]);
 
-  // 必須在點擊事件中同步呼叫 signIn，否則彈出視窗會被瀏覽器擋下
+  // Info: (20261219 - Luphia) 必須在點擊事件中同步呼叫 signIn，否則彈出視窗會被瀏覽器擋下
   const onClick = () => {
     const cafeca = window.CafecaConnect?.create({ wallet });
     if (!cafeca) return;
@@ -69,7 +69,7 @@ export function LoginButton({ wallet }: { wallet: string }) {
       .signIn({ nonce: fetchNonce, ...REQUEST })
       .then(finish)
       .catch((e: Error & { code?: string }) => {
-        // 彈出視窗被擋下（常見於行動裝置與 App 內建瀏覽器）時改用整頁導向
+        // Info: (20261219 - Luphia) 彈出視窗被擋下（常見於行動裝置與 App 內建瀏覽器）時改用整頁導向
         if (e.code === "popup_blocked") return cafeca.redirect({ nonce: fetchNonce, ...REQUEST });
         setBusy(false);
         if (e.code !== "closed" && e.code !== "access_denied") setError(e.message);

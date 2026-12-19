@@ -35,7 +35,7 @@ const optInt = (v: unknown): number | null | undefined => {
   return Number.isInteger(n) && n > 0 && n <= 100_000_000 ? n : undefined;
 };
 
-/** 模型目錄：啟用／停用、新增、修改規格與價格 */
+/** Info: (20261219 - Luphia) 模型目錄：啟用／停用、新增、修改規格與價格 */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;
@@ -59,7 +59,7 @@ export async function POST(req: Request) {
   const prices = parsePrices(b?.prices);
   if (typeof prices === "string") return jsonError(400, "invalid_prices", prices);
   const note = typeof b?.note === "string" && b.note.trim() ? b.note.trim().slice(0, 300) : null;
-  // 能力只存與預設值不同的欄位；不認得的欄位與值忽略
+  // Info: (20261219 - Luphia) 能力只存與預設值不同的欄位；不認得的欄位與值忽略
   const capabilities = capabilityOverrides(toCapabilities(b?.capabilities));
   const fields = { name, contextWindow, maxOutputTokens, prices, note, capabilities };
 

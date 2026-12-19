@@ -20,7 +20,7 @@ const QWEN: ResolvedModel = {
 };
 const COMPLETION = { id: "strata-1", object: "chat.completion", model: MODEL.id, choices: [{ index: 0, message: { role: "assistant", content: "你好", reasoning_content: "想一下" }, finish_reason: "stop" }], usage: { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42 } };
 type Frame = Record<string, any>;
-/** 假節點怎麼回應一個派單；回傳 null 表示不回應（讓請求懸著） */
+/** Info: (20261219 - Luphia) 假節點怎麼回應一個派單；回傳 null 表示不回應（讓請求懸著） */
 type Backend = (body: any, job: Frame) => { status?: number; type?: string; chunks: string[]; usage?: [number, number] } | { fail: [number, string] } | null;
 
 async function harness(o: { backend?: Backend; node?: boolean; slots?: number; dispatch?: boolean } = {}) {
@@ -159,7 +159,7 @@ describe("經集線器呼叫節點", () => {
     expect((await h.post(ask({ reasoning_effort: "medium" }))).headers.get("x-aihub-adjusted")).toBeNull();
     expect((await h.post(ask({ reasoning_effort: "xhigh" }))).headers.get("x-aihub-adjusted")).toBe("reasoning_effort");
     expect((await h.post(ask({ reasoning: { effort: "xhigh" } }))).headers.get("x-aihub-adjusted")).toBe("reasoning_effort");
-    // 後端（Strata）的等級是 none、low、medium、high：off 改寫成 none
+    // Info: (20261219 - Luphia) 後端（Strata）的等級是 none、low、medium、high：off 改寫成 none
     expect(h.jobs.map((j) => j.body.reasoning_effort)).toEqual(["high", "none", "none", "medium", "high", "high"]);
     expect(h.jobs[5]!.body.reasoning).toBeUndefined();
   });
@@ -168,7 +168,7 @@ describe("經集線器呼叫節點", () => {
     const h = await harness();
     await h.post(ask({ max_tokens: 500 }));
     await h.post(ask({ max_completion_tokens: 999_999 }));
-    // 約 250,000 個輸入 token（每 2 個位元組算 1 個）
+    // Info: (20261219 - Luphia) 約 250,000 個輸入 token（每 2 個位元組算 1 個）
     const long = "a".repeat(500_000);
     const clamped = await h.post(ask({ messages: [{ role: "user", content: long }], max_tokens: 60_000 }));
     expect(clamped.headers.get("x-aihub-adjusted")).toBe("max_tokens");
@@ -195,7 +195,7 @@ describe("經集線器呼叫節點", () => {
 
 describe("對節點一律用串流", () => {
   const sse = (events: unknown[]) => events.map((e) => `data: ${typeof e === "string" ? e : JSON.stringify(e)}\n\n`).join("");
-  /** 把文字切成固定長度的片段：事件會被切在訊框中間 */
+  /** Info: (20261219 - Luphia) 把文字切成固定長度的片段：事件會被切在訊框中間 */
   const pieces = (text: string, size: number) => Array.from({ length: Math.ceil(text.length / size) }, (_, i) => text.slice(i * size, (i + 1) * size));
   const EVENTS = [
     { id: "s9", created: 1797000000, model: MODEL.id, choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "先想" } }] },

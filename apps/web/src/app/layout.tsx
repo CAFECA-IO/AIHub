@@ -12,7 +12,7 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    // data-theme 由下方的指令在繪製前設定，伺服器端與瀏覽器端的屬性可能不同
+    // Info: (20261219 - Luphia) data-theme 由下方的指令在繪製前設定，伺服器端與瀏覽器端的屬性可能不同
     <html lang="zh-Hant" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />

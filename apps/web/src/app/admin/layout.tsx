@@ -10,7 +10,7 @@ const NAV: NavItem[] = [
   { label: "用量統計", href: "/admin/usage", short: "用量", icon: "chart" },
   { label: "供應商與模型", href: "/admin/providers", short: "模型", icon: "cube" },
   { label: "使用者", href: "/admin/users", icon: "users" },
-  // 手機版收進「更多」
+  // Info: (20261219 - Luphia) 手機版收進「更多」
   { label: "成本與收入", href: "/admin/finance" },
   { label: "內部服務金鑰", href: "/admin/internal" },
   { label: "Locutus 節點", href: "/admin/locutus" },

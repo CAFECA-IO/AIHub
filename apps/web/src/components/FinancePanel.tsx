@@ -176,7 +176,7 @@ function Field({ id, label, grow, children }: { id: string; label: string; grow?
   );
 }
 
-/** 月費定價與方案統計 */
+/** Info: (20261219 - Luphia) 月費定價與方案統計 */
 export function PlanFeeForm({ feeUsd, active, knowledge, items, bytes }: { feeUsd: string; active: number; knowledge: number; items: number; bytes: number }) {
   const [fee, setFee] = useState(feeUsd);
   const { busy, run, note } = useRun();

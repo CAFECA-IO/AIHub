@@ -5,7 +5,7 @@ import { db } from "./db";
 export const PERIODS = { "6m": "最近 6 個月", "12m": "最近 12 個月", year: "今年" } as const;
 export type Period = keyof typeof PERIODS;
 
-/** 期間的起點：台北時間某月 1 日 00:00 */
+/** Info: (20261219 - Luphia) 期間的起點：台北時間某月 1 日 00:00 */
 export function periodStart(p: Period, now = new Date()): Date {
   const t = new Date(now.getTime() + 8 * 3600_000);
   const y = t.getUTCFullYear();
@@ -17,19 +17,19 @@ export interface FinanceRow extends MonthRow {
   fxMicro: bigint;
   hwMicro: bigint;
   marginMicro: bigint;
-  /** 毛利率（%）；沒有手續費收入時為 null */
+  /** Info: (20261219 - Luphia) 毛利率（%）；沒有手續費收入時為 null */
   marginPct: number | null;
-  /** 扣款差異 = 使用者被扣的用量款 − 上游成本，正常為 0 */
+  /** Info: (20261219 - Luphia) 扣款差異 = 使用者被扣的用量款 − 上游成本，正常為 0 */
   diffMicro: bigint;
   afterInternalMicro: bigint;
 }
 
-/** 依估算參數算出每月的換匯、硬體成本與毛利 */
+/** Info: (20261219 - Luphia) 依估算參數算出每月的換匯、硬體成本與毛利 */
 export function withEstimates(rows: MonthRow[], p: FinanceParams): FinanceRow[] {
-  // 換匯成本率以「百萬分之一個百分點」計算，避免浮點誤差
+  // Info: (20261219 - Luphia) 換匯成本率以「百萬分之一個百分點」計算，避免浮點誤差
   const rate = usdToMicro(p.fxRatePercent);
   const hw = usdToMicro(p.hwMonthlyUsd);
-  // 服務開始前的月份不計硬體成本：從期間內第一個有入金或請求的月份起算
+  // Info: (20261219 - Luphia) 服務開始前的月份不計硬體成本：從期間內第一個有入金或請求的月份起算
   const first = rows.findIndex((r) => r.deposits > 0 || r.upstreamMicro > 0n || r.internalMicro > 0n || r.planCashMicro > 0n);
   return rows.map((r, i) => {
     const hwThis = first >= 0 && i >= first ? hw : 0n;

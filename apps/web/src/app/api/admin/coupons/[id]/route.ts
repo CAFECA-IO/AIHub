@@ -5,7 +5,7 @@ import { jsonError, requireSameOrigin } from "@/server/http";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** 停用優惠券（不可恢復）。已兌換的點數不受影響。 */
+/** Info: (20261219 - Luphia) 停用優惠券（不可恢復）。已兌換的點數不受影響。 */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;

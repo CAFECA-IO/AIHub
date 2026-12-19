@@ -16,7 +16,7 @@ const RANGES = { "7d": "最近 7 天", "30d": "最近 30 天", month: "本月" }
 type Range = keyof typeof RANGES;
 const STATUSES = { ok: "完成", error: "失敗", aborted: "已中斷" } as const;
 
-/** 把網址參數轉成查詢條件；不認得的值一律忽略 */
+/** Info: (20261219 - Luphia) 把網址參數轉成查詢條件；不認得的值一律忽略 */
 function parse(sp: Record<string, string | string[] | undefined>, account: string, keyIds: Set<string>, modelIds: string[]) {
   const one = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : "");
   const range: Range = one("range") in RANGES ? (one("range") as Range) : "7d";
@@ -37,7 +37,7 @@ export default async function Usage({ searchParams }: { searchParams: Promise<Re
   const { range, filter, page } = parse(sp, s.account, new Set(keys.map((k) => k.id)), modelIds);
   const [summary, daily, rows] = await Promise.all([usageSummary(db(), filter), usageDaily(db(), filter), listRequests(db(), filter, { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE })]);
 
-  // 圖表補上沒有請求的日子，最多顯示最近 14 天
+  // Info: (20261219 - Luphia) 圖表補上沒有請求的日子，最多顯示最近 14 天
   const days = Math.min(14, Math.round((daysAgoStart(0).getTime() - filter.since.getTime()) / 86_400_000) + 1);
   const byDay = new Map(daily.map((d) => [d.day, d]));
   const chart = Array.from({ length: days }, (_, i) => {

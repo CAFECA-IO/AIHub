@@ -1,5 +1,5 @@
 /**
- * Anthropic 原生端點：POST /v1/messages 與 /v1/messages/count_tokens。
+ * Info: (20261219 - Luphia) Anthropic 原生端點：POST /v1/messages 與 /v1/messages/count_tokens。
  * 請求與回應原樣直通，計費流程（預扣 → 依上游用量結算）與 /v1/chat/completions 相同。
  */
 import { computeCostMicro, promptTokens, selectTier, type Usage } from "@aihub/billing";
@@ -17,10 +17,10 @@ import { forwardRetryAfter, isUpstreamQuota, limitMessage, UPSTREAM_TIMEOUT_MS, 
 
 type Ctx = Context<{ Variables: { apiKey: ApiKeyInfo } }>;
 
-/** Anthropic 的錯誤格式 */
+/** Info: (20261219 - Luphia) Anthropic 的錯誤格式 */
 export const anthropicError = (type: string, message: string, extra?: Record<string, unknown>) => ({ type: "error", error: { type, message, ...extra } });
 
-/** 每次網頁搜尋的費用（10 USD／1,000 次）。請求端已擋下伺服器端工具，這是萬一出現時的保險。 */
+/** Info: (20261219 - Luphia) 每次網頁搜尋的費用（10 USD／1,000 次）。請求端已擋下伺服器端工具，這是萬一出現時的保險。 */
 const WEB_SEARCH_MICRO = 10_000n;
 
 const usd = (micro: bigint) => `$${(Number(micro) / 1_000_000).toFixed(6).replace(/0{1,4}$/, "")}`;
@@ -34,18 +34,18 @@ const NO_USAGE = { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, cac
 
 function upstreamHeaders(c: Ctx, apiKey: string): Record<string, string> {
   const h: Record<string, string> = { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": c.req.header("anthropic-version") || ANTHROPIC_VERSION };
-  // beta 旗標原樣轉發；會改變計價的功能另需請求欄位，已在 prepareNativeRequest 擋下
+  // Info: (20261219 - Luphia) beta 旗標原樣轉發；會改變計價的功能另需請求欄位，已在 prepareNativeRequest 擋下
   const beta = c.req.header("anthropic-beta");
   if (beta) h["anthropic-beta"] = beta;
   return h;
 }
 
-/** 上游錯誤 → 回給呼叫端。4xx 的請求錯誤原樣轉述；上游的認證錯誤是 AIHub 的設定問題，不外洩細節。 */
+/** Info: (20261219 - Luphia) 上游錯誤 → 回給呼叫端。4xx 的請求錯誤原樣轉述；上游的認證錯誤是 AIHub 的設定問題，不外洩細節。 */
 function mapUpstreamError(status: number, body: unknown): { status: ContentfulStatusCode; type: string; message: string } {
   const e = (body as { error?: { type?: string; message?: string } } | null)?.error;
   const type = typeof e?.type === "string" ? e.type : "api_error";
   const message = typeof e?.message === "string" ? e.message : "Upstream provider error.";
-  // AIHub 在上游的帳戶額度用完不是呼叫端的錯，不轉述上游原文（與 Chat Completions 一致）
+  // Info: (20261219 - Luphia) AIHub 在上游的帳戶額度用完不是呼叫端的錯，不轉述上游原文（與 Chat Completions 一致）
   if (isUpstreamQuota(status, [e?.type], message)) {
     return { status: 503, type: "api_error", message: "The upstream provider account for this model has run out of quota. Please try another model; the AIHub operators have been notified." };
   }
@@ -57,7 +57,7 @@ function mapUpstreamError(status: number, body: unknown): { status: ContentfulSt
 
 type Parsed = { model: ModelInfo; apiKey: string; baseUrl: string; prepared: ReturnType<typeof prepareNativeRequest> };
 
-/** 這個端點只服務 Anthropic 的模型；其他供應商的模型請用 /v1/chat/completions */
+/** Info: (20261219 - Luphia) 這個端點只服務 Anthropic 的模型；其他供應商的模型請用 /v1/chat/completions */
 async function parse(c: Ctx, deps: Pick<ChatDeps, "catalog">, raw: unknown, o?: { requireMaxTokens?: boolean }): Promise<Parsed | Response> {
   const id = (raw as { model?: unknown } | null)?.model;
   const r = await deps.catalog.resolve(id, { anthropicAlias: true });
@@ -90,7 +90,7 @@ export function createMessagesHandler(deps: ChatDeps) {
     if (parsed instanceof Response) return parsed;
     const { model, prepared, apiKey, baseUrl } = parsed;
 
-    // ── 預扣：估計輸入 + max_tokens 全部用完。使用提示快取時，輸入以最貴的快取寫入單價估算 ──
+    // Info: (20261219 - Luphia) ── 預扣：估計輸入 + max_tokens 全部用完。使用提示快取時，輸入以最貴的快取寫入單價估算 ──
     const tier = selectTier(model.prices, prepared.estimatedInputTokens);
     const inputPrice = prepared.usesCache ? tier.cacheWrite1h : tier.input;
     const reserve = (BigInt(prepared.estimatedInputTokens) * inputPrice + BigInt(prepared.maxTokens) * tier.output + 999_999n) / 1_000_000n;
@@ -139,7 +139,7 @@ export function createMessagesHandler(deps: ChatDeps) {
       return c.json(anthropicError(m.type, m.message), m.status);
     }
 
-    // ── 非串流：回應原樣轉回 ──
+    // Info: (20261219 - Luphia) ── 非串流：回應原樣轉回 ──
     if (!prepared.stream) {
       try {
         const text = await res.text();
@@ -157,7 +157,7 @@ export function createMessagesHandler(deps: ChatDeps) {
       }
     }
 
-    // ── 串流：位元組原樣轉給呼叫端，同時另讀一份追蹤用量 ──
+    // Info: (20261219 - Luphia) ── 串流：位元組原樣轉給呼叫端，同時另讀一份追蹤用量 ──
     if (!res.body) {
       clearTimeout(timeout);
       await fail("upstream_invalid_response");
@@ -165,7 +165,7 @@ export function createMessagesHandler(deps: ChatDeps) {
     }
     const [toClient, toTracker] = res.body.tee();
     const state: ReturnType<typeof newStreamState> & { webSearches?: number } = newStreamState();
-    // 追蹤用的分支會一路讀到上游結束；呼叫端中途斷線也不影響，結算仍以確切用量為準
+    // Info: (20261219 - Luphia) 追蹤用的分支會一路讀到上游結束；呼叫端中途斷線也不影響，結算仍以確切用量為準
     const collector = key.captureKnowledge ? new NativeCollector() : null;
     const tracking = trackNativeStream(sseData(toTracker), state, collector ? (ev) => collector.feed(ev) : undefined).catch(() => {});
 
@@ -191,7 +191,7 @@ export function createMessagesHandler(deps: ChatDeps) {
           }
         }
       } catch {
-        // 上游連線中斷，下面依已知用量結算
+        // Info: (20261219 - Luphia) 上游連線中斷，下面依已知用量結算
       }
       await tracking;
       clearTimeout(timeout);
@@ -201,14 +201,14 @@ export function createMessagesHandler(deps: ChatDeps) {
         if (collector && !clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "messages", ...usageFields(state.usage), preview: previewOf(prepared.body.messages), record: messagesRecord(prepared.body, model.id, collector.content()) });
         return;
       }
-      // 上游沒有正常送完（錯誤事件已原樣轉給呼叫端）：輸出 token 以已送出的內容估算
+      // Info: (20261219 - Luphia) 上游沒有正常送完（錯誤事件已原樣轉給呼叫端）：輸出 token 以已送出的內容估算
       const usage = { ...state.usage, outputTokens: estimateOutputTokens(state) };
       await settle({ status: "error", costMicro: costOf(usage, state.webSearches ?? 0), ...usageFields(usage), upstreamId: state.upstreamId, errorCode: state.error?.type ?? "upstream_stream_interrupted" });
     });
   };
 }
 
-/** POST /v1/messages/count_tokens：上游不收費，這裡也不計費，只做相同的欄位檢查 */
+/** Info: (20261219 - Luphia) POST /v1/messages/count_tokens：上游不收費，這裡也不計費，只做相同的欄位檢查 */
 export function createCountTokensHandler(deps: Pick<ChatDeps, "catalog" | "fetch">) {
   return async (c: Ctx) => {
     let raw: unknown;
@@ -221,7 +221,7 @@ export function createCountTokensHandler(deps: Pick<ChatDeps, "catalog" | "fetch
     if (parsed instanceof Response) return parsed;
     const { apiKey, baseUrl } = parsed;
 
-    // count_tokens 只接受與提示內容有關的欄位
+    // Info: (20261219 - Luphia) count_tokens 只接受與提示內容有關的欄位
     const { model, messages, system, tools, tool_choice, thinking } = parsed.prepared.body;
     const body = Object.fromEntries(Object.entries({ model, messages, system, tools, tool_choice, thinking }).filter(([, v]) => v !== undefined));
     let res: Response;

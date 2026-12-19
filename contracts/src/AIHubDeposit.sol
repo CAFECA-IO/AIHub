@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-/// @title AIHub 入金合約
-/// @notice 以 BorgChain 的原生幣 BOLT 儲值 AIHub 額度（docs/PLAN.md 第 7 節）。
+/// @title Info: (20261219 - Luphia) AIHub 入金合約
+/// @notice Info: (20261219 - Luphia) 以 BorgChain 的原生幣 BOLT 儲值 AIHub 額度（docs/PLAN.md 第 7 節）。
 ///
-/// - 付款者呼叫 `deposit(account, minUsdMicro)` 並附上 BOLT。合約依牌價折算成 micro-USD
-///   （1 USD = 1,000,000），在同一筆交易把 BOLT 轉給金庫，並發出 `Deposited`。AIHub 的後端
-///   只依這個事件入帳。
-/// - 合約不持有資金、不可升級，沒有 `receive`：不帶資料的直接轉帳會被拒絕。
-/// - 牌價 `usdMicroPerBolt` 是「1 BOLT 折合多少 micro-USD」，附有效期限，過期後入金一律失敗。
-///   牌價管理者一次只能調整 ±20%，而且兩次調整至少相隔一天；管理者不受這兩項限制。
-/// - 金庫位址的變更要等 48 小時；管理權以兩段式移交。
+/// Info: (20261219 - Luphia) - 付款者呼叫 `deposit(account, minUsdMicro)` 並附上 BOLT。合約依牌價折算成 micro-USD
+/// Info: (20261219 - Luphia)   （1 USD = 1,000,000），在同一筆交易把 BOLT 轉給金庫，並發出 `Deposited`。AIHub 的後端
+/// Info: (20261219 - Luphia)   只依這個事件入帳。
+/// Info: (20261219 - Luphia) - 合約不持有資金、不可升級，沒有 `receive`：不帶資料的直接轉帳會被拒絕。
+/// Info: (20261219 - Luphia) - 牌價 `usdMicroPerBolt` 是「1 BOLT 折合多少 micro-USD」，附有效期限，過期後入金一律失敗。
+/// Info: (20261219 - Luphia)   牌價管理者一次只能調整 ±20%，而且兩次調整至少相隔一天；管理者不受這兩項限制。
+/// Info: (20261219 - Luphia) - 金庫位址的變更要等 48 小時；管理權以兩段式移交。
 contract AIHubDeposit {
     /// 變更金庫位址，提出後要等這麼久才能生效。
     uint256 public constant TREASURY_DELAY = 48 hours;

@@ -1,4 +1,4 @@
-/** 與真的 locutusd 互通：假的 OpenAI 後端 + 這裡的集線器。用法：pnpm --filter @aihub/gateway exec tsx scripts/locutus-interop.ts <locutusd 執行檔>（Borg：cargo build --release -p borg-locutus --bin locutusd） */
+/** Info: (20261219 - Luphia) 與真的 locutusd 互通：假的 OpenAI 後端 + 這裡的集線器。用法：pnpm --filter @aihub/gateway exec tsx scripts/locutus-interop.ts <locutusd 執行檔>（Borg：cargo build --release -p borg-locutus --bin locutusd） */
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -12,7 +12,7 @@ const bin = process.argv[2]!;
 const address = testNode(HARDHAT1).address;
 const seen: string[] = [];
 let aborted = 0;
-// 假後端：模型名稱是 backend-name；串流把一個中文字切在兩次寫入之間
+// Info: (20261219 - Luphia) 假後端：模型名稱是 backend-name；串流把一個中文字切在兩次寫入之間
 const backend = createServer(async (req, res) => {
   let raw = "";
   for await (const c of req) raw += c;
@@ -29,7 +29,7 @@ const backend = createServer(async (req, res) => {
   res.writeHead(200, { "content-type": "text/event-stream" });
   req.socket.on("close", () => { if (!res.writableEnded) aborted++; });
   const bytes = Buffer.from('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n');
-  const cut = bytes.indexOf(Buffer.from("好")) + 1; // 切在「好」的中間
+  const cut = bytes.indexOf(Buffer.from("好")) + 1; // Info: (20261219 - Luphia) 切在「好」的中間
   res.write(bytes.subarray(0, cut));
   await new Promise((r) => setTimeout(r, 50));
   res.write(bytes.subarray(cut));

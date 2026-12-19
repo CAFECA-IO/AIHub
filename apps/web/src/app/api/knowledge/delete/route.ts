@@ -5,7 +5,7 @@ import { getSession } from "@/server/session";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** 刪除自己的知識經驗：{id} 刪一筆，{all: true} 刪全部。刪除後無法復原。 */
+/** Info: (20261219 - Luphia) 刪除自己的知識經驗：{id} 刪一筆，{all: true} 刪全部。刪除後無法復原。 */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;

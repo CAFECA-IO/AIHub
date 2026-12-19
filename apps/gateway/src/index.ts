@@ -24,14 +24,14 @@ if (process.env.RUN_MIGRATIONS === "1") {
 
 const { db, ping, close } = createDb(databaseUrl);
 
-// 上游金鑰：後臺設定的存在資料庫（以 AIHUB_SECRET_KEY 加密）；Anthropic 另可沿用環境變數 ANTHROPIC_API_KEY
+// Info: (20261219 - Luphia) 上游金鑰：後臺設定的存在資料庫（以 AIHUB_SECRET_KEY 加密）；Anthropic 另可沿用環境變數 ANTHROPIC_API_KEY
 const catalog = createCatalog({
   load: () => loadCatalog(db),
   decrypt: (cipher, providerId) => decryptSecret(cipher, parseSecretKey(process.env.AIHUB_SECRET_KEY), providerId),
   env: { anthropic: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, baseUrl: process.env.ANTHROPIC_BASE_URL || undefined } },
 });
 
-// 代理以自己的金鑰開帳號：登入訊息綁定對外網址；nonce 以主金鑰導出的金鑰簽出
+// Info: (20261219 - Luphia) 代理以自己的金鑰開帳號：登入訊息綁定對外網址；nonce 以主金鑰導出的金鑰簽出
 const publicOrigin = new URL(process.env.AIHUB_PUBLIC_ORIGIN || "https://aihub.caloud.tw");
 const borgchain = borgchainConfig(process.env);
 let nonceKey: Buffer | null = null;
@@ -40,16 +40,16 @@ try {
 } catch {
   console.warn("AIHUB_SECRET_KEY is not usable: agent sign-in (/v1/auth/*) is disabled");
 }
-// 交易收據只在查詢入金狀態時讀；依合約位址重用同一個用戶端
+// Info: (20261219 - Luphia) 交易收據只在查詢入金狀態時讀；依合約位址重用同一個用戶端
 let receiptSource: RpcDepositSource | null = null;
 const depositSource = (contract: string) => {
   if (receiptSource?.contract.toLowerCase() !== contract.toLowerCase()) receiptSource = new RpcDepositSource(borgchain.rpcUrl, contract);
   return receiptSource;
 };
 
-// Locutus 集線器：節點（Borg 的 locutusd）以 WebSocket 連到 /locutus/link，只接受後臺登錄的地址。
-// 這個路徑不經 web 轉發，只有同一個專案內的服務連得到。節點只簽給它設定的集線器名稱，
-// 所以 LOCUTUS_HUB_NAME 要和節點的 [platform] hub 一致（預設是對外網址的主機名稱）。
+// Info: (20261219 - Luphia) Locutus 集線器：節點（Borg 的 locutusd）以 WebSocket 連到 /locutus/link，只接受後臺登錄的地址。
+// Info: (20261219 - Luphia) 這個路徑不經 web 轉發，只有同一個專案內的服務連得到。節點只簽給它設定的集線器名稱，
+// Info: (20261219 - Luphia) 所以 LOCUTUS_HUB_NAME 要和節點的 [platform] hub 一致（預設是對外網址的主機名稱）。
 const locutusHub = new LocutusHub({
   name: process.env.LOCUTUS_HUB_NAME || publicOrigin.hostname,
   findNode: async (address) => {
@@ -58,14 +58,14 @@ const locutusHub = new LocutusHub({
   },
   onLinked: (address, agent) => touchLocutusNode(db, address, agent),
   saveReceipt: (r) => insertLocutusReceipt(db, r),
-  // 只有節點與計量資料，不含請求與回應內容
+  // Info: (20261219 - Luphia) 只有節點與計量資料，不含請求與回應內容
   log: (e) => console.log(JSON.stringify(e)),
 });
 let internalToken: string | null = null;
 try {
   internalToken = gatewayInternalToken(process.env.AIHUB_SECRET_KEY);
 } catch {
-  // 主金鑰不可用：後臺的 Locutus 節點頁讀不到連線狀態（下面另有警告）
+  // Info: (20261219 - Luphia) 主金鑰不可用：後臺的 Locutus 節點頁讀不到連線狀態（下面另有警告）
 }
 
 const app = createApp({
@@ -74,7 +74,7 @@ const app = createApp({
   enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1",
   findApiKey: (hash) => findActiveApiKey(db, hash),
   onApiKeyUsed: (key) => void touchApiKey(db, key.id, Boolean(key.internal)).catch((e) => console.error("touchApiKey failed", e)),
-  // 內部金鑰：本月剩餘預算（不限時為 null）；使用者金鑰：帳號餘額
+  // Info: (20261219 - Luphia) 內部金鑰：本月剩餘預算（不限時為 null）；使用者金鑰：帳號餘額
   getBalanceMicro: async (key) => {
     if (!key.internal) return getBalanceMicro(db, key.account);
     if (key.internal.budgetMicro === null) return null;
@@ -98,7 +98,7 @@ const app = createApp({
   },
   chat: {
     catalog,
-    // 知識經驗：內容 gzip 後以 AES-256-GCM 加密（金鑰由主金鑰導出），單筆超過 8 MB 不保存
+    // Info: (20261219 - Luphia) 知識經驗：內容 gzip 後以 AES-256-GCM 加密（金鑰由主金鑰導出），單筆超過 8 MB 不保存
     saveKnowledge: async (e) => {
       const id = randomUUID();
       const key = knowledgeKey(process.env.AIHUB_SECRET_KEY);
@@ -124,7 +124,7 @@ const app = createApp({
     locutus: (r) => locutusHub.dispatch(r),
     begin: (r) => beginRequest(db, r),
     finish: (f) => finishRequest(db, f),
-    // 每個請求一行 JSON；只有計量資料，不含請求與回應內容
+    // Info: (20261219 - Luphia) 每個請求一行 JSON；只有計量資料，不含請求與回應內容
     log: (entry) => console.log(JSON.stringify({ event: "chat_completion", ...entry })),
   },
 });
@@ -138,18 +138,18 @@ try {
   console.warn(`AIHUB_SECRET_KEY is not usable (${(e as Error).message}): upstream keys saved in the admin console cannot be used`);
 }
 
-// 回收孤兒請求：時限比單次上游呼叫的時限多 10 分鐘，確保不會回收到仍在進行的請求
+// Info: (20261219 - Luphia) 回收孤兒請求：時限比單次上游呼叫的時限多 10 分鐘，確保不會回收到仍在進行的請求
 const ORPHAN_MINUTES = UPSTREAM_TIMEOUT_MS / 60_000 + 10;
 const reconcile = () =>
   reconcileOrphanRequests(db, ORPHAN_MINUTES)
     .then((n) => n > 0 && console.warn(`reconciled ${n} orphan request(s)`))
     .catch((e) => console.error("reconcile failed", e));
-// 優惠點數到期處理：把到期未用完的點數寫成失效分錄（到期後就已不能使用，這裡只是補上帳本）
+// Info: (20261219 - Luphia) 優惠點數到期處理：把到期未用完的點數寫成失效分錄（到期後就已不能使用，這裡只是補上帳本）
 const expire = () =>
   expireCouponGrants(db)
     .then((n) => n > 0 && console.log(`expired ${n} coupon grant(s)`))
     .catch((e) => console.error("coupon expiry failed", e));
-// 月費方案：到期續扣、失效標記、失效滿一年的知識經驗刪除
+// Info: (20261219 - Luphia) 月費方案：到期續扣、失效標記、失效滿一年的知識經驗刪除
 const plans = () =>
   runPlanJobs(db)
     .then((r) => (r.renewed || r.pastDue || r.lapsed || r.purged) && console.log(JSON.stringify({ event: "plan_jobs", ...r })))

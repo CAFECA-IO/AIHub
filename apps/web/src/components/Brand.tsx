@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-/** 標誌的簡化版（與網站圖示相同）：深藍的部分跟著文字顏色，深色模式下自動變亮 */
+/** Info: (20261219 - Luphia) 標誌的簡化版（與網站圖示相同）：深藍的部分跟著文字顏色，深色模式下自動變亮 */
 export function BrandMark({ size = 22 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="shrink-0">
@@ -12,7 +12,7 @@ export function BrandMark({ size = 22 }: { size?: number }) {
   );
 }
 
-/** 標誌與字標；cluster 不是主網時在旁邊標示，提醒這是測試環境 */
+/** Info: (20261219 - Luphia) 標誌與字標；cluster 不是主網時在旁邊標示，提醒這是測試環境 */
 export function Brand({ cluster, href = "/" }: { cluster?: string | null; href?: string }) {
   return (
     <Link href={href} aria-label="AIHub 首頁" className="flex items-center gap-2 text-[18px] font-extrabold tracking-[.01em] text-ink hover:no-underline">

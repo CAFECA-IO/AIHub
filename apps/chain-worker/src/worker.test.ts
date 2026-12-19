@@ -7,10 +7,10 @@ const CONTRACT = "0x00000000000000000000000000000000000000Aa" as const;
 const USER = "0x64fdac51a74bec427e3024f8bd6cab20d3a37418" as const;
 const PAYER = "0x00000000000000000000000000000000000000d1" as const;
 const BOLT = 10n ** 18n;
-/** 1 BOLT = 0.1 USD */
+/** Info: (20261219 - Luphia) 1 BOLT = 0.1 USD */
 const RATE = 100_000n;
 
-/** 記憶體內的假鏈：區塊雜湊由「創世代號:高度」決定，換創世或重組時雜湊跟著變 */
+/** Info: (20261219 - Luphia) 記憶體內的假鏈：區塊雜湊由「創世代號:高度」決定，換創世或重組時雜湊跟著變 */
 class FakeChain implements DepositSource {
   readonly contract = CONTRACT;
   id = 28222;
@@ -18,7 +18,7 @@ class FakeChain implements DepositSource {
   head = 0n;
   finalizedAt = 0n;
   events: DepositEvent[] = [];
-  /** 個別區塊的雜湊覆寫，用來模擬重組 */
+  /** Info: (20261219 - Luphia) 個別區塊的雜湊覆寫，用來模擬重組 */
   overrides = new Map<bigint, string>();
   cfg: DepositContractConfig = { admin: PAYER, treasury: PAYER, rateSetter: PAYER, usdMicroPerBolt: RATE, rateValidUntil: 2_000_000_000n, minDepositUsdMicro: 100_000_000n, paused: false, seq: 0n };
   failConfig = false;
@@ -28,7 +28,7 @@ class FakeChain implements DepositSource {
   hashOf(n: bigint) {
     return (this.overrides.get(n) ?? `0x${this.era}${n.toString(16).padStart(8, "0")}`) as `0x${string}`;
   }
-  /** 在指定區塊加一筆入金（預設 1000 BOLT = 100 USD） */
+  /** Info: (20261219 - Luphia) 在指定區塊加一筆入金（預設 1000 BOLT = 100 USD） */
   deposit(block: bigint, o: { bolt?: bigint; seq?: bigint; logIndex?: number; usdMicro?: bigint; account?: `0x${string}` } = {}): DepositEvent {
     const amountWei = (o.bolt ?? 1000n) * BOLT;
     const seq = o.seq ?? this.nextSeq;
@@ -214,7 +214,7 @@ describe("停止入帳", () => {
     expect(await w.tick()).toBe(0);
     expect(haltedReason()).toContain("區塊 150 的雜湊");
     expect(store.credited).toHaveLength(1);
-    // 之後每一輪都維持停止
+    // Info: (20261219 - Luphia) 之後每一輪都維持停止
     expect(await w.tick()).toBe(0);
     expect(haltedReason()).not.toBeNull();
   });
@@ -223,7 +223,7 @@ describe("停止入帳", () => {
     chain.deposit(120n);
     await make().tick();
 
-    // 鏈換了創世，合約以同一個位址重新部署在區塊 5，並有新的入金
+    // Info: (20261219 - Luphia) 鏈換了創世，合約以同一個位址重新部署在區塊 5，並有新的入金
     chain.era = "b";
     chain.events = [];
     chain.head = 20n;

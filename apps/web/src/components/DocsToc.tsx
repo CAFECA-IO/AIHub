@@ -5,10 +5,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 export type TocSection = { id: string; text: string; subs: { id: string; text: string }[] };
 export type TocGroup = { label: string; sections: TocSection[] };
 
-/** 標題距離畫面頂端多少以內算「目前這一節」（手機上要扣掉固定的章節列） */
+/** Info: (20261219 - Luphia) 標題距離畫面頂端多少以內算「目前這一節」（手機上要扣掉固定的章節列） */
 const ACTIVE_OFFSET = 96;
 
-/** 捲動時找出目前所在的章節與子章節 */
+/** Info: (20261219 - Luphia) 捲動時找出目前所在的章節與子章節 */
 function useActive(groups: TocGroup[]) {
   const [active, setActive] = useState<{ sec: string | null; sub: string | null }>({ sec: null, sub: null });
   useEffect(() => {
@@ -22,7 +22,7 @@ function useActive(groups: TocGroup[]) {
         if (o.el!.getBoundingClientRect().top > ACTIVE_OFFSET) break;
         cur = { sec: o.sec, sub: o.sub };
       }
-      // 捲到底時最後幾節的標題到不了頂端，改標最後一節
+      // Info: (20261219 - Luphia) 捲到底時最後幾節的標題到不了頂端，改標最後一節
       if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2 && els.length) {
         const last = els[els.length - 1]!;
         cur = { sec: last.sec, sub: last.sub };
@@ -104,7 +104,7 @@ function TocList({ groups, active, query, onPick }: { groups: TocGroup[]; active
 }
 
 /**
- * API 文件的目錄。寬螢幕：左側固定欄，分組列出章節，捲動時標出目前所在的章節並展開它的子章節，可篩選。
+ * Info: (20261219 - Luphia) API 文件的目錄。寬螢幕：左側固定欄，分組列出章節，捲動時標出目前所在的章節並展開它的子章節，可篩選。
  * 窄螢幕：頁首下方固定一條「本頁內容」，點開從底部拉出同一份目錄。
  */
 export function DocsToc({ groups }: { groups: TocGroup[] }) {
@@ -127,7 +127,7 @@ export function DocsToc({ groups }: { groups: TocGroup[] }) {
 
   return (
     <>
-      {/* 寬螢幕：左側固定欄 */}
+      {/* Info: (20261219 - Luphia) 寬螢幕：左側固定欄 */}
       <aside aria-label="文件目錄" className="sticky top-4 hidden max-h-[calc(100dvh-2rem)] flex-col md:flex">
         <div className="pb-2">
           <label htmlFor="toc-q" className="mb-1.5 block text-xs text-mut">
@@ -144,7 +144,7 @@ export function DocsToc({ groups }: { groups: TocGroup[] }) {
         </div>
       </aside>
 
-      {/* 窄螢幕：固定在頂端的章節列 */}
+      {/* Info: (20261219 - Luphia) 窄螢幕：固定在頂端的章節列 */}
       <button
         ref={opener}
         type="button"

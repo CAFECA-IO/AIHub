@@ -2,54 +2,54 @@ import { depositFeeMicro } from "@aihub/billing";
 import { DEPOSIT_SNAPSHOT_KEY, type DepositContractConfig, type DepositSnapshot, type DepositSource, caip2, usdMicroForWei } from "@aihub/borgchain";
 import type { NewDeposit } from "@aihub/db";
 
-/** chain-worker 需要的資料庫操作；測試時以記憶體內的實作取代 */
+/** Info: (20261219 - Luphia) chain-worker 需要的資料庫操作；測試時以記憶體內的實作取代 */
 export interface DepositStore {
   getState(key: string): Promise<string | null>;
   setState(key: string, value: string): Promise<void>;
   deleteState(key: string): Promise<void>;
-  /** 入帳一筆事件；已入帳過則回傳 false */
+  /** Info: (20261219 - Luphia) 入帳一筆事件；已入帳過則回傳 false */
   credit(d: NewDeposit): Promise<boolean>;
 }
 
 export interface WorkerOptions {
-  /** 預期的 chain id；RPC 回報的不同時不入帳 */
+  /** Info: (20261219 - Luphia) 預期的 chain id；RPC 回報的不同時不入帳 */
   chainId: number;
-  /** 入金合約部署所在的區塊；從這裡開始讀事件 */
+  /** Info: (20261219 - Luphia) 入金合約部署所在的區塊；從這裡開始讀事件 */
   startBlock: bigint;
-  /** mainnet 以外的值會在主控台標示為測試環境 */
+  /** Info: (20261219 - Luphia) mainnet 以外的值會在主控台標示為測試環境 */
   network: string;
-  /** 顯示給使用者與代理的公開 RPC */
+  /** Info: (20261219 - Luphia) 顯示給使用者與代理的公開 RPC */
   publicRpcUrl: string;
   explorerUrl: string | null;
-  /** 一次 eth_getLogs 涵蓋的區塊數（BorgChain 的公開 RPC 上限是 10,000） */
+  /** Info: (20261219 - Luphia) 一次 eth_getLogs 涵蓋的區塊數（BorgChain 的公開 RPC 上限是 10,000） */
   chunkBlocks?: bigint;
-  /** 一輪最多處理幾段，避免落後很多時一輪跑太久 */
+  /** Info: (20261219 - Luphia) 一輪最多處理幾段，避免落後很多時一輪跑太久 */
   maxChunksPerTick?: number;
-  /** 牌價剩下不到這麼多秒就記錄提醒 */
+  /** Info: (20261219 - Luphia) 牌價剩下不到這麼多秒就記錄提醒 */
   rateWarnSeconds?: bigint;
   now?: () => number;
   log?: (event: string, data?: Record<string, unknown>) => void;
 }
 
-/** 讀取進度：已處理到哪個區塊、該區塊的雜湊，以及最後一筆入金的序號 */
+/** Info: (20261219 - Luphia) 讀取進度：已處理到哪個區塊、該區塊的雜湊，以及最後一筆入金的序號 */
 interface Cursor {
-  /** 設定的起始區塊；改了代表管理者重新指定，進度重來 */
+  /** Info: (20261219 - Luphia) 設定的起始區塊；改了代表管理者重新指定，進度重來 */
   startBlock: string;
-  /** 創世區塊的雜湊；變了代表鏈換了創世 */
+  /** Info: (20261219 - Luphia) 創世區塊的雜湊；變了代表鏈換了創世 */
   genesis: string;
-  /** 已處理到的區塊高度；-1 表示還沒處理任何區塊 */
+  /** Info: (20261219 - Luphia) 已處理到的區塊高度；-1 表示還沒處理任何區塊 */
   block: string;
   hash: string | null;
   seq: string;
 }
 
-/** 入帳必須停止的情況：鏈與預期不符，繼續處理可能記錯帳。原因會顯示在後臺。 */
+/** Info: (20261219 - Luphia) 入帳必須停止的情況：鏈與預期不符，繼續處理可能記錯帳。原因會顯示在後臺。 */
 export class Halt extends Error {}
 
 const defaultLog = (event: string, data: Record<string, unknown> = {}) => console.log(JSON.stringify({ event, ...data }, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
 
 /**
- * 讀取入金合約的 `Deposited` 事件並入帳。只讀鏈、不送交易、不持有金鑰。
+ * Info: (20261219 - Luphia) 讀取入金合約的 `Deposited` 事件並入帳。只讀鏈、不送交易、不持有金鑰。
  *
  * - 只處理已定案的區塊，依區塊高度分段讀取。
  * - 每段處理完才前進游標；入帳以（鏈, 合約, 交易雜湊, log 位置）去重，中途中斷後重跑不會重複。
@@ -64,7 +64,7 @@ export class DepositWorker {
   private readonly log: (event: string, data?: Record<string, unknown>) => void;
   private readonly cursorKey: string;
   private lastRateWarn = 0;
-  /** 這一輪到目前為止新入帳的筆數；中途停止時已入帳的仍要算進去 */
+  /** Info: (20261219 - Luphia) 這一輪到目前為止新入帳的筆數；中途停止時已入帳的仍要算進去 */
   private credited = 0;
 
   constructor(
@@ -80,7 +80,7 @@ export class DepositWorker {
     this.cursorKey = `bolt_deposit_cursor:${opts.chainId}:${source.contract.toLowerCase()}`;
   }
 
-  /** 跑一輪：更新設定快照、入帳已定案的事件。回傳新入帳的筆數。失敗只記錄，下一輪再試。 */
+  /** Info: (20261219 - Luphia) 跑一輪：更新設定快照、入帳已定案的事件。回傳新入帳的筆數。失敗只記錄，下一輪再試。 */
   async tick(): Promise<number> {
     let cfg: DepositContractConfig;
     try {
@@ -88,7 +88,7 @@ export class DepositWorker {
       if (chainId !== this.opts.chainId) throw new Halt(`RPC 回報的 chain id 是 ${chainId}，設定的是 ${this.opts.chainId}`);
       cfg = await this.source.config();
     } catch (e) {
-      // 讀不到合約（RPC 連不上、位址上沒有合約、連到別條鏈）：撤掉快照，主控台顯示「儲值功能尚未開放」
+      // Info: (20261219 - Luphia) 讀不到合約（RPC 連不上、位址上沒有合約、連到別條鏈）：撤掉快照，主控台顯示「儲值功能尚未開放」
       this.log("deposit_unavailable", { error: String(e) });
       await this.store.deleteState(DEPOSIT_SNAPSHOT_KEY).catch(() => {});
       return 0;
@@ -140,7 +140,7 @@ export class DepositWorker {
     const nowSec = BigInt(Math.floor(this.now() / 1000));
     const left = cfg.rateValidUntil - nowSec;
     if (left > this.warnSeconds) return;
-    // 每小時最多記一次
+    // Info: (20261219 - Luphia) 每小時最多記一次
     if (this.now() - this.lastRateWarn < 3600_000) return;
     this.lastRateWarn = this.now();
     if (cfg.usdMicroPerBolt === 0n) this.log("rate_not_set", {});
@@ -148,7 +148,7 @@ export class DepositWorker {
     else this.log("rate_expiring", { validUntil: cfg.rateValidUntil, secondsLeft: left });
   }
 
-  /** 回傳處理到的區塊高度 */
+  /** Info: (20261219 - Luphia) 回傳處理到的區塊高度 */
   private async creditFinalized(): Promise<string> {
     const { startBlock } = this.opts;
     const genesis = await this.source.blockHash(0n);

@@ -12,7 +12,7 @@ import { loadFinance, PERIODS, sumRows, type Period } from "@/server/finance";
 
 export const metadata: Metadata = { title: "成本與收入" };
 
-// 四捨五入到分之後為 0 的金額不加負號，避免出現「−$0.00」
+// Info: (20261219 - Luphia) 四捨五入到分之後為 0 的金額不加負號，避免出現「−$0.00」
 const neg = (micro: bigint) => (micro < 5_000n ? usd(0n, 2) : `−${usd(micro, 2)}`);
 const signed = (micro: bigint) => (micro <= -5_000n ? `−${usd(-micro, 2)}` : usd(micro < 0n ? 0n : micro, 2));
 const pct = (v: number | null) => (v === null ? "—" : `${v.toFixed(1)}%`);
@@ -29,7 +29,7 @@ export default async function AdminFinance({ searchParams }: { searchParams: Pro
   const pending = estimates.find((e) => e.status === "pending") ?? null;
   const history = estimates.filter((e) => e.status !== "pending");
 
-  // 內部服務成本：每把金鑰一欄
+  // Info: (20261219 - Luphia) 內部服務成本：每把金鑰一欄
   const keys = [...new Map(internal.map((i) => [i.keyId, i.name])).entries()];
   const internalOf = (m: string, id: string) => internal.find((i) => i.month === m && i.keyId === id)?.costMicro ?? 0n;
 

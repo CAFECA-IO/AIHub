@@ -8,7 +8,7 @@ import { NONCE_COOKIE, cookieOptions } from "@/server/session";
 
 const NONCE_TTL_SECONDS = 5 * 60;
 
-/** 發出一次性 nonce：存入資料庫，並以 httpOnly cookie 綁定這個瀏覽器 */
+/** Info: (20261219 - Luphia) 發出一次性 nonce：存入資料庫，並以 httpOnly cookie 綁定這個瀏覽器 */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;

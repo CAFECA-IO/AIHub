@@ -7,7 +7,7 @@ import { LOCUTUS_MAX_OUTPUT_TOKENS, SYNCABLE_MODEL_ID, hubStatus } from "@/serve
 const FREE = [{ minPromptTokens: 0, input: "0", output: "0", cacheRead: "0", cacheWrite5m: "0", cacheWrite1h: "0" }];
 
 /**
- * 同步模型：把目前連線的節點宣告的模型建立為 locutus/<id>（預設未開放、價格 0）。
+ * Info: (20261219 - Luphia) 同步模型：把目前連線的節點宣告的模型建立為 locutus/<id>（預設未開放、價格 0）。
  * 已經存在的模型不會被修改；節點不再供應的模型也不會被刪除（管理者自己關閉）。
  */
 export async function POST(req: Request) {
@@ -40,7 +40,7 @@ export async function POST(req: Request) {
       maxOutputTokens: m.context ? Math.min(LOCUTUS_MAX_OUTPUT_TOKENS, m.context) : LOCUTUS_MAX_OUTPUT_TOKENS,
       prices: FREE,
       note: `由節點「${m.node}」的宣告同步${m.vision ? "；可看圖" : ""}；模型 sha256 ${m.sha256.slice(0, 16)}…`.slice(0, 300),
-      // 會輸出思考內容；其餘能力（工具呼叫、json_schema）先用預設值，實測後在「供應商與模型」調整
+      // Info: (20261219 - Luphia) 會輸出思考內容；其餘能力（工具呼叫、json_schema）先用預設值，實測後在「供應商與模型」調整
       capabilities: { reasoning: true },
     });
     (made ? created : existing).push(`locutus/${id}`);

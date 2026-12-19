@@ -1,5 +1,5 @@
 /**
- * Sign in with CAFECA 的伺服器端驗證。
+ * Info: (20261219 - Luphia) Sign in with CAFECA 的伺服器端驗證。
  * 協定與驗證步驟依 CAFECA-IO/cafeca 的 README §4 與 app/src/lib/signin.ts；
  * AIHub 額外要求「必須是本人的身分帳戶」，不接受 AI 子錢包（支出通道帳戶）。
  */
@@ -15,9 +15,9 @@ export interface SignInMessage {
   issuedAt: number;
   expiresAt: number;
   statement: string;
-  /** 使用者同意提供的 claims，排序後以逗號分隔 */
+  /** Info: (20261219 - Luphia) 使用者同意提供的 claims，排序後以逗號分隔 */
   claims: string;
-  /** 簽章通道；AIHub 不要求通道，必須是空字串 */
+  /** Info: (20261219 - Luphia) 簽章通道；AIHub 不要求通道，必須是空字串 */
   channel: string;
 }
 
@@ -45,7 +45,7 @@ export const SIGNIN_TYPES = {
   ],
 } as const;
 
-/** EIP-712 雜湊：domain 綁定鏈與使用者自己的身分合約 */
+/** Info: (20261219 - Luphia) EIP-712 雜湊：domain 綁定鏈與使用者自己的身分合約 */
 export function signInHash(account: Address, chainId: number, m: SignInMessage): Hex {
   return hashTypedData({
     domain: { name: "CAFECA Sign-In", version: "1", chainId, verifyingContract: account },
@@ -74,28 +74,28 @@ export type ReadContract = (p: {
 }) => Promise<unknown>;
 
 export interface VerifyOptions {
-  /** AIHub 的 origin，必須與簽署訊息中的 domain 完全相同 */
+  /** Info: (20261219 - Luphia) AIHub 的 origin，必須與簽署訊息中的 domain 完全相同 */
   domain: string;
-  /** 後端發出、尚未使用過的 nonce */
+  /** Info: (20261219 - Luphia) 後端發出、尚未使用過的 nonce */
   nonce: string;
   chainId: number;
-  /** KeyringValidator：本人的 Passkey／實體卡簽章都經由它驗證 */
+  /** Info: (20261219 - Luphia) KeyringValidator：本人的 Passkey／實體卡簽章都經由它驗證 */
   keyring: Address;
   recovery?: Address;
-  /** 有提供時加查 ChannelManager.parentOf(account) 必須為零位址 */
+  /** Info: (20261219 - Luphia) 有提供時加查 ChannelManager.parentOf(account) 必須為零位址 */
   channelManager?: Address;
   readContract: ReadContract;
-  /** 向 CAFECA 查詢帳戶目前的代稱；失敗或沒有時回傳 null */
+  /** Info: (20261219 - Luphia) 向 CAFECA 查詢帳戶目前的代稱；失敗或沒有時回傳 null */
   lookupHandle?: (account: Address) => Promise<string | null>;
-  /** 現在時間（Unix 秒），測試用 */
+  /** Info: (20261219 - Luphia) 現在時間（Unix 秒），測試用 */
   now?: number;
 }
 
 export interface VerifiedSignIn {
-  /** 身分合約地址，一律小寫；AIHub 的使用者主鍵 */
+  /** Info: (20261219 - Luphia) 身分合約地址，一律小寫；AIHub 的使用者主鍵 */
   account: Address;
   handle: string | null;
-  /** 身分正在恢復中：應暫停建立 API Key 等敏感操作 */
+  /** Info: (20261219 - Luphia) 身分正在恢復中：應暫停建立 API Key 等敏感操作 */
   recoveryPending: boolean;
 }
 
@@ -135,7 +135,7 @@ export async function verifyCafecaSignIn(res: SignInResponse, o: VerifyOptions):
   if (!Number.isSafeInteger(m.issuedAt) || !Number.isSafeInteger(m.expiresAt)) fail("invalid_response", "登入時間格式錯誤");
   if (now > m.expiresAt) fail("expired", "登入已過期");
   if (m.issuedAt > now + 60) fail("expired", "登入時間不合理");
-  // AIHub 不要求簽章通道；帶了通道的回應不是我們發出的請求
+  // Info: (20261219 - Luphia) AIHub 不要求簽章通道；帶了通道的回應不是我們發出的請求
   if ((m.channel ?? "") !== "") fail("invalid_response", "未預期的簽章通道");
 
   const hash = signInHash(res.account, res.chainId, m);
@@ -144,18 +144,18 @@ export async function verifyCafecaSignIn(res: SignInResponse, o: VerifyOptions):
     .catch(() => "0x");
   if (magic !== MAGIC_1271) fail("bad_signature", "簽章驗證失敗");
 
-  // ── 排除 AI 子錢包 ──
-  // AI 子錢包（支出通道帳戶）也能產生有效的 ERC-1271 簽章，但它由 ChannelValidator 驗證、
-  // 沒有安裝 KeyringValidator。三道檢查任一不過就拒絕：
-  // 1. 簽章前 20 bytes 的 validator 必須是 KeyringValidator
+  // Info: (20261219 - Luphia) ── 排除 AI 子錢包 ──
+  // Info: (20261219 - Luphia) AI 子錢包（支出通道帳戶）也能產生有效的 ERC-1271 簽章，但它由 ChannelValidator 驗證、
+  // Info: (20261219 - Luphia) 沒有安裝 KeyringValidator。三道檢查任一不過就拒絕：
+  // Info: (20261219 - Luphia) 1. 簽章前 20 bytes 的 validator 必須是 KeyringValidator
   const validator = res.signature.slice(0, 42).toLowerCase();
   if (validator !== o.keyring.toLowerCase()) fail("sub_wallet_not_allowed", "只接受以 Passkey 或 CAFECA 卡簽署的本人登入");
-  // 2. 帳戶必須安裝 KeyringValidator（ERC-7579 module type 1 = validator）；不依賴簽章格式
+  // Info: (20261219 - Luphia) 2. 帳戶必須安裝 KeyringValidator（ERC-7579 module type 1 = validator）；不依賴簽章格式
   const hasKeyring = await o
     .readContract({ address: res.account, abi: ABI.isModuleInstalled, functionName: "isModuleInstalled", args: [1n, o.keyring, "0x"] })
     .catch(() => false);
   if (hasKeyring !== true) fail("sub_wallet_not_allowed", "這個帳戶不是 CAFECA 身分帳戶");
-  // 3. 有 ChannelManager 位址時，確認它不是任何人的通道帳戶
+  // Info: (20261219 - Luphia) 3. 有 ChannelManager 位址時，確認它不是任何人的通道帳戶
   if (o.channelManager) {
     const parent = await o.readContract({ address: o.channelManager, abi: ABI.parentOf, functionName: "parentOf", args: [res.account] });
     if (typeof parent !== "string" || parent.toLowerCase() !== ZERO_ADDRESS) fail("sub_wallet_not_allowed", "AI 子錢包不可登入 AIHub");
@@ -172,7 +172,7 @@ export async function verifyCafecaSignIn(res: SignInResponse, o: VerifyOptions):
   return { account: res.account.toLowerCase() as Address, handle, recoveryPending };
 }
 
-// ───────────────────────── 連線到 CAFECA ─────────────────────────
+// Info: (20261219 - Luphia) ───────────────────────── 連線到 CAFECA ─────────────────────────
 
 export interface CafecaConfiguration {
   issuer: string;
@@ -182,11 +182,11 @@ export interface CafecaConfiguration {
 }
 
 export interface VerifierOptions {
-  /** CAFECA 錢包網址，例如 https://cafeca.io */
+  /** Info: (20261219 - Luphia) CAFECA 錢包網址，例如 https://cafeca.io */
   wallet: string;
-  /** 覆寫 RPC；未提供時使用錢包設定檔公布的公開 RPC */
+  /** Info: (20261219 - Luphia) 覆寫 RPC；未提供時使用錢包設定檔公布的公開 RPC */
   rpcUrl?: string;
-  /** ChannelManager 位址（錢包設定檔目前沒有公布，需另外提供才會加查） */
+  /** Info: (20261219 - Luphia) ChannelManager 位址（錢包設定檔目前沒有公布，需另外提供才會加查） */
   channelManager?: Address;
 }
 
@@ -203,7 +203,7 @@ export function createCafecaVerifier(opts: VerifierOptions) {
         return c;
       })
       .catch((e) => {
-        cfg = null; // 下次重試
+        cfg = null; // Info: (20261219 - Luphia) 下次重試
         throw e;
       }));
 

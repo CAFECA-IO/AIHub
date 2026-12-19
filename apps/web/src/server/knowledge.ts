@@ -2,7 +2,7 @@ import { knowledgeKey, openJson } from "@aihub/auth";
 import { knowledgeBatch, type KnowledgeFilter, type KnowledgeOwner } from "@aihub/db";
 import { db } from "./db";
 
-/** 解開列表用的摘要；主金鑰換過而解不開時回傳 null */
+/** Info: (20261219 - Luphia) 解開列表用的摘要；主金鑰換過而解不開時回傳 null */
 export function openPreview(id: string, sealed: Buffer): string | null {
   try {
     return openJson<string>(sealed, knowledgeKey(process.env.AIHUB_SECRET_KEY), `${id}:preview`);
@@ -14,7 +14,7 @@ export function openPreview(id: string, sealed: Buffer): string | null {
 export const RANGES = { all: "全部", "30d": "最近 30 天", month: "本月", lastmonth: "上個月" } as const;
 export type Range = keyof typeof RANGES;
 
-/** 台北時間的月份起點 */
+/** Info: (20261219 - Luphia) 台北時間的月份起點 */
 function monthStartTaipei(offset: number, now = new Date()): Date {
   const t = new Date(now.getTime() + 8 * 3600_000);
   return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + offset, 1) - 8 * 3600_000);
@@ -28,7 +28,7 @@ export function rangeFilter(r: Range): Pick<KnowledgeFilter, "since" | "until"> 
 }
 
 /**
- * 以 JSONL 串流輸出知識經驗，由舊到新。
+ * Info: (20261219 - Luphia) 以 JSONL 串流輸出知識經驗，由舊到新。
  * format=chat：每行就是一筆紀錄（可直接用於微調）；format=meta：另含 id、token 數與金鑰。
  * 解不開的紀錄（主金鑰換過）以一行 {"error": ...} 標示，不中斷下載。
  */

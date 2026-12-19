@@ -5,7 +5,7 @@ import { db } from "@/server/db";
 import { jsonError, requireSameOrigin } from "@/server/http";
 import { optionalUsd } from "@/server/money";
 
-/** 建立內部服務金鑰。完整金鑰只在這個回應出現一次。 */
+/** Info: (20261219 - Luphia) 建立內部服務金鑰。完整金鑰只在這個回應出現一次。 */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;

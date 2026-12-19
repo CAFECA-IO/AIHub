@@ -6,7 +6,7 @@ import { contractAdmin, deployedContract, saveDeployedContract } from "@/server/
 import { jsonError, requireSameOrigin } from "@/server/http";
 
 export const dynamic = "force-dynamic";
-// 部署要等兩筆交易上鏈
+// Info: (20261219 - Luphia) 部署要等兩筆交易上鏈
 export const maxDuration = 300;
 
 const ZERO = "0x0000000000000000000000000000000000000000";
@@ -29,7 +29,7 @@ function stateJson(s: ContractState) {
   };
 }
 
-/** 系統金鑰、鏈與入金合約的即時狀態（直接讀鏈） */
+/** Info: (20261219 - Luphia) 系統金鑰、鏈與入金合約的即時狀態（直接讀鏈） */
 export async function GET() {
   const s = await requireAdminApi();
   if (s instanceof Response) return s;
@@ -74,7 +74,7 @@ export async function GET() {
 
 type Body = { action?: unknown; rateUsd?: unknown; address?: unknown; replace?: unknown };
 
-/** 以系統金鑰對入金合約送出管理交易 */
+/** Info: (20261219 - Luphia) 以系統金鑰對入金合約送出管理交易 */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;
@@ -110,7 +110,7 @@ export async function POST(req: Request) {
     const deployed = await deployedContract();
     if (!deployed) return jsonError(409, "not_deployed", "還沒有部署入金合約");
     const c = deployed.address;
-    // 只回傳交易雜湊（SentTx 的區塊高度是 bigint，不能直接轉 JSON）
+    // Info: (20261219 - Luphia) 只回傳交易雜湊（SentTx 的區塊高度是 bigint，不能直接轉 JSON）
     let tx: { hash: string; amountBolt?: string; to?: string };
     const h = (t: { hash: string }) => ({ hash: t.hash });
     switch (action) {

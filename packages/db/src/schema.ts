@@ -18,13 +18,13 @@ import {
 } from "drizzle-orm/pg-core";
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
-/** 金額一律為 micro-USD 整數 */
+/** Info: (20261219 - Luphia) 金額一律為 micro-USD 整數 */
 const micro = (name: string) => bigint(name, { mode: "bigint" });
 
-/** 使用者。主鍵是 CAFECA 身分合約地址（小寫 0x…），換裝置或恢復後不變。 */
+/** Info: (20261219 - Luphia) 使用者。主鍵是 CAFECA 身分合約地址（小寫 0x…），換裝置或恢復後不變。 */
 export const users = pgTable("users", {
   account: text("account").primaryKey(),
-  /** CAFECA 代稱，只用於顯示 */
+  /** Info: (20261219 - Luphia) CAFECA 代稱，只用於顯示 */
   handle: text("handle"),
   disabledAt: timestamp("disabled_at", { withTimezone: true }),
   createdAt: createdAt(),
@@ -34,25 +34,25 @@ export const users = pgTable("users", {
 export const sessions = pgTable(
   "sessions",
   {
-    /** session token 的 SHA-256，不存明文 */
+    /** Info: (20261219 - Luphia) session token 的 SHA-256，不存明文 */
     tokenHash: text("token_hash").primaryKey(),
     account: text("account").notNull().references(() => users.account),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    /** 登入當下 CAFECA 身分正在恢復中：這個 session 不可建立 API Key */
+    /** Info: (20261219 - Luphia) 登入當下 CAFECA 身分正在恢復中：這個 session 不可建立 API Key */
     recoveryPending: boolean("recovery_pending").notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [index("sessions_account_idx").on(t.account)],
 );
 
-/** 登入用的一次性 nonce。登入時以 DELETE … RETURNING 取出，保證只能用一次。 */
+/** Info: (20261219 - Luphia) 登入用的一次性 nonce。登入時以 DELETE … RETURNING 取出，保證只能用一次。 */
 export const authNonces = pgTable("auth_nonces", {
   nonce: text("nonce").primaryKey(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });
 
 /**
- * 代理以自己的金鑰登入（SIWE）時已使用過的 nonce，防止同一則簽好的訊息被重送。
+ * Info: (20261219 - Luphia) 代理以自己的金鑰登入（SIWE）時已使用過的 nonce，防止同一則簽好的訊息被重送。
  * nonce 本身由伺服器簽出、不需要先存；到期後的列可以刪除。
  */
 export const usedSignInNonces = pgTable("used_sign_in_nonces", {
@@ -68,11 +68,11 @@ export const apiKeys = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     account: text("account").notNull().references(() => users.account),
     name: text("name").notNull(),
-    /** 金鑰的 SHA-256；明文只在建立時顯示一次 */
+    /** Info: (20261219 - Luphia) 金鑰的 SHA-256；明文只在建立時顯示一次 */
     keyHash: text("key_hash").notNull(),
-    /** 顯示用前綴，例如 sk-aihub-ab12… */
+    /** Info: (20261219 - Luphia) 顯示用前綴，例如 sk-aihub-ab12… */
     keyPrefix: text("key_prefix").notNull(),
-    /** 這把金鑰的累計花費上限；null 表示不限 */
+    /** Info: (20261219 - Luphia) 這把金鑰的累計花費上限；null 表示不限 */
     limitMicro: micro("limit_micro"),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
@@ -82,7 +82,7 @@ export const apiKeys = pgTable(
 );
 
 /**
- * 內部服務金鑰：給公司內部服務使用，不屬於任何使用者、不需儲值，上游成本由平臺負擔。
+ * Info: (20261219 - Luphia) 內部服務金鑰：給公司內部服務使用，不屬於任何使用者、不需儲值，上游成本由平臺負擔。
  * 可設每月預算（以 Asia/Taipei 的月份計），用完後當月的呼叫回 403。停用後不能恢復。
  */
 export const internalKeys = pgTable(
@@ -93,9 +93,9 @@ export const internalKeys = pgTable(
     note: text("note"),
     keyHash: text("key_hash").notNull(),
     keyPrefix: text("key_prefix").notNull(),
-    /** 每月預算；null 表示不限 */
+    /** Info: (20261219 - Luphia) 每月預算；null 表示不限 */
     budgetMicro: micro("budget_micro"),
-    /** 建立者（管理者帳號） */
+    /** Info: (20261219 - Luphia) 建立者（管理者帳號） */
     createdBy: text("created_by").notNull(),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
@@ -104,7 +104,7 @@ export const internalKeys = pgTable(
   (t) => [uniqueIndex("internal_keys_key_hash_uq").on(t.keyHash)],
 );
 
-/** chain-worker 的處理進度與入金合約的設定快照（供主控台顯示，不需要自己連 RPC） */
+/** Info: (20261219 - Luphia) chain-worker 的處理進度與入金合約的設定快照（供主控台顯示，不需要自己連 RPC） */
 export const chainState = pgTable("chain_state", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
@@ -112,7 +112,7 @@ export const chainState = pgTable("chain_state", {
 });
 
 /**
- * 已入帳的鏈上入金，一筆 `Deposited` 事件一列、入帳一次。
+ * Info: (20261219 - Luphia) 已入帳的鏈上入金，一筆 `Deposited` 事件一列、入帳一次。
  * 2026-12-14 起是 BorgChain 入金合約的事件（BOLT）；更早的列是 Solana devnet 的 USDC 測試紀錄。
  */
 export const deposits = pgTable(
@@ -120,26 +120,26 @@ export const deposits = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     account: text("account").notNull().references(() => users.account),
-    /** 入金所在的鏈（CAIP-2）：`eip155:28222` 是 BorgChain 測試網；`solana:devnet` 是舊的 USDC 測試紀錄 */
+    /** Info: (20261219 - Luphia) 入金所在的鏈（CAIP-2）：`eip155:28222` 是 BorgChain 測試網；`solana:devnet` 是舊的 USDC 測試紀錄 */
     chain: text("chain").notNull(),
-    /** 入金合約的位址（小寫）；Solana 版的舊紀錄是代幣的 mint */
+    /** Info: (20261219 - Luphia) 入金合約的位址（小寫）；Solana 版的舊紀錄是代幣的 mint */
     contract: text("contract").notNull(),
-    /** 資產代號：BOLT；舊紀錄是 USDC */
+    /** Info: (20261219 - Luphia) 資產代號：BOLT；舊紀錄是 USDC */
     symbol: text("symbol").notNull(),
-    /** 鏈上收到的數量，以該資產的最小單位計（BOLT 是 wei，18 位小數） */
+    /** Info: (20261219 - Luphia) 鏈上收到的數量，以該資產的最小單位計（BOLT 是 wei，18 位小數） */
     amountRaw: numeric("amount_raw", { precision: 78, scale: 0, mode: "bigint" }).notNull(),
-    /** 折算用的牌價：一個完整單位（1 BOLT）折合多少 micro-USD */
+    /** Info: (20261219 - Luphia) 折算用的牌價：一個完整單位（1 BOLT）折合多少 micro-USD */
     rateMicro: numeric("rate_micro", { precision: 78, scale: 0, mode: "bigint" }).notNull(),
-    /** 付款的地址；舊紀錄沒有 */
+    /** Info: (20261219 - Luphia) 付款的地址；舊紀錄沒有 */
     payer: text("payer"),
-    /** 入金合約的序號（從 1 開始逐筆遞增）；舊紀錄沒有 */
+    /** Info: (20261219 - Luphia) 入金合約的序號（從 1 開始逐筆遞增）；舊紀錄沒有 */
     seq: bigint("seq", { mode: "bigint" }),
-    /** 折算後的金額（內扣手續費前） */
+    /** Info: (20261219 - Luphia) 折算後的金額（內扣手續費前） */
     grossMicro: micro("gross_micro").notNull(),
     feeMicro: micro("fee_micro").notNull(),
     creditMicro: micro("credit_micro").notNull(),
     txHash: text("tx_hash").notNull(),
-    /** 事件在區塊中的 log 位置；舊紀錄是事件在交易中的位置 */
+    /** Info: (20261219 - Luphia) 事件在區塊中的 log 位置；舊紀錄是事件在交易中的位置 */
     logIndex: integer("log_index").notNull(),
     blockNumber: bigint("block_number", { mode: "bigint" }).notNull(),
     createdAt: createdAt(),
@@ -150,17 +150,17 @@ export const deposits = pgTable(
   ],
 );
 
-/** coupon：兌換優惠券得到的點數；coupon_expire：到期未用完而失效的點數（負數）；plan_fee：月費方案的月費（負數） */
+/** Info: (20261219 - Luphia) coupon：兌換優惠券得到的點數；coupon_expire：到期未用完而失效的點數（負數）；plan_fee：月費方案的月費（負數） */
 export const ledgerEntryType = pgEnum("ledger_entry_type", ["deposit", "fee", "reserve", "settle", "adjust", "coupon", "coupon_expire", "plan_fee"]);
 
-/** 只增不改的帳本；餘額 = 某帳號所有分錄 amount_micro 的總和 */
+/** Info: (20261219 - Luphia) 只增不改的帳本；餘額 = 某帳號所有分錄 amount_micro 的總和 */
 export const ledgerEntries = pgTable(
   "ledger_entries",
   {
     id: bigserial("id", { mode: "bigint" }).primaryKey(),
     account: text("account").notNull().references(() => users.account),
     type: ledgerEntryType("type").notNull(),
-    /** 正數增加額度，負數減少額度 */
+    /** Info: (20261219 - Luphia) 正數增加額度，負數減少額度 */
     amountMicro: micro("amount_micro").notNull(),
     depositId: uuid("deposit_id").references(() => deposits.id),
     requestId: uuid("request_id"),
@@ -171,40 +171,40 @@ export const ledgerEntries = pgTable(
 );
 
 /**
- * 每次 API 呼叫的計量紀錄；不保存請求與回應內容。
+ * Info: (20261219 - Luphia) 每次 API 呼叫的計量紀錄；不保存請求與回應內容。
  * status：pending（已預扣、進行中）→ ok／error／aborted（已結算）。
  */
 export const requests = pgTable(
   "requests",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    /** 使用者的請求才有帳號；內部服務金鑰的請求為 null */
+    /** Info: (20261219 - Luphia) 使用者的請求才有帳號；內部服務金鑰的請求為 null */
     account: text("account").references(() => users.account),
     apiKeyId: uuid("api_key_id").references(() => apiKeys.id),
-    /** 內部服務金鑰；有值表示這是內部請求，不扣任何人的額度 */
+    /** Info: (20261219 - Luphia) 內部服務金鑰；有值表示這是內部請求，不扣任何人的額度 */
     internalKeyId: uuid("internal_key_id").references(() => internalKeys.id),
-    /** 對外模型名稱，例如 anthropic/claude-sonnet-5-5（模型目錄見 models 資料表） */
+    /** Info: (20261219 - Luphia) 對外模型名稱，例如 anthropic/claude-sonnet-5-5（模型目錄見 models 資料表） */
     modelId: text("model_id").notNull(),
     provider: text("provider").notNull(),
     status: text("status").notNull(),
     stream: boolean("stream").notNull().default(false),
-    /** 提示 token 總數（含快取讀寫） */
+    /** Info: (20261219 - Luphia) 提示 token 總數（含快取讀寫） */
     promptTokens: integer("prompt_tokens").notNull().default(0),
     completionTokens: integer("completion_tokens").notNull().default(0),
     cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
     cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
-    /** 呼叫前預扣的額度上限 */
+    /** Info: (20261219 - Luphia) 呼叫前預扣的額度上限 */
     reserveMicro: micro("reserve_micro").notNull().default(sql`0`),
-    /** 結算後的實際成本（上游原價） */
+    /** Info: (20261219 - Luphia) 結算後的實際成本（上游原價） */
     costMicro: micro("cost_micro").notNull().default(sql`0`),
-    /** 實際成本中由優惠點數支付的部分（結算時依「先到期先用」分配） */
+    /** Info: (20261219 - Luphia) 實際成本中由優惠點數支付的部分（結算時依「先到期先用」分配） */
     pointsMicro: micro("points_micro").notNull().default(sql`0`),
     latencyMs: integer("latency_ms"),
-    /** 上游回傳的訊息代號，供對帳與除錯 */
+    /** Info: (20261219 - Luphia) 上游回傳的訊息代號，供對帳與除錯 */
     upstreamId: text("upstream_id"),
     errorCode: text("error_code"),
     /**
-     * 模型怎麼結束這次回應（只有完成的請求才有）：stop、length（輸出上限用完）、tool_calls、content_filter，
+     * Info: (20261219 - Luphia) 模型怎麼結束這次回應（只有完成的請求才有）：stop、length（輸出上限用完）、tool_calls、content_filter，
      * 以及 empty（正常結束卻沒有任何文字或工具呼叫）、length_empty（上限被思考用完，沒有輸出任何內容）。
      */
     finishReason: text("finish_reason"),
@@ -215,13 +215,13 @@ export const requests = pgTable(
     index("requests_account_created_idx").on(t.account, t.createdAt),
     index("requests_api_key_idx").on(t.apiKeyId),
     index("requests_pending_idx").on(t.createdAt).where(sql`${t.status} = 'pending'`),
-    // 每筆請求恰好屬於一位使用者或一把內部金鑰
+    // Info: (20261219 - Luphia) 每筆請求恰好屬於一位使用者或一把內部金鑰
     check("requests_owner_ck", sql`(${t.account} is null) <> (${t.internalKeyId} is null)`),
     index("requests_internal_key_created_idx").on(t.internalKeyId, t.createdAt).where(sql`${t.internalKeyId} is not null`),
   ],
 );
 
-/** 上游價格級距；金額是「每百萬 token 的美元價」字串（最多 6 位小數），避免浮點誤差 */
+/** Info: (20261219 - Luphia) 上游價格級距；金額是「每百萬 token 的美元價」字串（最多 6 位小數），避免浮點誤差 */
 export interface PriceTierRow {
   minPromptTokens: number;
   input: string;
@@ -232,17 +232,17 @@ export interface PriceTierRow {
 }
 
 /**
- * 上游供應商。固定七家加自有的 Locutus 節點，由 migration 建立；後臺只能設定金鑰與啟用狀態，不能新增供應商或改網址。
+ * Info: (20261219 - Luphia) 上游供應商。固定七家加自有的 Locutus 節點，由 migration 建立；後臺只能設定金鑰與啟用狀態，不能新增供應商或改網址。
  * 金鑰以 AES-256-GCM 加密後存放（主金鑰在環境變數 AIHUB_SECRET_KEY），畫面只顯示末四碼。
  * Locutus（kind = locutus）沒有網址與金鑰：請求經閘道的集線器派給節點，模型只有內部服務金鑰可以呼叫。
  */
 export const providers = pgTable("providers", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
-  /** 上游協定：anthropic（Messages API）、openai（Chat Completions 相容）或 locutus（經集線器的 Chat Completions） */
+  /** Info: (20261219 - Luphia) 上游協定：anthropic（Messages API）、openai（Chat Completions 相容）或 locutus（經集線器的 Chat Completions） */
   kind: text("kind").notNull(),
   baseUrl: text("base_url").notNull(),
-  /** 沒指定輸出上限時，用哪個欄位把上限送給上游 */
+  /** Info: (20261219 - Luphia) 沒指定輸出上限時，用哪個欄位把上限送給上游 */
   maxTokensParam: text("max_tokens_param").notNull().default("max_tokens"),
   keyCipher: text("key_cipher"),
   keyLast4: text("key_last4"),
@@ -255,13 +255,13 @@ export const providers = pgTable("providers", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-/** 模型目錄。id 是對外名稱 provider/model；價格是上游原價（不加成）。 */
+/** Info: (20261219 - Luphia) 模型目錄。id 是對外名稱 provider/model；價格是上游原價（不加成）。 */
 export const models = pgTable(
   "models",
   {
     id: text("id").primaryKey(),
     providerId: text("provider_id").notNull().references(() => providers.id),
-    /** 上游實際的模型代號 */
+    /** Info: (20261219 - Luphia) 上游實際的模型代號 */
     upstreamId: text("upstream_id").notNull(),
     name: text("name").notNull(),
     contextWindow: integer("context_window"),
@@ -269,10 +269,10 @@ export const models = pgTable(
     prices: jsonb("prices").$type<PriceTierRow[]>().notNull(),
     enabled: boolean("enabled").notNull().default(false),
     sort: integer("sort").notNull().default(0),
-    /** 給管理者看的備註（價格來源、促銷期限等） */
+    /** Info: (20261219 - Luphia) 給管理者看的備註（價格來源、促銷期限等） */
     note: text("note"),
     /**
-     * 工具呼叫、結構化輸出等能力；只存與預設值不同的欄位（見 @aihub/providers 的 ModelCapabilities）。
+     * Info: (20261219 - Luphia) 工具呼叫、結構化輸出等能力；只存與預設值不同的欄位（見 @aihub/providers 的 ModelCapabilities）。
      * 閘道依此轉換 tool_choice、response_format，/v1/models 依此列出 supported_parameters。
      */
     capabilities: jsonb("capabilities").$type<Record<string, unknown>>().notNull().default({}),
@@ -282,13 +282,13 @@ export const models = pgTable(
   (t) => [index("models_provider_idx").on(t.providerId)],
 );
 
-/** 供應商與模型的異動紀錄（誰、何時、改了什麼）；不含金鑰 */
+/** Info: (20261219 - Luphia) 供應商與模型的異動紀錄（誰、何時、改了什麼）；不含金鑰 */
 export const catalogEvents = pgTable(
   "catalog_events",
   {
     id: bigserial("id", { mode: "bigint" }).primaryKey(),
     actor: text("actor").notNull(),
-    /** 供應商 id 或模型 id */
+    /** Info: (20261219 - Luphia) 供應商 id 或模型 id */
     target: text("target").notNull(),
     action: text("action").notNull(),
     detail: text("detail"),
@@ -298,21 +298,21 @@ export const catalogEvents = pgTable(
 );
 
 /**
- * 優惠券。點數金額與期限建立後不能修改，只能停用；停用後不能再兌換，已兌換的點數不受影響。
+ * Info: (20261219 - Luphia) 優惠券。點數金額與期限建立後不能修改，只能停用；停用後不能再兌換，已兌換的點數不受影響。
  * 點數期限三種：兌換後起算天數（validDays）、固定到期日（expiresAt）、不設期限（兩者皆 null）。
  */
 export const coupons = pgTable("coupons", {
   id: uuid("id").primaryKey().defaultRandom(),
-  /** 大寫英數字與連字號，全站唯一 */
+  /** Info: (20261219 - Luphia) 大寫英數字與連字號，全站唯一 */
   code: text("code").notNull().unique(),
   amountMicro: micro("amount_micro").notNull(),
-  /** 可兌換次數上限；null 表示不限 */
+  /** Info: (20261219 - Luphia) 可兌換次數上限；null 表示不限 */
   maxRedemptions: integer("max_redemptions"),
-  /** 兌換截止時間；null 表示不設截止 */
+  /** Info: (20261219 - Luphia) 兌換截止時間；null 表示不設截止 */
   redeemUntil: timestamp("redeem_until", { withTimezone: true }),
   validDays: integer("valid_days"),
   expiresAt: timestamp("expires_at", { withTimezone: true }),
-  /** 只有管理者看得到 */
+  /** Info: (20261219 - Luphia) 只有管理者看得到 */
   note: text("note"),
   createdBy: text("created_by").notNull(),
   disabledAt: timestamp("disabled_at", { withTimezone: true }),
@@ -320,7 +320,7 @@ export const coupons = pgTable("coupons", {
 });
 
 /**
- * 一次兌換得到的點數。可用點數 = amount − used − expired。
+ * Info: (20261219 - Luphia) 一次兌換得到的點數。可用點數 = amount − used − expired。
  * 結算時依到期日由近到遠分配成本（used 增加）；到期後由排程把剩餘點數寫成 coupon_expire 分錄並填 expired。
  */
 export const couponGrants = pgTable(
@@ -331,9 +331,9 @@ export const couponGrants = pgTable(
     account: text("account").notNull().references(() => users.account),
     amountMicro: micro("amount_micro").notNull(),
     usedMicro: micro("used_micro").notNull().default(sql`0`),
-    /** null 表示不會到期 */
+    /** Info: (20261219 - Luphia) null 表示不會到期 */
     expiresAt: timestamp("expires_at", { withTimezone: true }),
-    /** 到期處理後填入：失效的點數與處理時間 */
+    /** Info: (20261219 - Luphia) 到期處理後填入：失效的點數與處理時間 */
     expiredMicro: micro("expired_micro"),
     expiredAt: timestamp("expired_at", { withTimezone: true }),
     createdAt: createdAt(),
@@ -347,7 +347,7 @@ export const couponGrants = pgTable(
 );
 
 /**
- * 系統設定（鍵值）。目前用於成本估算參數：
+ * Info: (20261219 - Luphia) 系統設定（鍵值）。目前用於成本估算參數：
  * fx_rate_percent（換匯成本率，%）、fx_base（upstream｜deposits）、hw_monthly_usd（每月硬體成本）。
  */
 export const settings = pgTable("settings", {
@@ -357,19 +357,19 @@ export const settings = pgTable("settings", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-/** 以 AI 重新估算成本參數的紀錄。status：pending（尚未決定）→ applied／discarded。 */
+/** Info: (20261219 - Luphia) 以 AI 重新估算成本參數的紀錄。status：pending（尚未決定）→ applied／discarded。 */
 export const financeEstimates = pgTable(
   "finance_estimates",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    /** 管理者提供的補充資訊 */
+    /** Info: (20261219 - Luphia) 管理者提供的補充資訊 */
     context: text("context"),
     modelId: text("model_id").notNull(),
     fxRatePercent: text("fx_rate_percent").notNull(),
     fxReason: text("fx_reason").notNull(),
     hwMonthlyUsd: text("hw_monthly_usd").notNull(),
     hwReason: text("hw_reason").notNull(),
-    /** 估算當下的參數，供對照 */
+    /** Info: (20261219 - Luphia) 估算當下的參數，供對照 */
     previous: jsonb("previous").$type<Record<string, string>>().notNull(),
     status: text("status").notNull().default("pending"),
     createdBy: text("created_by").notNull(),
@@ -381,7 +381,7 @@ export const financeEstimates = pgTable(
 );
 
 /**
- * 月費方案的訂閱，每個帳號一列。
+ * Info: (20261219 - Luphia) 月費方案的訂閱，每個帳號一列。
  * 有效 = periodEnd 在未來。取消後用到 periodEnd，不再續扣；續扣時額度不足則 pastDue，加值服務暫停，補足後自動恢復。
  * lapsedAt：方案失效（到期未續）的時間；知識經驗在失效滿一年後刪除。重新訂閱時清除。
  */
@@ -389,18 +389,18 @@ export const subscriptions = pgTable("subscriptions", {
   account: text("account").primaryKey().references(() => users.account),
   periodStart: timestamp("period_start", { withTimezone: true }).notNull(),
   periodEnd: timestamp("period_end", { withTimezone: true }).notNull(),
-  /** 使用者取消的時間；有值表示到期後不再續扣 */
+  /** Info: (20261219 - Luphia) 使用者取消的時間；有值表示到期後不再續扣 */
   cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
-  /** 續扣失敗（額度不足）的時間；補足後續扣成功時清除 */
+  /** Info: (20261219 - Luphia) 續扣失敗（額度不足）的時間；補足後續扣成功時清除 */
   pastDueAt: timestamp("past_due_at", { withTimezone: true }),
   lapsedAt: timestamp("lapsed_at", { withTimezone: true }),
-  /** 加值服務：知識經驗（預設關閉） */
+  /** Info: (20261219 - Luphia) 加值服務：知識經驗（預設關閉） */
   knowledgeEnabled: boolean("knowledge_enabled").notNull().default(false),
   createdAt: createdAt(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-/** 每一次月費扣款；pointsMicro 是其中以優惠點數支付的部分 */
+/** Info: (20261219 - Luphia) 每一次月費扣款；pointsMicro 是其中以優惠點數支付的部分 */
 export const planCharges = pgTable(
   "plan_charges",
   {
@@ -418,27 +418,27 @@ export const planCharges = pgTable(
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
 
 /**
- * 知識經驗：成功呼叫的輸入與輸出，gzip 壓縮後以 AES-256-GCM 加密（金鑰由主金鑰以 HKDF 導出，與上游金鑰的不同）。
+ * Info: (20261219 - Luphia) 知識經驗：成功呼叫的輸入與輸出，gzip 壓縮後以 AES-256-GCM 加密（金鑰由主金鑰以 HKDF 導出，與上游金鑰的不同）。
  * 只給帳號本人（內部金鑰則給管理者）下載與刪除；平臺不使用這些資料。
  */
 export const knowledgeItems = pgTable(
   "knowledge_items",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    /** 使用者的帳號；內部金鑰的紀錄為 null */
+    /** Info: (20261219 - Luphia) 使用者的帳號；內部金鑰的紀錄為 null */
     account: text("account").references(() => users.account),
     internalKeyId: uuid("internal_key_id").references(() => internalKeys.id),
     apiKeyId: uuid("api_key_id"),
     requestId: uuid("request_id").notNull(),
     modelId: text("model_id").notNull(),
-    /** 介面：chat（OpenAI 相容）或 messages（Anthropic 原生） */
+    /** Info: (20261219 - Luphia) 介面：chat（OpenAI 相容）或 messages（Anthropic 原生） */
     format: text("format").notNull(),
     promptTokens: integer("prompt_tokens").notNull().default(0),
     completionTokens: integer("completion_tokens").notNull().default(0),
-    /** 列表顯示用的輸入開頭（同樣加密） */
+    /** Info: (20261219 - Luphia) 列表顯示用的輸入開頭（同樣加密） */
     preview: bytea("preview").notNull(),
     payload: bytea("payload").notNull(),
-    /** 壓縮加密後的大小 */
+    /** Info: (20261219 - Luphia) 壓縮加密後的大小 */
     bytes: integer("bytes").notNull(),
     createdAt: createdAt(),
   },
@@ -451,14 +451,14 @@ export const knowledgeItems = pgTable(
 );
 
 /**
- * Locutus 節點（Borg 的推論節點）。節點以 `borg-locutus-link/1` 主動連到閘道的集線器；
+ * Info: (20261219 - Luphia) Locutus 節點（Borg 的推論節點）。節點以 `borg-locutus-link/1` 主動連到閘道的集線器；
  * 只有登錄在這裡且啟用的地址才派單。地址是節點金鑰導出的以太坊地址（小寫 0x…）。
  */
 export const locutusNodes = pgTable("locutus_nodes", {
   address: text("address").primaryKey(),
   name: text("name").notNull(),
   enabled: boolean("enabled").notNull().default(true),
-  /** 最近一次連線時節點回報的程式版本（例如 locutusd/0.1.0） */
+  /** Info: (20261219 - Luphia) 最近一次連線時節點回報的程式版本（例如 locutusd/0.1.0） */
   agent: text("agent"),
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
   createdAt: createdAt(),
@@ -466,19 +466,19 @@ export const locutusNodes = pgTable("locutus_nodes", {
 });
 
 /**
- * Locutus 節點對每個請求簽署的收據：請求原文的雜湊、模型與 token 數。
+ * Info: (20261219 - Luphia) Locutus 節點對每個請求簽署的收據：請求原文的雜湊、模型與 token 數。
  * 計費仍以閘道自己解析的 usage 為準；收據用於稽核與對帳。valid 為 false 表示簽章或內容不符。
  */
 export const locutusReceipts = pgTable(
   "locutus_receipts",
   {
     id: bigserial("id", { mode: "bigint" }).primaryKey(),
-    /** 集線器派單的編號 */
+    /** Info: (20261219 - Luphia) 集線器派單的編號 */
     jobId: text("job_id").notNull(),
-    /** 對應的閘道請求（requests.id）；集線器單獨測試時為 null */
+    /** Info: (20261219 - Luphia) 對應的閘道請求（requests.id）；集線器單獨測試時為 null */
     requestId: uuid("request_id"),
     nodeAddress: text("node_address").notNull(),
-    /** sha256(請求原文)，hex */
+    /** Info: (20261219 - Luphia) sha256(請求原文)，hex */
     requestHash: text("request_hash").notNull(),
     model: text("model").notNull(),
     modelSha256: text("model_sha256").notNull(),
@@ -486,7 +486,7 @@ export const locutusReceipts = pgTable(
     outputTokens: bigint("output_tokens", { mode: "number" }).notNull(),
     signature: text("signature").notNull(),
     valid: boolean("valid").notNull(),
-    /** valid 為 false 時的原因 */
+    /** Info: (20261219 - Luphia) valid 為 false 時的原因 */
     invalidReason: text("invalid_reason"),
     createdAt: createdAt(),
   },

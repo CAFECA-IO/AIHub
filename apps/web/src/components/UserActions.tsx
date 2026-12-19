@@ -11,7 +11,7 @@ async function post(path: string, body: unknown) {
   return j;
 }
 
-/** 後臺使用者頁的操作：手動調整額度、停用或恢復帳號 */
+/** Info: (20261219 - Luphia) 後臺使用者頁的操作：手動調整額度、停用或恢復帳號 */
 export function UserActions({ account, disabled, isSelf }: { account: string; disabled: boolean; isSelf: boolean }) {
   const router = useRouter();
   const confirm = useConfirm();

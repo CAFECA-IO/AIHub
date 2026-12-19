@@ -1,5 +1,5 @@
 /**
- * 工具呼叫、結構化輸出與跨供應商互通。
+ * Info: (20261219 - Luphia) 工具呼叫、結構化輸出與跨供應商互通。
  * 重點情境：同一段對話輪流交給 Kimi K3、Gemini 4、Claude Fable，每一輪的歷史都要被目標上游接受。
  */
 import { tier } from "@aihub/billing";
@@ -385,7 +385,7 @@ describe("OpenAI 相容上游：依模型能力調整", () => {
 
 describe("混用 Kimi K3 → Gemini 4 → Claude Fable → Kimi K3", () => {
   const user: ChatMessage = { role: "user", content: "台北幾點？順便查東京。" };
-  // 第 1 輪：Kimi 回的工具呼叫（Kimi 的 ID 格式、reasoning_content）
+  // Info: (20261219 - Luphia) 第 1 輪：Kimi 回的工具呼叫（Kimi 的 ID 格式、reasoning_content）
   const fromKimi: ChatMessage = {
     role: "assistant",
     content: "",
@@ -393,7 +393,7 @@ describe("混用 Kimi K3 → Gemini 4 → Claude Fable → Kimi K3", () => {
     tool_calls: [{ id: "functions.get_time:0", type: "function", function: { name: "get_time", arguments: '{"tz":"Asia/Taipei"}' } }],
   };
   const kimiResult: ChatMessage = { role: "tool", tool_call_id: "functions.get_time:0", content: "10:00" };
-  // 第 2 輪：Gemini 回的工具呼叫（思考簽章在 extra_content）
+  // Info: (20261219 - Luphia) 第 2 輪：Gemini 回的工具呼叫（思考簽章在 extra_content）
   const fromGemini: ChatMessage = {
     role: "assistant",
     content: null,
@@ -437,7 +437,7 @@ describe("混用 Kimi K3 → Gemini 4 → Claude Fable → Kimi K3", () => {
     ).completion.choices[0].message as unknown as ChatMessage;
     const fromFableTool = { ...fromFable, tool_calls: [{ id: "toolu_x", type: "function", function: { name: "get_time", arguments: "{}" } }] };
     const msgs = normalizeCompatMessages([user, fromKimi, kimiResult, fromGemini, geminiResult, fromFableTool], "moonshot");
-    expect(msgs[1]).toEqual(fromKimi); // Kimi 自己的訊息不變
+    expect(msgs[1]).toEqual(fromKimi); // Info: (20261219 - Luphia) Kimi 自己的訊息不變
     expect(msgs[3]).toEqual({ role: "assistant", content: null, reasoning_content: "", tool_calls: [{ id: "gem-call-1", type: "function", function: { name: "get_time", arguments: '{"tz":"Asia/Tokyo"}' } }] });
     expect(msgs[5]).toMatchObject({ role: "assistant", content: "台北 10 點，東京 11 點。", reasoning_content: "整理答案" });
     expect(msgs[5]).not.toHaveProperty("reasoning");

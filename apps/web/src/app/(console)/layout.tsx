@@ -19,7 +19,7 @@ const NAV: NavItem[] = [
 ];
 const PUBLIC_NAV: NavItem[] = NAV.filter((i) => i.href === "/models" || i.href === "/docs");
 
-/** 主控台的外框。模型與價格、API 文件不需要登入也能看；其餘頁面各自檢查登入。 */
+/** Info: (20261219 - Luphia) 主控台的外框。模型與價格、API 文件不需要登入也能看；其餘頁面各自檢查登入。 */
 export default async function ConsoleLayout({ children }: { children: ReactNode }) {
   const [s, cluster] = await Promise.all([getSession(), depositCluster()]);
   const items = s ? (isAdmin(s.account) ? [...NAV, { label: "管理後臺", href: "/admin" }] : NAV) : PUBLIC_NAV;

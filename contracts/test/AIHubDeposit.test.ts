@@ -13,7 +13,7 @@ const USER: Hex = "0x64fdac51a74bec427e3024f8bd6cab20d3a37418";
 const ZERO: Hex = "0x0000000000000000000000000000000000000000";
 
 const USD = 1_000_000n;
-/** 1 BOLT = 2.5 USD */
+/** Info: (20261219 - Luphia) 1 BOLT = 2.5 USD */
 const RATE = 2_500_000n;
 const MIN = 100n * USD;
 const DAY = 86_400n;
@@ -94,12 +94,12 @@ describe("入金", () => {
 
   it("折算無條件捨去到 micro-USD", async () => {
     await setRate(ADMIN, 3_333_333n);
-    // 30.000000000000000001 BOLT × 3.333333 = 99.99999 USD，不足最低儲值
+    // Info: (20261219 - Luphia) 30.000000000000000001 BOLT × 3.333333 = 99.99999 USD，不足最低儲值
     await reverts(send(PAYER, "deposit", [USER, 0n], parseEther("30") + 1n), "BelowMinimumDeposit");
-    // 31 BOLT × 3.333333 = 103.333323 USD
+    // Info: (20261219 - Luphia) 31 BOLT × 3.333333 = 103.333323 USD
     const r = await send(PAYER, "deposit", [USER, 0n], parseEther("31"));
     expect(r.logs[0]!.args.usdMicro).toBe(103_333_323n);
-    // 1 wei 的差距被捨去
+    // Info: (20261219 - Luphia) 1 wei 的差距被捨去
     expect(await read("quote", [parseEther("31") + 1n])).toBe(103_333_323n);
   });
 
@@ -115,11 +115,11 @@ describe("入金", () => {
   });
 
   it("折算金額低於 minUsdMicro 時失敗：牌價在送出後被調低，付款者不會少拿額度", async () => {
-    // 付款者以 2.5 的牌價報價 50 BOLT = 125 USD，上鏈前牌價被調為 2.2
+    // Info: (20261219 - Luphia) 付款者以 2.5 的牌價報價 50 BOLT = 125 USD，上鏈前牌價被調為 2.2
     await setRate(ADMIN, 2_200_000n);
     const e = await reverts(send(PAYER, "deposit", [USER, 125n * USD], parseEther("50")), "BelowQuote");
     expect(e.args).toEqual([110n * USD, 125n * USD]);
-    // 牌價調高時照新牌價入帳
+    // Info: (20261219 - Luphia) 牌價調高時照新牌價入帳
     await setRate(ADMIN, 3_000_000n);
     const r = await send(PAYER, "deposit", [USER, 125n * USD], parseEther("50"));
     expect(r.logs[0]!.args.usdMicro).toBe(150n * USD);
@@ -204,7 +204,7 @@ describe("金庫是合約", () => {
 describe("牌價", () => {
   it("過期後入金失敗，更新後恢復", async () => {
     chain.warp(7n * DAY);
-    await send(PAYER, "deposit", [USER, 0n], parseEther("40")); // 到期的那一秒仍有效
+    await send(PAYER, "deposit", [USER, 0n], parseEther("40")); // Info: (20261219 - Luphia) 到期的那一秒仍有效
     chain.warp(1);
     await reverts(send(PAYER, "deposit", [USER, 0n], parseEther("40")), "RateExpired");
     await setRate(SETTER, RATE);
@@ -243,7 +243,7 @@ describe("牌價", () => {
   });
 
   it("牌價管理者兩次改動至少相隔一天，不能連續調整來繞過幅度上限", async () => {
-    // 部署時管理者剛設定過牌價
+    // Info: (20261219 - Luphia) 部署時管理者剛設定過牌價
     await reverts(setRate(SETTER, 2_600_000n), "RateChangeTooSoon");
     chain.warp(DAY - 1n);
     await reverts(setRate(SETTER, 2_600_000n), "RateChangeTooSoon");
@@ -351,7 +351,7 @@ describe("管理", () => {
     await send(ADMIN, "proposeAdmin", [OTHER]);
     expect((await read<Hex>("admin")).toLowerCase()).toBe(ADMIN);
     await reverts(send(SETTER, "acceptAdmin"), "NotPendingAdmin");
-    await send(ADMIN, "setPaused", [true]); // 接受之前原管理者仍有權限
+    await send(ADMIN, "setPaused", [true]); // Info: (20261219 - Luphia) 接受之前原管理者仍有權限
 
     await send(OTHER, "acceptAdmin");
     expect((await read<Hex>("admin")).toLowerCase()).toBe(OTHER);
@@ -388,7 +388,7 @@ describe("gas", () => {
   it("入金的執行 gas 在合理範圍內", async () => {
     const first = await send(PAYER, "deposit", [USER, 0n], parseEther("40"));
     const second = await send(PAYER, "deposit", [USER, 0n], parseEther("40"));
-    // 不含交易的基本費用 21,000；第一筆要把 seq 從 0 寫成非 0、金庫帳戶也要新建
+    // Info: (20261219 - Luphia) 不含交易的基本費用 21,000；第一筆要把 seq 從 0 寫成非 0、金庫帳戶也要新建
     expect(first.gasUsed).toBeLessThan(90_000n);
     expect(second.gasUsed).toBeLessThan(40_000n);
   });

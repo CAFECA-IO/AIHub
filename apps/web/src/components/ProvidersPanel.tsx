@@ -22,15 +22,15 @@ interface ProviderView {
   enabled: boolean;
   keyLast4: string | null;
   hasKey: boolean;
-  /** 金鑰來自環境變數而非後臺 */
+  /** Info: (20261219 - Luphia) 金鑰來自環境變數而非後臺 */
   envKey: boolean;
-  /** 存了金鑰但以目前的主金鑰解不開 */
+  /** Info: (20261219 - Luphia) 存了金鑰但以目前的主金鑰解不開 */
   keyBroken: boolean;
   checkedAt: string | null;
   checkOk: boolean | null;
   checkMessage: string | null;
 }
-/** 與 @aihub/providers 的 ModelCapabilities 相同（client 元件不直接匯入伺服器端套件） */
+/** Info: (20261219 - Luphia) 與 @aihub/providers 的 ModelCapabilities 相同（client 元件不直接匯入伺服器端套件） */
 interface Capabilities {
   tools: boolean;
   toolChoice: "any" | "required" | "auto";
@@ -88,7 +88,7 @@ const PRICE_FIELDS: [keyof Omit<Tier, "minPromptTokens">, string][] = [
   ["cacheWrite1h", "快取寫入（長）"],
 ];
 
-/** 一家供應商：金鑰、啟用狀態與它的模型 */
+/** Info: (20261219 - Luphia) 一家供應商：金鑰、啟用狀態與它的模型 */
 export function ProviderCard({ provider: p, models, canSaveKey }: { provider: ProviderView; models: ModelView[]; canSaveKey: boolean }) {
   const router = useRouter();
   const confirm = useConfirm();
@@ -96,9 +96,9 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [keyOpen, setKeyOpen] = useState(false);
   const [key, setKey] = useState("");
-  /** 正在編輯的模型 id；"new" 表示新增 */
+  /** Info: (20261219 - Luphia) 正在編輯的模型 id；"new" 表示新增 */
   const [editing, setEditing] = useState<string | null>(null);
-  /** Locutus：沒有上游金鑰與網址，模型只給內部服務金鑰 */
+  /** Info: (20261219 - Luphia) Locutus：沒有上游金鑰與網址，模型只給內部服務金鑰 */
   const locutus = p.kind === "locutus";
 
   const run = async (fn: () => Promise<string | { ok: boolean; text: string }>) => {
@@ -130,10 +130,10 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
       return "金鑰已儲存。建議按「測試連線」確認。";
     });
   };
-  /** 開關切下去後先顯示新狀態（失敗時還原），不必等頁面重新整理 */
+  /** Info: (20261219 - Luphia) 開關切下去後先顯示新狀態（失敗時還原），不必等頁面重新整理 */
   const [optimistic, setOptimistic] = useState<Record<string, boolean>>({});
   const flip = async (id: string, next: boolean, send: () => Promise<unknown>, done: string) => {
-    if (busy) return; // 開關在儲存期間不變灰（變灰會像是關閉），改為忽略重複點擊
+    if (busy) return; // Info: (20261219 - Luphia) 開關在儲存期間不變灰（變灰會像是關閉），改為忽略重複點擊
     setOptimistic((o) => ({ ...o, [id]: next }));
     await run(async () => {
       try {

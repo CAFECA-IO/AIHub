@@ -4,7 +4,7 @@ import { exportStream, rangeFilter, RANGES, type Range } from "@/server/knowledg
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** 管理者下載內部服務金鑰的知識經驗（JSONL） */
+/** Info: (20261219 - Luphia) 管理者下載內部服務金鑰的知識經驗（JSONL） */
 export async function GET(req: Request) {
   const s = await requireAdminApi();
   if (s instanceof Response) return s;

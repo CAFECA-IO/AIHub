@@ -25,7 +25,7 @@ describe("secret", () => {
     expect(() => parseSecretKey(undefined)).toThrow(SecretKeyError);
     expect(() => parseSecretKey("abc")).toThrow(SecretKeyError);
     expect(() => parseSecretKey("x".repeat(31))).toThrow(SecretKeyError);
-    // base64url 的 32 位元組
+    // Info: (20261219 - Luphia) base64url 的 32 位元組
     expect(parseSecretKey(Buffer.alloc(32, 9).toString("base64url"))).toEqual(Buffer.alloc(32, 9));
   });
   it("其他夠長的字串以 HKDF 導出固定的 32 位元組", () => {

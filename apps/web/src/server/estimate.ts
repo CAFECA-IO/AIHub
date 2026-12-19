@@ -1,5 +1,5 @@
 /**
- * 以 AI 重新估算成本參數（換匯成本率、每月硬體成本）。
+ * Info: (20261219 - Luphia) 以 AI 重新估算成本參數（換匯成本率、每月硬體成本）。
  * 經由 AIHub 自己的閘道呼叫模型，使用系統內部金鑰，用量記在內部服務成本。
  */
 import { deriveSystemKey, newInternalKey, parseSecretKey, sha256Hex } from "@aihub/auth";
@@ -11,7 +11,7 @@ export class EstimateError extends Error {}
 const PURPOSE = "finance-estimate";
 const usd = (micro: bigint) => (Number(micro) / 1_000_000).toFixed(2);
 
-/** 系統內部金鑰：由主金鑰導出，第一次使用時在 internal_keys 建立紀錄（管理者可在內部服務金鑰頁停用） */
+/** Info: (20261219 - Luphia) 系統內部金鑰：由主金鑰導出，第一次使用時在 internal_keys 建立紀錄（管理者可在內部服務金鑰頁停用） */
 async function systemKey(): Promise<string> {
   let master: Buffer;
   try {
@@ -50,7 +50,7 @@ ${context.trim() || "（沒有）"}
 {"fx_rate_percent": "0.50", "fx_reason": "繁體中文，100 字以內", "hw_monthly_usd": "120.00", "hw_reason": "繁體中文，100 字以內"}`;
 }
 
-/** 從模型的回覆取出 JSON，並檢查數值範圍 */
+/** Info: (20261219 - Luphia) 從模型的回覆取出 JSON，並檢查數值範圍 */
 export function parseEstimate(text: string): { fxRatePercent: string; fxReason: string; hwMonthlyUsd: string; hwReason: string } {
   const m = /\{[\s\S]*\}/.exec(text);
   if (!m) throw new EstimateError("模型沒有回覆 JSON");

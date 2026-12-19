@@ -1,13 +1,13 @@
 import { type Address, defineChain } from "viem";
 
-/** BorgChain 的連線設定；web、gateway 與 chain-worker 共用同一組環境變數與預設值 */
+/** Info: (20261219 - Luphia) BorgChain 的連線設定；web、gateway 與 chain-worker 共用同一組環境變數與預設值 */
 export interface BorgchainConfig {
-  /** 伺服器自己連的 RPC */
+  /** Info: (20261219 - Luphia) 伺服器自己連的 RPC */
   rpcUrl: string;
   chainId: number;
-  /** mainnet 以外的值會在主控台標示為測試環境 */
+  /** Info: (20261219 - Luphia) mainnet 以外的值會在主控台標示為測試環境 */
   network: string;
-  /** 顯示給使用者與代理、讓他們送交易用的 RPC */
+  /** Info: (20261219 - Luphia) 顯示給使用者與代理、讓他們送交易用的 RPC */
   publicRpcUrl: string;
   explorerUrl: string | null;
 }
@@ -29,18 +29,18 @@ export function borgchainConfig(env: Record<string, string | undefined> = proces
 export const borgchain = (c: Pick<BorgchainConfig, "chainId" | "rpcUrl">) =>
   defineChain({ id: c.chainId, name: "BorgChain", nativeCurrency: { name: "BOLT", symbol: "BOLT", decimals: 18 }, rpcUrls: { default: { http: [c.rpcUrl] } } });
 
-/** 後臺部署的入金合約，存在 settings 的 `bolt_deposit_contract`。chain-worker 讀它決定要讀哪個合約。 */
+/** Info: (20261219 - Luphia) 後臺部署的入金合約，存在 settings 的 `bolt_deposit_contract`。chain-worker 讀它決定要讀哪個合約。 */
 export const DEPOSIT_CONTRACT_SETTING = "bolt_deposit_contract";
 
 export interface DeployedContract {
   chainId: number;
-  /** 小寫 */
+  /** Info: (20261219 - Luphia) 小寫 */
   address: Address;
-  /** 部署交易所在的區塊；chain-worker 從這裡開始讀事件 */
+  /** Info: (20261219 - Luphia) 部署交易所在的區塊；chain-worker 從這裡開始讀事件 */
   startBlock: string;
   deployTx: `0x${string}`;
   deployedAt: string;
-  /** 部署的管理者帳號 */
+  /** Info: (20261219 - Luphia) 部署的管理者帳號 */
   deployedBy: string;
 }
 

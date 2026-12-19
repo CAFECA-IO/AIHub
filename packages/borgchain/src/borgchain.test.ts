@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { RpcDepositSource, aihubDepositAbi, depositBlocker, encodeDeposit, formatBolt, formatRate, parseBolt, parseSnapshot, usdMicroForWei, weiForUsdMicro } from "./index";
 
 const CONTRACT = "0x00000000000000000000000000000000000000Aa";
-/** 校驗碼格式；系統內的帳號一律存小寫 */
+/** Info: (20261219 - Luphia) 校驗碼格式；系統內的帳號一律存小寫 */
 const USER = getAddress("0x64fdac51a74bec427e3024f8bd6cab20d3a37418");
 const PAYER = "0x00000000000000000000000000000000000000d1";
 const BOLT = 10n ** 18n;
@@ -21,7 +21,7 @@ describe("折算", () => {
       for (const usd of [1n, 100_000_000n, 123_456_789n, 99_999_999n]) {
         const wei = weiForUsdMicro(usd, rate);
         expect(usdMicroForWei(wei, rate)).toBeGreaterThanOrEqual(usd);
-        // 少 1 wei 就不夠（或剛好整除時仍夠，但不會多付超過一個最小單位的價值）
+        // Info: (20261219 - Luphia) 少 1 wei 就不夠（或剛好整除時仍夠，但不會多付超過一個最小單位的價值）
         if (wei > 0n) expect(usdMicroForWei(wei - 1n, rate)).toBeLessThanOrEqual(usd);
       }
     }
@@ -57,7 +57,7 @@ describe("折算", () => {
     const d = decodeFunctionData({ abi: aihubDepositAbi, data: encodeDeposit(USER, 95_000_000n) });
     expect(d.functionName).toBe("deposit");
     expect(d.args).toEqual([USER, 95_000_000n]);
-    // 系統內的帳號是小寫，同樣可以編碼
+    // Info: (20261219 - Luphia) 系統內的帳號是小寫，同樣可以編碼
     expect(encodeDeposit(USER.toLowerCase() as `0x${string}`, 95_000_000n)).toBe(encodeDeposit(USER, 95_000_000n));
   });
 
@@ -69,7 +69,7 @@ describe("折算", () => {
   });
 });
 
-// ---- 以假的 JSON-RPC 測 RpcDepositSource ----
+// Info: (20261219 - Luphia) ---- 以假的 JSON-RPC 測 RpcDepositSource ----
 
 const hash = (n: number): Hex => pad(numberToHex(n), { size: 32 });
 const block = (n: number) => ({ number: numberToHex(n), hash: hash(n), parentHash: hash(n - 1), timestamp: "0x1", transactions: [], gasLimit: "0x1", gasUsed: "0x0", size: "0x1", nonce: "0x0000000000000000", difficulty: "0x0", extraData: "0x", logsBloom: null, miner: PAYER, mixHash: hash(0), receiptsRoot: hash(0), sha3Uncles: hash(0), stateRoot: hash(0), transactionsRoot: hash(0), uncles: [] });
@@ -151,7 +151,7 @@ describe("RpcDepositSource", () => {
   it("以交易雜湊查入金事件；交易還沒上鏈時回傳 null", async () => {
     const s = new RpcDepositSource(fakeRpc(logs).transport, CONTRACT);
     expect((await s.depositsInTransaction(hash(1002)))!.map((e) => e.seq)).toEqual([2n]);
-    expect(await s.depositsInTransaction(hash(1003))).toEqual([]); // 別的合約的事件
+    expect(await s.depositsInTransaction(hash(1003))).toEqual([]); // Info: (20261219 - Luphia) 別的合約的事件
     expect(await s.depositsInTransaction(hash(4242))).toBeNull();
   });
 });

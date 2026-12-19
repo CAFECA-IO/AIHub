@@ -1,26 +1,26 @@
-# Caloud 專案部署用的 compose 檔。Caloud 看到這個檔案就不做自動解析，直接從儲存庫建置。
-# - 對外服務是 web（port 3000）；API 路徑 /v1/* 由 web 轉發到 gateway
-# - Caloud 專案變數（會自動注入從儲存庫建置的服務，不必寫在這個檔案裡）：
-#     AIHUB_PUBLIC_ORIGIN   必填。對外網址；沒設定無法登入
-#     ANTHROPIC_API_KEY     選填。後臺沒有設定 Anthropic 的金鑰時沿用這個變數
-#     AIHUB_ADMIN_ACCOUNTS  選填。可手動調整額度的管理者帳號（CAFECA 身分地址，逗號分隔）
-#   入金（BorgChain 的 BOLT）：不需要另外設定。系統金鑰由 AIHUB_SECRET_KEY 導出，入金合約在後臺的「入金與帳本」部署。
-#   以下都是選填（web、gateway、chain-worker 共用）：
-#     BORGCHAIN_RPC_URL          預設 https://borg-rpc.caloud.tw（測試網）
-#     BORGCHAIN_CHAIN_ID         預設 28222；RPC 回報的不同時不入帳、不部署
-#     BORGCHAIN_NETWORK          testnet（預設）或 mainnet；不是 mainnet 時主控台標示為測試環境
-#     BORGCHAIN_PUBLIC_RPC_URL、BORGCHAIN_EXPLORER_URL  顯示給使用者的 RPC 與區塊鏈瀏覽器
-#     AIHUB_DEPOSIT_CONTRACT、AIHUB_DEPOSIT_START_BLOCK  兩項都設定時 chain-worker 改讀這個合約（平常不需要）
-#   Solana 版留下的 AIHUB_DEPOSIT_PROGRAM、SOLANA_* 變數已不使用，可以刪除。
-#   Locutus 節點（自有的地端模型，docs/PLAN.md 第 18 節）：
-#     LOCUTUS_KEYSTORE_PASSWORD  必填（加密變數，至少 16 個字元）。節點金鑰 keystore 的密碼；沒設定時節點起不來，
-#                                換了密碼舊的金鑰就打不開（節點地址會變，要在後臺重新登錄）。請在 Caloud 之外另存一份。
-#     LOCUTUS_HUB_NAME           選填。集線器的名稱，預設是 AIHUB_PUBLIC_ORIGIN 的主機名稱；有設定時 locutus 服務下面的值要改成一樣。
-# - ${CALOUD_DB_PASSWORD} 由 Caloud 在第一次部署時產生並注入
-# - ${CALOUD_GEN_JWT_SECRET} 同樣由 Caloud 自動產生，作為 AIHUB_SECRET_KEY（上游金鑰的主金鑰）注入 web 與 gateway。
-#   後臺「供應商與模型」儲存的上游 API Key 以它加密，資料庫裡只有密文。它若改變，已存的上游金鑰會解不開，
-#   後臺會標示「金鑰無法解開」，重新輸入即可。
-# - 不寫 ports：對外流量一律經 Caloud 的 Edge 路由
+# Info: (20261219 - Luphia) Caloud 專案部署用的 compose 檔。Caloud 看到這個檔案就不做自動解析，直接從儲存庫建置。
+# Info: (20261219 - Luphia) - 對外服務是 web（port 3000）；API 路徑 /v1/* 由 web 轉發到 gateway
+# Info: (20261219 - Luphia) - Caloud 專案變數（會自動注入從儲存庫建置的服務，不必寫在這個檔案裡）：
+# Info: (20261219 - Luphia)     AIHUB_PUBLIC_ORIGIN   必填。對外網址；沒設定無法登入
+# Info: (20261219 - Luphia)     ANTHROPIC_API_KEY     選填。後臺沒有設定 Anthropic 的金鑰時沿用這個變數
+# Info: (20261219 - Luphia)     AIHUB_ADMIN_ACCOUNTS  選填。可手動調整額度的管理者帳號（CAFECA 身分地址，逗號分隔）
+# Info: (20261219 - Luphia)   入金（BorgChain 的 BOLT）：不需要另外設定。系統金鑰由 AIHUB_SECRET_KEY 導出，入金合約在後臺的「入金與帳本」部署。
+# Info: (20261219 - Luphia)   以下都是選填（web、gateway、chain-worker 共用）：
+# Info: (20261219 - Luphia)     BORGCHAIN_RPC_URL          預設 https://borg-rpc.caloud.tw（測試網）
+# Info: (20261219 - Luphia)     BORGCHAIN_CHAIN_ID         預設 28222；RPC 回報的不同時不入帳、不部署
+# Info: (20261219 - Luphia)     BORGCHAIN_NETWORK          testnet（預設）或 mainnet；不是 mainnet 時主控台標示為測試環境
+# Info: (20261219 - Luphia)     BORGCHAIN_PUBLIC_RPC_URL、BORGCHAIN_EXPLORER_URL  顯示給使用者的 RPC 與區塊鏈瀏覽器
+# Info: (20261219 - Luphia)     AIHUB_DEPOSIT_CONTRACT、AIHUB_DEPOSIT_START_BLOCK  兩項都設定時 chain-worker 改讀這個合約（平常不需要）
+# Info: (20261219 - Luphia)   Solana 版留下的 AIHUB_DEPOSIT_PROGRAM、SOLANA_* 變數已不使用，可以刪除。
+# Info: (20261219 - Luphia)   Locutus 節點（自有的地端模型，docs/PLAN.md 第 18 節）：
+# Info: (20261219 - Luphia)     LOCUTUS_KEYSTORE_PASSWORD  必填（加密變數，至少 16 個字元）。節點金鑰 keystore 的密碼；沒設定時節點起不來，
+# Info: (20261219 - Luphia)                                換了密碼舊的金鑰就打不開（節點地址會變，要在後臺重新登錄）。請在 Caloud 之外另存一份。
+# Info: (20261219 - Luphia)     LOCUTUS_HUB_NAME           選填。集線器的名稱，預設是 AIHUB_PUBLIC_ORIGIN 的主機名稱；有設定時 locutus 服務下面的值要改成一樣。
+# Info: (20261219 - Luphia) - ${CALOUD_DB_PASSWORD} 由 Caloud 在第一次部署時產生並注入
+# Info: (20261219 - Luphia) - ${CALOUD_GEN_JWT_SECRET} 同樣由 Caloud 自動產生，作為 AIHUB_SECRET_KEY（上游金鑰的主金鑰）注入 web 與 gateway。
+# Info: (20261219 - Luphia)   後臺「供應商與模型」儲存的上游 API Key 以它加密，資料庫裡只有密文。它若改變，已存的上游金鑰會解不開，
+# Info: (20261219 - Luphia)   後臺會標示「金鑰無法解開」，重新輸入即可。
+# Info: (20261219 - Luphia) - 不寫 ports：對外流量一律經 Caloud 的 Edge 路由
 services:
   web:
     build:
@@ -31,9 +31,9 @@ services:
       GATEWAY_URL: http://gateway:8080
       DATABASE_URL: postgres://aihub:${CALOUD_DB_PASSWORD}@postgres:5432/aihub
       AIHUB_SECRET_KEY: ${CALOUD_GEN_JWT_SECRET}
-      # AIHUB_PUBLIC_ORIGIN（對外網址，例如 https://aihub.example）在 Caloud 專案變數設定；
-      # CAFECA 登入簽章會綁定它，必須與瀏覽器網址列完全相同。
-      # 選用：CAFECA_WALLET_URL（預設 https://cafeca.io）、CAFECA_RPC_URL、CAFECA_CHANNEL_MANAGER
+      # Info: (20261219 - Luphia) AIHUB_PUBLIC_ORIGIN（對外網址，例如 https://aihub.example）在 Caloud 專案變數設定；
+      # Info: (20261219 - Luphia) CAFECA 登入簽章會綁定它，必須與瀏覽器網址列完全相同。
+      # Info: (20261219 - Luphia) 選用：CAFECA_WALLET_URL（預設 https://cafeca.io）、CAFECA_RPC_URL、CAFECA_CHANNEL_MANAGER
     depends_on:
       - gateway
 
@@ -63,23 +63,23 @@ services:
       gateway:
         condition: service_started
 
-  # Locutus 節點：Borg 的 locutusd 加推論後端。它主動連到 gateway 的集線器（/locutus/link），不對外、不開任何 port。
-  # 第一次啟動在 volume 產生節點金鑰，log 有一行「locutus: node 0x…」，把這個地址登錄到後臺的「Locutus 節點」。
-  # 目前是 mock 預設檔：映像內的假後端，不需要 GPU、不下載權重，用來確認連線、登錄、派單與收據。
+  # Info: (20261219 - Luphia) Locutus 節點：Borg 的 locutusd 加推論後端。它主動連到 gateway 的集線器（/locutus/link），不對外、不開任何 port。
+  # Info: (20261219 - Luphia) 第一次啟動在 volume 產生節點金鑰，log 有一行「locutus: node 0x…」，把這個地址登錄到後臺的「Locutus 節點」。
+  # Info: (20261219 - Luphia) 目前是 mock 預設檔：映像內的假後端，不需要 GPU、不下載權重，用來確認連線、登錄、派單與收據。
   locutus:
-    # l002 起映像的健康檢查是存活檢查：下載權重與載入模型期間也算健康，部署不會等到逾時；
-    # 是否就緒看 log 的「locutus: backend ready」與後臺「Locutus 節點」的連線狀態。
+    # Info: (20261219 - Luphia) l002 起映像的健康檢查是存活檢查：下載權重與載入模型期間也算健康，部署不會等到逾時；
+    # Info: (20261219 - Luphia) 是否就緒看 log 的「locutus: backend ready」與後臺「Locutus 節點」的連線狀態。
     image: ghcr.io/cafeca-io/borg-locutus:l004
     environment:
       LOCUTUS_HUB: ws://gateway:8080/locutus/link
-      # 節點只簽給這個名稱的集線器；要和 gateway 的集線器名稱（對外網址的主機名稱）相同
+      # Info: (20261219 - Luphia) 節點只簽給這個名稱的集線器；要和 gateway 的集線器名稱（對外網址的主機名稱）相同
       LOCUTUS_HUB_NAME: aihub.caloud.tw
       LOCUTUS_MODEL: mock
-      # Caloud 的加密專案變數；直接拉映像的服務要在這裡寫出名稱才拿得到
+      # Info: (20261219 - Luphia) Caloud 的加密專案變數；直接拉映像的服務要在這裡寫出名稱才拿得到
       LOCUTUS_KEYSTORE_PASSWORD: ${LOCUTUS_KEYSTORE_PASSWORD}
     volumes:
       - locutus:/data
-    # 推論引擎（Strata）的要求；mock 用不到，先設好，換成真的模型時不必再改
+    # Info: (20261219 - Luphia) 推論引擎（Strata）的要求；mock 用不到，先設好，換成真的模型時不必再改
     ulimits:
       memlock: -1
     shm_size: 2g
@@ -87,15 +87,15 @@ services:
     depends_on:
       gateway:
         condition: service_started
-    # 換成 LOCUTUS_MODEL: qwen4-35b-a3b 時再加（docs/PLAN.md 18.7）：
-    #   mem_limit: 64g          # Caloud 沒宣告的服務只有 1 GB；要先請管理者提高專案的記憶體上限，數值與 Borg 確認
-    #   deploy:
-    #     resources:
-    #       reservations:
-    #         devices:
-    #           - capabilities: [gpu]
-    #   x-caloud:
-    #     gpu_memory: 40g       # 注入 CALOUD_GPU_MEMORY_MB=40960
+    # Info: (20261219 - Luphia) 換成 LOCUTUS_MODEL: qwen4-35b-a3b 時再加（docs/PLAN.md 18.7）：
+    # Info: (20261219 - Luphia)   mem_limit: 64g          # Caloud 沒宣告的服務只有 1 GB；要先請管理者提高專案的記憶體上限，數值與 Borg 確認
+    # Info: (20261219 - Luphia)   deploy:
+    # Info: (20261219 - Luphia)     resources:
+    # Info: (20261219 - Luphia)       reservations:
+    # Info: (20261219 - Luphia)         devices:
+    # Info: (20261219 - Luphia)           - capabilities: [gpu]
+    # Info: (20261219 - Luphia)   x-caloud:
+    # Info: (20261219 - Luphia)     gpu_memory: 40g       # 注入 CALOUD_GPU_MEMORY_MB=40960
 
   postgres:
     image: postgres:17-alpine
@@ -107,8 +107,8 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      # 以 TCP 檢查：第一次啟動時 postgres 會先起一個只聽 unix socket 的暫時伺服器來建立資料庫，
-      # 走 socket 的 pg_isready 會在那時就回報就緒，gateway 連上去卻發現資料庫還沒建好、隨後連線被拒而重啟。
+      # Info: (20261219 - Luphia) 以 TCP 檢查：第一次啟動時 postgres 會先起一個只聽 unix socket 的暫時伺服器來建立資料庫，
+      # Info: (20261219 - Luphia) 走 socket 的 pg_isready 會在那時就回報就緒，gateway 連上去卻發現資料庫還沒建好、隨後連線被拒而重啟。
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U aihub -d aihub"]
       interval: 5s
       timeout: 3s

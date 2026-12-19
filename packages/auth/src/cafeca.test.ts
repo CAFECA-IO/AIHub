@@ -30,7 +30,7 @@ const response = (over: Partial<SignInResponse> = {}): SignInResponse => ({
   ...over,
 });
 
-/** 模擬鏈上狀態；預設是一個正常的本人身分帳戶 */
+/** Info: (20261219 - Luphia) 模擬鏈上狀態；預設是一個正常的本人身分帳戶 */
 function chain(state: { magic?: string; keyringInstalled?: boolean; pending?: boolean; parent?: string } = {}) {
   const calls: string[] = [];
   const readContract: ReadContract = async (q) => {
@@ -74,7 +74,7 @@ const code = async (p: Promise<unknown>) => {
 
 describe("signInHash", () => {
   it("與 CAFECA 官方 signin.ts 算出的雜湊相同", () => {
-    // 向量由 CAFECA-IO/cafeca 的 app/src/lib/signin.ts 產生
+    // Info: (20261219 - Luphia) 向量由 CAFECA-IO/cafeca 的 app/src/lib/signin.ts 產生
     expect(signInHash(ACCOUNT, 8018, message)).toBe("0x25f0409a08c82b9e7412d34fe10c246a39bd19a891202e53ae97cb976fa35ba1");
   });
 });

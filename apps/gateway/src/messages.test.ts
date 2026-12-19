@@ -40,7 +40,7 @@ function harness(o: { balanceMicro?: bigint; upstream?: (req: Request) => Respon
   return { post, begun, finished, upstreamCalls, balance: () => balance };
 }
 
-// 刻意保留不尋常的空白與欄位順序，用來確認回應是「原樣」轉回而不是重新組過
+// Info: (20261219 - Luphia) 刻意保留不尋常的空白與欄位順序，用來確認回應是「原樣」轉回而不是重新組過
 const MESSAGE_TEXT = `{"id":"msg_n1",  "type":"message","role":"assistant","model":"claude-sonnet-5-5","content":[{"type":"thinking","thinking":"","signature":"c2ln"},{"type":"tool_use","id":"toolu_1","name":"get_weather","input":{"city":"台北"}}],"stop_reason":"tool_use","usage":{"input_tokens":200,"cache_read_input_tokens":1000,"cache_creation_input_tokens":400,"cache_creation":{"ephemeral_5m_input_tokens":400,"ephemeral_1h_input_tokens":0},"output_tokens":300}}`;
 
 const TOOLS = [{ name: "get_weather", description: "查天氣", input_schema: { type: "object", properties: { city: { type: "string" } } } }];
@@ -84,7 +84,7 @@ describe("POST /v1/messages", () => {
     const res = await h.post(ask({ tools: TOOLS }));
     expect(await res.text()).toBe(MESSAGE_TEXT);
     expect(res.headers.get("x-request-id")).toBe("req-1");
-    // Sonnet：200×$2 + 1,000×$0.10 + 400×$2.50 + 300×$10（每百萬）= 400 + 100 + 1,000 + 3,000 micro-USD
+    // Info: (20261219 - Luphia) Sonnet：200×$2 + 1,000×$0.10 + 400×$2.50 + 300×$10（每百萬）= 400 + 100 + 1,000 + 3,000 micro-USD
     expect(h.finished[0]).toMatchObject({ status: "ok", costMicro: 4_500n, promptTokens: 1600, completionTokens: 300, cacheReadTokens: 1000, cacheWriteTokens: 400, upstreamId: "msg_n1" });
     expect(h.balance()).toBe(10_000_000n - 4_500n);
   });
@@ -166,7 +166,7 @@ describe("POST /v1/messages", () => {
       .join("");
     const h = harness({ upstream: () => new Response(raw, { headers: { "content-type": "text/event-stream" } }) });
     expect(await (await h.post(ask({ stream: true }))).text()).toBe(raw);
-    // 輸入 1,000×$2 + 輸出估 3 個 token×$10 = 2,030 micro-USD
+    // Info: (20261219 - Luphia) 輸入 1,000×$2 + 輸出估 3 個 token×$10 = 2,030 micro-USD
     expect(h.finished[0]).toMatchObject({ status: "error", errorCode: "overloaded_error", costMicro: 2_030n });
   });
 });

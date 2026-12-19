@@ -8,14 +8,14 @@ import type { KnowledgeEntry } from "./knowledge";
 
 const issued = newApiKey();
 const GPT: ResolvedModel = {
-  // $2 / $10，快取命中 $0.10；提示 ≥ 200,000 token 時 $4 / $20
+  // Info: (20261219 - Luphia) $2 / $10，快取命中 $0.10；提示 ≥ 200,000 token 時 $4 / $20
   model: { id: "openai/gpt-test", provider: "openai", upstreamId: "gpt-test", name: "GPT Test", contextWindow: null, maxOutputTokens: null, prices: [tier({ input: "2", output: "10", cacheRead: "0.10", cacheWrite5m: "2.50", cacheWrite1h: "5" }), tier({ minPromptTokens: 200_000, input: "4", output: "20", cacheRead: "0.20", cacheWrite5m: "5", cacheWrite1h: "10" })] },
   kind: "openai",
   baseUrl: "https://openai.test/v1/",
   apiKey: "sk-upstream",
   maxTokensParam: "max_completion_tokens",
 };
-/** 同樣是 OpenAI 相容格式，但不是 OpenAI：帶工具時仍走 Chat Completions */
+/** Info: (20261219 - Luphia) 同樣是 OpenAI 相容格式，但不是 OpenAI：帶工具時仍走 Chat Completions */
 const GROK: ResolvedModel = { ...GPT, model: { ...GPT.model, id: "xai/grok-test", provider: "xai", upstreamId: "grok-test" }, baseUrl: "https://x.test/v1" };
 const COMPLETION = { id: "chatcmpl-up", object: "chat.completion", model: "gpt-test-2026", choices: [{ index: 0, message: { role: "assistant", content: "hello" }, finish_reason: "stop" }], usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500, prompt_tokens_details: { cached_tokens: 400 } } };
 
@@ -74,7 +74,7 @@ describe("OpenAI 相容上游", () => {
     expect(h.calls[0]!.headers.get("authorization")).toBe("Bearer sk-upstream");
     expect(h.calls[0]!.body).toMatchObject({ model: "grok-test", max_completion_tokens: 2000, tools, temperature: 0.5 });
     expect(h.calls[0]!.body).not.toHaveProperty("max_tokens");
-    // 600 × $2 + 400 × $0.10 + 500 × $10（每百萬）= 1200 + 40 + 5000 micro-USD
+    // Info: (20261219 - Luphia) 600 × $2 + 400 × $0.10 + 500 × $10（每百萬）= 1200 + 40 + 5000 micro-USD
     expect(h.finished[0]).toMatchObject({ status: "ok", costMicro: 6240n, promptTokens: 1000, completionTokens: 500, cacheReadTokens: 400, upstreamId: "chatcmpl-up" });
     expect(h.begun[0]).toMatchObject({ modelId: "xai/grok-test", provider: "xai" });
     expect(h.balance()).toBe(10_000_000n - 6240n);
@@ -84,7 +84,7 @@ describe("OpenAI 相容上游", () => {
     const h = harness();
     await h.post(ask({ max_tokens: undefined }));
     expect(h.calls[0]!.body.max_completion_tokens).toBe(16_000);
-    // 餘額 $0.05：負擔不起 16,000 個輸出 token（$0.16），調降到負擔得起的上限
+    // Info: (20261219 - Luphia) 餘額 $0.05：負擔不起 16,000 個輸出 token（$0.16），調降到負擔得起的上限
     const poor = harness({ balanceMicro: 50_000n });
     expect((await poor.post(ask({ max_tokens: undefined }))).status).toBe(200);
     const cap = poor.calls[0]!.body.max_completion_tokens;
@@ -148,7 +148,7 @@ describe("OpenAI 相容上游", () => {
     expect(chunks.length).toBe(3);
     expect(chunks.map((ch) => ch.choices[0].delta.content ?? "").join("")).toBe("hello");
     expect(chunks.every((ch) => ch.model === "openai/gpt-test" && !("usage" in ch))).toBe(true);
-    // 10 × $2 + 3 × $10（每百萬）= 20 + 30 micro-USD
+    // Info: (20261219 - Luphia) 10 × $2 + 3 × $10（每百萬）= 20 + 30 micro-USD
     expect(h.finished[0]).toMatchObject({ status: "ok", costMicro: 50n, promptTokens: 10, completionTokens: 3, upstreamId: "c1" });
 
     const h2 = harness({ upstream: () => sse(events) });
@@ -313,7 +313,7 @@ describe("OpenAI 的模型帶工具：改走 Responses API", () => {
     expect(body.choices[0].message.tool_calls).toEqual([{ id: "call_a", type: "function", function: { name: "get_time", arguments: '{"tz":"UTC"}' } }]);
     expect(body.choices[0].message.reasoning_details).toEqual([{ type: "reasoning.encrypted", data: "ENC", id: "rs_1", format: "openai-responses-v1", index: 0 }]);
     expect(body.usage).toEqual({ prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500, prompt_tokens_details: { cached_tokens: 400 } });
-    // 600 × $2 + 400 × $0.10 + 500 × $10（每百萬）
+    // Info: (20261219 - Luphia) 600 × $2 + 400 × $0.10 + 500 × $10（每百萬）
     expect(h.finished[0]).toMatchObject({ status: "ok", costMicro: 6240n, upstreamId: "resp_1" });
   });
 

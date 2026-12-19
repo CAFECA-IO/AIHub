@@ -1,6 +1,6 @@
 import { SecretKeyError, gatewayInternalToken } from "@aihub/auth";
 
-/** 閘道的集線器回報的一個已連線節點 */
+/** Info: (20261219 - Luphia) 閘道的集線器回報的一個已連線節點 */
 export interface HubNode {
   address: string;
   name: string;
@@ -24,7 +24,7 @@ async function gateway(path: string, init?: RequestInit): Promise<Response> {
   });
 }
 
-/** 目前連在集線器上的節點。閘道連不上或主金鑰沒設定時回報原因，頁面仍可顯示登錄資料。 */
+/** Info: (20261219 - Luphia) 目前連在集線器上的節點。閘道連不上或主金鑰沒設定時回報原因，頁面仍可顯示登錄資料。 */
 export async function hubStatus(): Promise<HubStatus> {
   try {
     const r = await gateway("/internal/locutus/status");
@@ -36,7 +36,7 @@ export async function hubStatus(): Promise<HubStatus> {
   }
 }
 
-/** 請集線器切斷一個節點（停用時）；失敗不擋住停用，節點下次重連時會被拒絕 */
+/** Info: (20261219 - Luphia) 請集線器切斷一個節點（停用時）；失敗不擋住停用，節點下次重連時會被拒絕 */
 export async function hubDisconnect(address: string): Promise<boolean> {
   try {
     const r = await gateway("/internal/locutus/disconnect", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address }) });
@@ -46,7 +46,7 @@ export async function hubDisconnect(address: string): Promise<boolean> {
   }
 }
 
-/** 同步模型時接受的模型代號：會成為對外名稱 locutus/<id> 的一部分 */
+/** Info: (20261219 - Luphia) 同步模型時接受的模型代號：會成為對外名稱 locutus/<id> 的一部分 */
 export const SYNCABLE_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
-/** 同步建立的模型預設的輸出上限（PLAN 18.5） */
+/** Info: (20261219 - Luphia) 同步建立的模型預設的輸出上限（PLAN 18.5） */
 export const LOCUTUS_MAX_OUTPUT_TOKENS = 65_536;

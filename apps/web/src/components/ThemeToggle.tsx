@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 type Theme = "dark" | "light";
 
-/** 在 <head> 內最先執行：把使用者上次選的主題套到 <html>，避免畫面閃一下 */
+/** Info: (20261219 - Luphia) 在 <head> 內最先執行：把使用者上次選的主題套到 <html>，避免畫面閃一下 */
 export const themeInitScript = `try{var t=localStorage.getItem("aihub_theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t}catch(e){}`;
 
 const current = (): Theme => {
@@ -13,7 +13,7 @@ const current = (): Theme => {
   return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
 };
 
-/** 深色與淺色切換。沒有選過時跟隨系統設定；選擇記在這個瀏覽器。 */
+/** Info: (20261219 - Luphia) 深色與淺色切換。沒有選過時跟隨系統設定；選擇記在這個瀏覽器。 */
 export function ThemeToggle() {
   const [theme, setTheme] = useState<Theme | null>(null);
   useEffect(() => setTheme(current()), []);
@@ -24,7 +24,7 @@ export function ThemeToggle() {
     try {
       localStorage.setItem("aihub_theme", next);
     } catch {
-      // 無法儲存時只影響這次瀏覽
+      // Info: (20261219 - Luphia) 無法儲存時只影響這次瀏覽
     }
     setTheme(next);
   };

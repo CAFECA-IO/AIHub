@@ -1,4 +1,4 @@
-/** 內部服務金鑰的管理與統計。呼叫端必須先確認操作者是管理者。 */
+/** Info: (20261219 - Luphia) 內部服務金鑰的管理與統計。呼叫端必須先確認操作者是管理者。 */
 import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import type { Db } from "./index";
 import { monthStartSql } from "./ledger";
@@ -18,7 +18,7 @@ export async function createInternalKey(db: Db, k: NewInternalKeyInput): Promise
   return row!.id;
 }
 
-/** 停用（不可恢復）。已停用或不存在時回傳 false。 */
+/** Info: (20261219 - Luphia) 停用（不可恢復）。已停用或不存在時回傳 false。 */
 export async function disableInternalKey(db: Db, id: string): Promise<boolean> {
   const rows = await db
     .update(internalKeys)
@@ -28,7 +28,7 @@ export async function disableInternalKey(db: Db, id: string): Promise<boolean> {
   return rows.length > 0;
 }
 
-/** 修改每月預算；只能改有效的金鑰 */
+/** Info: (20261219 - Luphia) 修改每月預算；只能改有效的金鑰 */
 export async function setInternalKeyBudget(db: Db, id: string, budgetMicro: bigint | null): Promise<boolean> {
   const rows = await db
     .update(internalKeys)
@@ -39,7 +39,7 @@ export async function setInternalKeyBudget(db: Db, id: string, budgetMicro: bigi
 }
 
 /**
- * 全部內部金鑰，附本月的成本、請求數與預算用量（進行中的請求以預扣額計，與預算的判斷一致）。
+ * Info: (20261219 - Luphia) 全部內部金鑰，附本月的成本、請求數與預算用量（進行中的請求以預扣額計，與預算的判斷一致）。
  * 有效的在前，其次依建立時間新到舊。
  */
 export async function listInternalKeys(db: Db) {
@@ -65,7 +65,7 @@ export async function listInternalKeys(db: Db) {
   return rows.map(({ cost, used, n, ...k }) => ({ ...k, monthCostMicro: BigInt(cost), monthUsedMicro: BigInt(used), monthRequests: n }));
 }
 
-/** 本月全站上游成本：使用者與內部服務分開 */
+/** Info: (20261219 - Luphia) 本月全站上游成本：使用者與內部服務分開 */
 export async function monthCostBySource(db: Db): Promise<{ userMicro: bigint; internalMicro: bigint; internalRequests: number }> {
   const [r] = await db
     .select({
@@ -79,7 +79,7 @@ export async function monthCostBySource(db: Db): Promise<{ userMicro: bigint; in
 }
 
 
-/** 系統自己使用的內部金鑰（例如成本估算）：以金鑰雜湊找出，不存在時建立。回傳金鑰 id 與是否已停用。 */
+/** Info: (20261219 - Luphia) 系統自己使用的內部金鑰（例如成本估算）：以金鑰雜湊找出，不存在時建立。回傳金鑰 id 與是否已停用。 */
 export async function ensureSystemInternalKey(db: Db, k: { name: string; note: string; keyHash: string; keyPrefix: string }): Promise<{ id: string; disabled: boolean }> {
   await db.insert(internalKeys).values({ ...k, budgetMicro: null, createdBy: "system" }).onConflictDoNothing({ target: internalKeys.keyHash });
   const [row] = await db.select({ id: internalKeys.id, disabledAt: internalKeys.disabledAt }).from(internalKeys).where(eq(internalKeys.keyHash, k.keyHash)).limit(1);

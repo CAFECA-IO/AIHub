@@ -5,9 +5,9 @@ import { staticCatalog } from "./catalog";
 import { createApp, type ApiKeyInfo } from "./app";
 
 const issued = newApiKey();
-const MODEL = "anthropic/claude-sonnet-5-5"; // $2 / $10 每百萬 token
+const MODEL = "anthropic/claude-sonnet-5-5"; // Info: (20261219 - Luphia) $2 / $10 每百萬 token
 
-/** 記憶體內的帳本，行為對齊 @aihub/db 的 beginRequest／finishRequest */
+/** Info: (20261219 - Luphia) 記憶體內的帳本，行為對齊 @aihub/db 的 beginRequest／finishRequest */
 function harness(o: { balanceMicro?: bigint; limitMicro?: bigint | null; apiKey?: string | null; upstream?: (req: Request) => Response | Promise<Response> } = {}) {
   let balance = o.balanceMicro ?? 10_000_000n;
   const begun: BeginRequest[] = [];
@@ -115,17 +115,17 @@ describe("POST /v1/chat/completions：非串流", () => {
     expect(call.url).toBe("https://upstream.test/v1/messages");
     expect(call.headers.get("x-api-key")).toBe("sk-ant-test");
     expect(call.headers.get("anthropic-version")).toBe("2023-06-01");
-    expect(call.headers.get("authorization")).toBeNull(); // 使用者的 AIHub 金鑰不會送到上游
+    expect(call.headers.get("authorization")).toBeNull(); // Info: (20261219 - Luphia) 使用者的 AIHub 金鑰不會送到上游
     expect(call.body).toEqual({ model: "claude-sonnet-5-5", max_tokens: 2000, messages: [{ role: "user", content: [{ type: "text", text: "你好" }] }] });
   });
 
   it("先預扣成本上限，結算後只扣實際成本", async () => {
     const h = harness({ balanceMicro: 1_000_000n });
     await h.post(ask());
-    // 預扣：估計輸入（很小）× $2 + 2,000 × $10 ≈ $0.02
+    // Info: (20261219 - Luphia) 預扣：估計輸入（很小）× $2 + 2,000 × $10 ≈ $0.02
     expect(h.begun[0]!.reserveMicro).toBeGreaterThanOrEqual(20_000n);
     expect(h.begun[0]!.reserveMicro).toBeLessThan(21_000n);
-    // 實際：1,000 × $2/M + 500 × $10/M = $0.007
+    // Info: (20261219 - Luphia) 實際：1,000 × $2/M + 500 × $10/M = $0.007
     expect(h.finished[0]).toMatchObject({ status: "ok", costMicro: 7_000n, promptTokens: 1000, completionTokens: 500, upstreamId: "msg_1" });
     expect(h.balance()).toBe(1_000_000n - 7_000n);
   });
@@ -136,7 +136,7 @@ describe("POST /v1/chat/completions：非串流", () => {
     expect(res.status).toBe(402);
     const body = (await res.json()) as { error: { code: string; deposit: { info: string; quote: string } } };
     expect(body.error.code).toBe("insufficient_credits");
-    // 告訴程式去哪裡儲值
+    // Info: (20261219 - Luphia) 告訴程式去哪裡儲值
     expect(body.error.deposit).toMatchObject({ info: "/v1/deposit", quote: "/v1/deposit/quote" });
     expect(h.upstreamCalls).toHaveLength(0);
     expect(h.balance()).toBe(10_000n);
@@ -150,7 +150,7 @@ describe("POST /v1/chat/completions：非串流", () => {
   });
 
   it("沒指定 max_tokens 而額度不夠預設值時，自動調降到負擔得起的上限", async () => {
-    // 預設 16,000 × $10/M = $0.16；額度只有 $0.05 → 約 5,000 個輸出 token
+    // Info: (20261219 - Luphia) 預設 16,000 × $10/M = $0.16；額度只有 $0.05 → 約 5,000 個輸出 token
     const h = harness({ balanceMicro: 50_000n });
     const res = await h.post(ask({ max_tokens: undefined }));
     expect(res.status).toBe(200);
@@ -243,7 +243,7 @@ describe("POST /v1/chat/completions：串流", () => {
     const lines = dataLines(await (await h.post(ask({ stream: true }))).text());
     expect(lines).not.toContain("[DONE]");
     expect(JSON.parse(lines.at(-1)!).error.code).toBe("overloaded_error");
-    // 輸入 1,000 token 已知；輸出以已送出的 6 位元組估為 3 個 token：1,000×2 + 3×10 = 2,030 pico → 進位
+    // Info: (20261219 - Luphia) 輸入 1,000 token 已知；輸出以已送出的 6 位元組估為 3 個 token：1,000×2 + 3×10 = 2,030 pico → 進位
     expect(h.finished[0]).toMatchObject({ status: "error", errorCode: "overloaded_error", promptTokens: 1000, completionTokens: 3, costMicro: 2_030n });
   });
 });

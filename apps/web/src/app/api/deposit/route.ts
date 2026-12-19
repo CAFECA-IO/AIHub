@@ -7,7 +7,7 @@ import { getSession } from "@/server/session";
 
 export const dynamic = "force-dynamic";
 
-/** 入金資訊：入金合約的設定快照（由 chain-worker 寫入）與這個帳號最近的入金紀錄 */
+/** Info: (20261219 - Luphia) 入金資訊：入金合約的設定快照（由 chain-worker 寫入）與這個帳號最近的入金紀錄 */
 export async function GET() {
   const s = await getSession();
   if (!s) return jsonError(401, "unauthenticated", "請先登入");

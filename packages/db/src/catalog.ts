@@ -6,7 +6,7 @@ export type ProviderRow = typeof providers.$inferSelect;
 export type ModelRow = typeof models.$inferSelect;
 export type { PriceTierRow };
 
-/** 全部供應商與模型（含停用的），依排序欄位 */
+/** Info: (20261219 - Luphia) 全部供應商與模型（含停用的），依排序欄位 */
 export async function loadCatalog(db: Db): Promise<{ providers: ProviderRow[]; models: ModelRow[] }> {
   const [p, m] = await Promise.all([db.select().from(providers).orderBy(asc(providers.sort), asc(providers.id)), db.select().from(models).orderBy(asc(models.sort), asc(models.id))]);
   return { providers: p, models: m };
@@ -26,7 +26,7 @@ async function record(db: Db, actor: string, target: string, action: string, det
   await db.insert(catalogEvents).values({ actor, target, action, detail: detail ?? null });
 }
 
-/** 設定或清除上游金鑰；cipher 為 null 表示清除。換金鑰後先前的檢查結果作廢。 */
+/** Info: (20261219 - Luphia) 設定或清除上游金鑰；cipher 為 null 表示清除。換金鑰後先前的檢查結果作廢。 */
 export async function setProviderKey(db: Db, actor: string, id: string, key: { cipher: string; last4: string } | null): Promise<boolean> {
   const rows = await db
     .update(providers)
@@ -64,13 +64,13 @@ export interface ModelInput {
   maxOutputTokens: number | null;
   prices: PriceTierRow[];
   note: string | null;
-  /** 與預設值不同的能力欄位 */
+  /** Info: (20261219 - Luphia) 與預設值不同的能力欄位 */
   capabilities: Record<string, unknown>;
 }
 
 const priceSummary = (p: PriceTierRow[]) => p.map((t) => `${t.minPromptTokens > 0 ? `≥${t.minPromptTokens}: ` : ""}${t.input}/${t.output}/${t.cacheRead}/${t.cacheWrite5m}/${t.cacheWrite1h}`).join("；");
 
-/** 新增模型（預設停用）。id 已存在時回傳 false。 */
+/** Info: (20261219 - Luphia) 新增模型（預設停用）。id 已存在時回傳 false。 */
 export async function createModel(db: Db, actor: string, m: ModelInput): Promise<string | null> {
   const id = `${m.providerId}/${m.upstreamId}`;
   const rows = await db
@@ -83,7 +83,7 @@ export async function createModel(db: Db, actor: string, m: ModelInput): Promise
   return id;
 }
 
-/** 修改模型的名稱、規格與價格。已完成的請求以當時的價格入帳，不受影響。 */
+/** Info: (20261219 - Luphia) 修改模型的名稱、規格與價格。已完成的請求以當時的價格入帳，不受影響。 */
 export async function updateModel(db: Db, actor: string, id: string, m: Omit<ModelInput, "providerId" | "upstreamId">): Promise<boolean> {
   const before = await getModel(db, id);
   if (!before) return false;

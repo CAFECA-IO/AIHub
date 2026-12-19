@@ -1,10 +1,10 @@
-# 多目標 Dockerfile：docker build --target gateway|web|chain-worker .
-# 一定要指定 --target。不指定時會建出最後一個階段（web，port 3000）。
+# Info: (20261219 - Luphia) 多目標 Dockerfile：docker build --target gateway|web|chain-worker .
+# Info: (20261219 - Luphia) 一定要指定 --target。不指定時會建出最後一個階段（web，port 3000）。
 FROM node:24-slim AS build
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH NEXT_TELEMETRY_DISABLED=1
 RUN corepack enable
 WORKDIR /repo
-# 先複製 manifest，讓相依套件的安裝層可被快取
+# Info: (20261219 - Luphia) 先複製 manifest，讓相依套件的安裝層可被快取
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/gateway/package.json apps/gateway/
 COPY apps/web/package.json apps/web/
@@ -24,7 +24,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 USER node
 
-# ---- gateway：單一打包檔 + migration ----
+# Info: (20261219 - Luphia) ---- gateway：單一打包檔 + migration ----
 FROM runtime AS gateway
 COPY --from=build /repo/apps/gateway/dist ./dist
 COPY --from=build /repo/packages/db/migrations ./migrations
@@ -32,12 +32,12 @@ ENV PORT=8080 MIGRATIONS_DIR=/app/migrations
 EXPOSE 8080
 CMD ["node", "dist/index.js"]
 
-# ---- chain-worker ----
+# Info: (20261219 - Luphia) ---- chain-worker ----
 FROM runtime AS chain-worker
 COPY --from=build /repo/apps/chain-worker/dist ./dist
 CMD ["node", "dist/index.js"]
 
-# ---- web：Next.js standalone 輸出 ----
+# Info: (20261219 - Luphia) ---- web：Next.js standalone 輸出 ----
 FROM runtime AS web
 ENV NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=build /repo/apps/web/.next/standalone ./

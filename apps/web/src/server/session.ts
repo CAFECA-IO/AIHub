@@ -17,7 +17,7 @@ export interface Session {
   recoveryPending: boolean;
 }
 
-/** cookie 一律 httpOnly；正式環境（https）加上 Secure */
+/** Info: (20261219 - Luphia) cookie 一律 httpOnly；正式環境（https）加上 Secure */
 export function cookieOptions(maxAge: number) {
   return { httpOnly: true, secure: publicOrigin().startsWith("https://"), sameSite: "lax" as const, path: "/", maxAge };
 }

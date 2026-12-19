@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 export const usd = (micro: bigint, maxFraction = 6) =>
   (Number(micro) / 1_000_000).toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: maxFraction });
 export const num = (n: number) => n.toLocaleString("en-US");
-/** 1,234 → 1,234；1,840,000 → 1.84M */
+/** Info: (20261219 - Luphia) 1,234 → 1,234；1,840,000 → 1.84M */
 export const compact = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 10_000 ? `${(n / 1000).toFixed(1)}K` : num(n));
 
 export function PageHeader({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
@@ -54,7 +54,7 @@ export interface Column {
 }
 
 /**
- * 資料表。寬螢幕是表格；手機上四欄以上的表格改成逐筆的清單（每筆第一欄為標題，其餘為「欄位名 … 值」）。
+ * Info: (20261219 - Luphia) 資料表。寬螢幕是表格；手機上四欄以上的表格改成逐筆的清單（每筆第一欄為標題，其餘為「欄位名 … 值」）。
  * rows 的每一列需與 columns 等長。
  */
 export function DataTable({ columns, rows, foot, empty, minWidth = 640 }: { columns: Column[]; rows: ReactNode[][]; foot?: ReactNode[]; empty?: string; minWidth?: number }) {
@@ -115,7 +115,7 @@ export function DataTable({ columns, rows, foot, empty, minWidth = 640 }: { colu
   );
 }
 
-/** 長條圖。手機上只顯示最後 7 筆。 */
+/** Info: (20261219 - Luphia) 長條圖。手機上只顯示最後 7 筆。 */
 export function Bars({ data, label }: { data: { label: string; value: number; display: string }[]; label: string }) {
   const max = Math.max(...data.map((d) => d.value), 0);
   const summary = data.map((d) => `${d.label} ${d.display}`).join("、");

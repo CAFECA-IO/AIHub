@@ -4,27 +4,27 @@ import { chainState, deposits, ledgerEntries, users } from "./schema";
 
 export interface NewDeposit {
   account: string;
-  /** CAIP-2，例如 eip155:28222 */
+  /** Info: (20261219 - Luphia) CAIP-2，例如 eip155:28222 */
   chain: string;
-  /** 入金合約的位址（小寫） */
+  /** Info: (20261219 - Luphia) 入金合約的位址（小寫） */
   contract: string;
   symbol: string;
-  /** 鏈上收到的數量（最小單位） */
+  /** Info: (20261219 - Luphia) 鏈上收到的數量（最小單位） */
   amountRaw: bigint;
-  /** 折算用的牌價（1 個完整單位折合多少 micro-USD） */
+  /** Info: (20261219 - Luphia) 折算用的牌價（1 個完整單位折合多少 micro-USD） */
   rateMicro: bigint;
   payer: string;
   seq: bigint;
   grossMicro: bigint;
   feeMicro: bigint;
   txHash: string;
-  /** 事件在區塊中的 log 位置 */
+  /** Info: (20261219 - Luphia) 事件在區塊中的 log 位置 */
   logIndex: number;
   blockNumber: bigint;
 }
 
 /**
- * 把一筆鏈上入金事件入帳：建立 deposits 紀錄與兩筆帳本分錄（入金全額、手續費）。
+ * Info: (20261219 - Luphia) 把一筆鏈上入金事件入帳：建立 deposits 紀錄與兩筆帳本分錄（入金全額、手續費）。
  * 以（鏈, 合約, 交易雜湊, log 位置）為唯一鍵，重複處理同一事件不會重複入帳。回傳是否為新入帳。
  * 事件中的帳號若從未登入過，會先建立使用者，額度等對方登入後即可使用。
  */
@@ -65,7 +65,7 @@ export async function listRecentDeposits(db: Db, account: string, limit = 10) {
   return db.select(depositColumns).from(deposits).where(eq(deposits.account, account)).orderBy(desc(deposits.createdAt)).limit(limit);
 }
 
-/** 這個帳號在某筆交易裡已入帳的入金（同一筆交易可能有多筆事件） */
+/** Info: (20261219 - Luphia) 這個帳號在某筆交易裡已入帳的入金（同一筆交易可能有多筆事件） */
 export async function findDepositsByTx(db: Db, account: string, txHash: string) {
   return db
     .select(depositColumns)

@@ -7,7 +7,7 @@ import { getSession } from "@/server/session";
 export const dynamic = "force-dynamic";
 
 /**
- * 主控台以錢包送出入金後查詢狀態：credited（已入帳）、pending（已上鏈、等入帳）、
+ * Info: (20261219 - Luphia) 主控台以錢包送出入金後查詢狀態：credited（已入帳）、pending（已上鏈、等入帳）、
  * reverted（交易執行失敗）、not_found（還沒上鏈，或不是給這個帳號的入金）。
  */
 export async function GET(req: Request) {
@@ -27,7 +27,7 @@ export async function GET(req: Request) {
     if (r.reverted) return Response.json({ status: "reverted" });
     return Response.json({ status: r.events.some((e) => e.account === s.account) ? "pending" : "not_found" });
   } catch {
-    // RPC 暫時連不上：當作還沒查到，前端會再試
+    // Info: (20261219 - Luphia) RPC 暫時連不上：當作還沒查到，前端會再試
     return Response.json({ status: "not_found" });
   }
 }

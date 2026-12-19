@@ -42,7 +42,7 @@ export default async function Knowledge({ searchParams }: { searchParams: Promis
     </div>
   );
 
-  // 沒有方案、也沒有資料：介紹頁
+  // Info: (20261219 - Luphia) 沒有方案、也沒有資料：介紹頁
   if (!active && stats.count === 0) {
     return (
       <>

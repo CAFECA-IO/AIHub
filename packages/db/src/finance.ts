@@ -1,9 +1,9 @@
-/** 成本與收入：月度彙總、估算參數、AI 估算紀錄。呼叫端必須先確認操作者是管理者。 */
+/** Info: (20261219 - Luphia) 成本與收入：月度彙總、估算參數、AI 估算紀錄。呼叫端必須先確認操作者是管理者。 */
 import { desc, eq, sql } from "drizzle-orm";
 import type { Db } from "./index";
 import { financeEstimates, settings } from "./schema";
 
-/** 月份鍵：台北時間的 YYYY-MM。時區寫成常數，避免 select 與 group by 被當成不同的參數。 */
+/** Info: (20261219 - Luphia) 月份鍵：台北時間的 YYYY-MM。時區寫成常數，避免 select 與 group by 被當成不同的參數。 */
 const month = (col: string) => sql.raw(`to_char(${col} at time zone 'Asia/Taipei', 'YYYY-MM')`);
 
 export interface MonthRow {
@@ -11,21 +11,21 @@ export interface MonthRow {
   deposits: number;
   grossMicro: bigint;
   feeMicro: bigint;
-  /** 使用者請求的上游成本 */
+  /** Info: (20261219 - Luphia) 使用者請求的上游成本 */
   upstreamMicro: bigint;
-  /** 使用者被扣的用量款（帳本的預扣加結算），正常等於上游成本 */
+  /** Info: (20261219 - Luphia) 使用者被扣的用量款（帳本的預扣加結算），正常等於上游成本 */
   chargedMicro: bigint;
-  /** 上游成本中由優惠點數支付的部分 */
+  /** Info: (20261219 - Luphia) 上游成本中由優惠點數支付的部分 */
   pointsMicro: bigint;
-  /** 內部服務金鑰的上游成本 */
+  /** Info: (20261219 - Luphia) 內部服務金鑰的上游成本 */
   internalMicro: bigint;
-  /** 月費收入（扣除以優惠點數支付的部分） */
+  /** Info: (20261219 - Luphia) 月費收入（扣除以優惠點數支付的部分） */
   planCashMicro: bigint;
-  /** 以優惠點數支付的月費（沒有實際收入，也不產生上游成本） */
+  /** Info: (20261219 - Luphia) 以優惠點數支付的月費（沒有實際收入，也不產生上游成本） */
   planPointsMicro: bigint;
 }
 
-/** since 之後每個月的金流與成本，月份由舊到新，沒有資料的月份也會列出 */
+/** Info: (20261219 - Luphia) since 之後每個月的金流與成本，月份由舊到新，沒有資料的月份也會列出 */
 export async function financeMonthly(db: Db, since: Date): Promise<MonthRow[]> {
   const iso = since.toISOString();
   const [dep, req, charged, plans] = await Promise.all([
@@ -38,7 +38,7 @@ export async function financeMonthly(db: Db, since: Date): Promise<MonthRow[]> {
         coalesce(sum(points_micro) filter (where account is not null), 0)::text as pts,
         coalesce(sum(cost_micro) filter (where internal_key_id is not null), 0)::text as internal
       from requests where created_at >= ${iso}::timestamptz and status <> 'pending' group by 1`),
-    // 扣款依請求的月份歸屬，避免跨月結算造成差異
+    // Info: (20261219 - Luphia) 扣款依請求的月份歸屬，避免跨月結算造成差異
     db.execute<{ m: string; charged: string }>(sql`
       select ${month("r.created_at")} as m, (-coalesce(sum(l.amount_micro), 0))::text as charged
       from ledger_entries l join requests r on r.id = l.request_id
@@ -53,7 +53,7 @@ export async function financeMonthly(db: Db, since: Date): Promise<MonthRow[]> {
     if (!r) rows.set(m, (r = { month: m, deposits: 0, grossMicro: 0n, feeMicro: 0n, upstreamMicro: 0n, chargedMicro: 0n, pointsMicro: 0n, internalMicro: 0n, planCashMicro: 0n, planPointsMicro: 0n }));
     return r;
   };
-  // 先列出期間內的每個月
+  // Info: (20261219 - Luphia) 先列出期間內的每個月
   const tz = (d: Date) => new Date(d.getTime() + 8 * 3600_000);
   for (let d = tz(since), end = tz(new Date()); d.getUTCFullYear() * 12 + d.getUTCMonth() <= end.getUTCFullYear() * 12 + end.getUTCMonth(); d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) {
     get(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
@@ -65,7 +65,7 @@ export async function financeMonthly(db: Db, since: Date): Promise<MonthRow[]> {
   return [...rows.values()].sort((a, b) => a.month.localeCompare(b.month));
 }
 
-/** since 之後每個月、每把內部金鑰的上游成本 */
+/** Info: (20261219 - Luphia) since 之後每個月、每把內部金鑰的上游成本 */
 export async function internalCostMonthly(db: Db, since: Date) {
   const rows = await db.execute<{ m: string; id: string; name: string; cost: string }>(sql`
     select ${month("r.created_at")} as m, k.id, k.name, coalesce(sum(r.cost_micro), 0)::text as cost
@@ -75,7 +75,7 @@ export async function internalCostMonthly(db: Db, since: Date) {
 }
 
 /**
- * since 之後每個月、每個 Locutus 模型的用量。Locutus 的呼叫價格為 0（不產生上游成本），
+ * Info: (20261219 - Luphia) since 之後每個月、每個 Locutus 模型的用量。Locutus 的呼叫價格為 0（不產生上游成本），
  * 它的成本是節點的硬體，所以這裡統計的是請求數與 token 數。
  */
 export async function locutusUsageMonthly(db: Db, since: Date) {
@@ -88,7 +88,7 @@ export async function locutusUsageMonthly(db: Db, since: Date) {
   return (rows as unknown as Row[]).map((r) => ({ month: r.m, modelId: r.model, requests: r.n, failed: r.failed, promptTokens: Number(r.prompt), completionTokens: Number(r.completion), latencyMs: Number(r.ms) }));
 }
 
-/** 使用者用量依供應商與模型（since 之後） */
+/** Info: (20261219 - Luphia) 使用者用量依供應商與模型（since 之後） */
 export async function costByModel(db: Db, since: Date) {
   const rows = await db.execute<{ provider: string; model: string; cost: string; n: number }>(sql`
     select provider, model_id as model, coalesce(sum(cost_micro), 0)::text as cost, count(*)::int as n
@@ -98,7 +98,7 @@ export async function costByModel(db: Db, since: Date) {
 }
 
 /**
- * 使用者尚未用掉的額度，分成儲值（預收款，屬於負債）與仍有效的優惠點數（不是負債，但用掉時平臺要付上游成本）。
+ * Info: (20261219 - Luphia) 使用者尚未用掉的額度，分成儲值（預收款，屬於負債）與仍有效的優惠點數（不是負債，但用掉時平臺要付上游成本）。
  * 帳本總和包含尚未做到期處理的點數，這裡一併扣除。
  */
 export async function unusedCredits(db: Db): Promise<{ cashMicro: bigint; pointsMicro: bigint }> {
@@ -112,18 +112,18 @@ export async function unusedCredits(db: Db): Promise<{ cashMicro: bigint; points
   return { cashMicro: BigInt(r.total) - points - BigInt(r.unprocessed), pointsMicro: points };
 }
 
-/** 資料庫目前的大小（位元組），提供給 AI 估算硬體成本 */
+/** Info: (20261219 - Luphia) 資料庫目前的大小（位元組），提供給 AI 估算硬體成本 */
 export async function databaseSizeBytes(db: Db): Promise<number> {
   const rows = await db.execute<{ size: string }>(sql`select pg_database_size(current_database())::text as size`);
   return Number((rows as unknown as { size: string }[])[0]?.size ?? 0);
 }
 
-// ── 估算參數 ──
+// Info: (20261219 - Luphia) ── 估算參數 ──
 
 export interface FinanceParams {
-  /** 換匯成本率（%） */
+  /** Info: (20261219 - Luphia) 換匯成本率（%） */
   fxRatePercent: string;
-  /** 換匯基礎：上游成本，或全部入金 */
+  /** Info: (20261219 - Luphia) 換匯基礎：上游成本，或全部入金 */
   fxBase: "upstream" | "deposits";
   hwMonthlyUsd: string;
   updatedAt: Date | null;
@@ -150,12 +150,12 @@ export async function setFinanceParams(db: Db, actor: string, p: { fxRatePercent
   });
 }
 
-// ── AI 估算紀錄 ──
+// Info: (20261219 - Luphia) ── AI 估算紀錄 ──
 
 export type NewEstimate = Omit<typeof financeEstimates.$inferInsert, "id" | "status" | "decidedBy" | "decidedAt" | "createdAt">;
 
 export async function createEstimate(db: Db, e: NewEstimate): Promise<string> {
-  // 同一時間只保留一筆待決定的估算，舊的視為放棄
+  // Info: (20261219 - Luphia) 同一時間只保留一筆待決定的估算，舊的視為放棄
   return db.transaction(async (tx) => {
     await tx.update(financeEstimates).set({ status: "discarded", decidedBy: e.createdBy, decidedAt: sql`now()` }).where(eq(financeEstimates.status, "pending"));
     const [row] = await tx.insert(financeEstimates).values(e).returning({ id: financeEstimates.id });
@@ -167,7 +167,7 @@ export async function listEstimates(db: Db, limit = 5) {
   return db.select().from(financeEstimates).orderBy(desc(financeEstimates.createdAt)).limit(limit);
 }
 
-/** 套用或放棄待決定的估算；套用時一併寫入參數（換匯基礎不變）。回傳是否成功。 */
+/** Info: (20261219 - Luphia) 套用或放棄待決定的估算；套用時一併寫入參數（換匯基礎不變）。回傳是否成功。 */
 export async function decideEstimate(db: Db, actor: string, id: string, apply: boolean): Promise<boolean> {
   return db.transaction(async (tx) => {
     const [e] = await tx

@@ -1,4 +1,4 @@
-/** 把 Locutus 集線器接到閘道的 HTTP 伺服器：節點以 WebSocket 連到 `/locutus/link`。 */
+/** Info: (20261219 - Luphia) 把 Locutus 集線器接到閘道的 HTTP 伺服器：節點以 WebSocket 連到 `/locutus/link`。 */
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -8,14 +8,14 @@ export const LINK_PATH = "/locutus/link";
 
 export interface LinkServerOptions {
   path?: string;
-  /** 多久送一次 ping；節點 60 秒沒收到任何訊框會重連。預設 20 秒 */
+  /** Info: (20261219 - Luphia) 多久送一次 ping；節點 60 秒沒收到任何訊框會重連。預設 20 秒 */
   pingMs?: number;
-  /** 單一訊框的上限；回應內容以 data 訊框分段送來，預設 32 MiB */
+  /** Info: (20261219 - Luphia) 單一訊框的上限；回應內容以 data 訊框分段送來，預設 32 MiB */
   maxPayload?: number;
 }
 
 /**
- * 在 server 上處理 `/locutus/link` 的 WebSocket upgrade；其他路徑的 upgrade 一律拒絕。
+ * Info: (20261219 - Luphia) 在 server 上處理 `/locutus/link` 的 WebSocket upgrade；其他路徑的 upgrade 一律拒絕。
  * 回傳的函式會關閉所有節點連線並停止計時器。
  */
 export function attachLocutusLink(server: Server, hub: LocutusHub, o: LinkServerOptions = {}): () => void {
@@ -48,7 +48,7 @@ export function attachLocutusLink(server: Server, hub: LocutusHub, o: LinkServer
   };
   server.on("upgrade", onUpgrade);
 
-  // 存活檢查：上一輪 ping 之後沒有任何回應的連線直接切斷
+  // Info: (20261219 - Luphia) 存活檢查：上一輪 ping 之後沒有任何回應的連線直接切斷
   const timer = setInterval(() => {
     for (const ws of wss.clients) {
       if (alive.get(ws) === false) {

@@ -6,7 +6,7 @@ const env = process.env;
 const POLL_MS = Number(env.DEPOSIT_POLL_MS ?? 20_000);
 
 if (!env.DATABASE_URL) {
-  // 沒有資料庫就沒有事可做；只輸出心跳，讓部署不會因為尚未設定而失敗
+  // Info: (20261219 - Luphia) 沒有資料庫就沒有事可做；只輸出心跳，讓部署不會因為尚未設定而失敗
   console.warn("chain-worker idle: missing DATABASE_URL");
   setInterval(() => console.log(`chain-worker idle heartbeat ${new Date().toISOString()}`), 5 * 60_000);
 } else {
@@ -19,7 +19,7 @@ if (!env.DATABASE_URL) {
   };
 
   /**
-   * 要讀哪個入金合約：環境變數 AIHUB_DEPOSIT_CONTRACT 與 AIHUB_DEPOSIT_START_BLOCK 都設定時以它們為準；
+   * Info: (20261219 - Luphia) 要讀哪個入金合約：環境變數 AIHUB_DEPOSIT_CONTRACT 與 AIHUB_DEPOSIT_START_BLOCK 都設定時以它們為準；
    * 否則用後臺部署後存在 settings 的合約。每一輪都重新讀，後臺部署或換合約後不必重啟。
    */
   const resolve = async (chainId: number): Promise<{ address: string; startBlock: bigint } | { idle: string }> => {
@@ -46,7 +46,7 @@ if (!env.DATABASE_URL) {
       if (target.idle !== lastIdle) console.warn(JSON.stringify({ event: "chain_worker_idle", reason: target.idle }));
       lastIdle = target.idle;
       current = null;
-      // 沒有人在處理入金時撤掉快照，主控台不再顯示過時的入金資訊
+      // Info: (20261219 - Luphia) 沒有人在處理入金時撤掉快照，主控台不再顯示過時的入金資訊
       await deleteChainState(db, DEPOSIT_SNAPSHOT_KEY);
       return;
     }
@@ -68,7 +68,7 @@ if (!env.DATABASE_URL) {
     try {
       await tick();
     } catch (e) {
-      // 設定格式錯誤、資料庫暫時連不上等：記錄後下一輪再試
+      // Info: (20261219 - Luphia) 設定格式錯誤、資料庫暫時連不上等：記錄後下一輪再試
       console.error(JSON.stringify({ event: "tick_failed", error: String(e) }));
     }
     if (!stopping) timer = setTimeout(loop, POLL_MS);

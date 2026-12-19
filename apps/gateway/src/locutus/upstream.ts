@@ -1,5 +1,5 @@
 /**
- * 把集線器當成一個 OpenAI 相容的上游：閘道的相容路徑照常準備請求、解析回應與計費，
+ * Info: (20261219 - Luphia) 把集線器當成一個 OpenAI 相容的上游：閘道的相容路徑照常準備請求、解析回應與計費，
  * 只有「送出去」這一步改成派給 Locutus 節點。另外是 Locutus 模型的請求限制（思考等級、輸出上限、上下文）。
  */
 import { BadRequestError, sseData, type CompatRequest, type ModelInfo } from "@aihub/providers";
@@ -8,7 +8,7 @@ import { HubError, type DispatchRequest, type DispatchResponse } from "./hub";
 export type LocutusDispatch = (req: DispatchRequest) => Promise<DispatchResponse>;
 
 /**
- * 派給節點並包成 Response。沒有節點、節點都滿、節點在回應之前失敗時，回傳帶錯誤內容的 Response
+ * Info: (20261219 - Luphia) 派給節點並包成 Response。沒有節點、節點都滿、節點在回應之前失敗時，回傳帶錯誤內容的 Response
  * （由相容路徑的上游錯誤處理轉成對外的錯誤）；呼叫端自己取消時丟出例外。
  */
 export async function locutusFetch(dispatch: LocutusDispatch, req: DispatchRequest, o: { aggregate?: boolean } = {}): Promise<Response> {
@@ -18,18 +18,18 @@ export async function locutusFetch(dispatch: LocutusDispatch, req: DispatchReque
   } catch (e) {
     if (!(e instanceof HubError) || e.reason === "aborted") throw e;
     const type = e.reason === "no_node" ? "locutus_unavailable" : e.reason === "busy" ? "locutus_busy" : e.reason === "unlinked" ? "locutus_unlinked" : "locutus_node_error";
-    // 節點回報的 4xx（不供應這個模型或格式）是平臺的設定問題，不是呼叫端的請求錯誤：一律以 503 表示暫時不可用
+    // Info: (20261219 - Luphia) 節點回報的 4xx（不供應這個模型或格式）是平臺的設定問題，不是呼叫端的請求錯誤：一律以 503 表示暫時不可用
     const status = e.reason === "node" && e.status >= 500 && e.status !== 503 ? 502 : 503;
     return Response.json({ error: { type, message: e.message } }, { status, headers: e.reason === "busy" ? { "retry-after": "10" } : {} });
   }
-  // 沒有讀取收據的人：避免未處理的拒絕（收據由集線器自己保存）
+  // Info: (20261219 - Luphia) 沒有讀取收據的人：避免未處理的拒絕（收據由集線器自己保存）
   void res.receipt.catch(() => {});
   if (o.aggregate && res.status === 200 && /event-stream/i.test(res.contentType)) return aggregateCompletion(res.body);
   return new Response(res.body, { status: res.status, headers: { "content-type": res.contentType } });
 }
 
 /**
- * 對節點一律用串流（Borg 的要求）：節點的取消要等後端送出下一段資料才生效，非串流請求只能等整個算完，
+ * Info: (20261219 - Luphia) 對節點一律用串流（Borg 的要求）：節點的取消要等後端送出下一段資料才生效，非串流請求只能等整個算完，
  * 逾時或節點收尾時 GPU 會被白白佔住。呼叫端要非串流回應時，由閘道把串流組回一個完整的回應。
  */
 function streamingBody(body: string): string {
@@ -40,7 +40,7 @@ function streamingBody(body: string): string {
 type Delta = { role?: string; content?: string | null; reasoning_content?: string | null; refusal?: string | null; tool_calls?: { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }[] };
 type Chunk = { id?: string; created?: number; model?: string; system_fingerprint?: string; choices?: { index?: number; delta?: Delta; finish_reason?: string | null }[]; usage?: unknown; error?: unknown };
 
-/** 把 Chat Completions 的串流組成非串流的回應。串流中有錯誤事件，或沒有正常結束，回 502。 */
+/** Info: (20261219 - Luphia) 把 Chat Completions 的串流組成非串流的回應。串流中有錯誤事件，或沒有正常結束，回 502。 */
 export async function aggregateCompletion(stream: ReadableStream<Uint8Array>): Promise<Response> {
   const head: { id?: string; created?: number; model?: string; system_fingerprint?: string } = {};
   const choices = new Map<number, { content: string; reasoning: string; refusal: string; tools: Map<number, { id: string; type: string; name: string; args: string }>; finish: string | null }>();
@@ -111,15 +111,15 @@ export async function aggregateCompletion(stream: ReadableStream<Uint8Array>): P
   });
 }
 
-/** 沒指定 max_tokens 時的輸出上限：Qwen4 的思考 token 很多，A6000 上 16,384 token 約 4 分鐘（PLAN 18.5） */
+/** Info: (20261219 - Luphia) 沒指定 max_tokens 時的輸出上限：Qwen4 的思考 token 很多，A6000 上 16,384 token 約 4 分鐘（PLAN 18.5） */
 export const LOCUTUS_DEFAULT_MAX_TOKENS = 16_384;
-/** 請求沒指定時的思考等級 */
+/** Info: (20261219 - Luphia) 請求沒指定時的思考等級 */
 export const LOCUTUS_DEFAULT_EFFORT = "low";
-/** 這些等級降為 high：建議的思考上限會用掉整個上下文 */
+/** Info: (20261219 - Luphia) 這些等級降為 high：建議的思考上限會用掉整個上下文 */
 const CAPPED_EFFORTS = new Set(["xhigh", "max"]);
 
 /**
- * Locutus 模型的請求限制，套在已經準備好的相容請求上：
+ * Info: (20261219 - Luphia) Locutus 模型的請求限制，套在已經準備好的相容請求上：
  * - 沒指定思考等級時用 low；off 改寫成後端的 none；xhigh 降為 high（後端的等級是 none、low、medium、high）
  * - 沒指定輸出上限時用 16,384（仍受模型的 maxOutputTokens 限制）
  * - 估計的輸入超過上下文長度回 400；輸入加輸出超過時把輸出上限調降到放得下
@@ -129,7 +129,7 @@ export function applyLocutusPolicy(t: CompatRequest, model: ModelInfo): string[]
   const adjusted: string[] = [];
   const effort = t.body.reasoning_effort;
   if (effort === undefined || effort === null) t.body.reasoning_effort = LOCUTUS_DEFAULT_EFFORT;
-  // 節點的後端（Strata）把「不思考」寫成 none
+  // Info: (20261219 - Luphia) 節點的後端（Strata）把「不思考」寫成 none
   else if (typeof effort === "string" && effort.toLowerCase() === "off") t.body.reasoning_effort = "none";
   else if (typeof effort === "string" && CAPPED_EFFORTS.has(effort.toLowerCase())) {
     t.body.reasoning_effort = "high";

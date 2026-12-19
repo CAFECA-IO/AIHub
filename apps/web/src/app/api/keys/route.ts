@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   const name = typeof body?.name === "string" ? body.name.trim() : "";
   if (name.length < 1 || name.length > 50) return jsonError(400, "invalid_name", "名稱需為 1 到 50 個字");
 
-  // 累計花費上限：選填，留空表示不限
+  // Info: (20261219 - Luphia) 累計花費上限：選填，留空表示不限
   let limitMicro: bigint | null = null;
   const rawLimit = typeof body?.limitUsd === "string" ? body.limitUsd.trim() : typeof body?.limitUsd === "number" ? String(body.limitUsd) : "";
   if (rawLimit !== "") {
@@ -50,6 +50,6 @@ export async function POST(req: Request) {
     .insert(apiKeys)
     .values({ account: s.account, name, keyHash: k.hash, keyPrefix: k.prefix, limitMicro })
     .returning({ id: apiKeys.id, name: apiKeys.name, prefix: apiKeys.keyPrefix, createdAt: apiKeys.createdAt, lastUsedAt: apiKeys.lastUsedAt });
-  // 完整金鑰只在這裡回傳一次，之後無法再取得
+  // Info: (20261219 - Luphia) 完整金鑰只在這裡回傳一次，之後無法再取得
   return Response.json({ key: k.key, record: row }, { status: 201 });
 }

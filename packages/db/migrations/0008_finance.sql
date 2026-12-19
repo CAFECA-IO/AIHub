@@ -22,5 +22,5 @@ CREATE TABLE "settings" (
 );
 --> statement-breakpoint
 CREATE INDEX "finance_estimates_created_idx" ON "finance_estimates" USING btree ("created_at");--> statement-breakpoint
--- 估算參數的初始值（估算值，請在後臺依實際帳單修改）
+-- Info: (20261219 - Luphia) 估算參數的初始值（估算值，請在後臺依實際帳單修改）
 INSERT INTO "settings" ("key", "value") VALUES ('fx_rate_percent', '0.50'), ('fx_base', 'upstream'), ('hw_monthly_usd', '120.00') ON CONFLICT DO NOTHING;

@@ -1,8 +1,8 @@
-/** 測試用的假節點：照 Borg `link.rs` 的行為簽 hello 與收據。只給測試使用。 */
+/** Info: (20261219 - Luphia) 測試用的假節點：照 Borg `link.rs` 的行為簽 hello 與收據。只給測試使用。 */
 import { privateKeyToAccount } from "viem/accounts";
 import { helloMessage, receiptMessage, requestHash, type NodeModel, type Receipt } from "./proto";
 
-/** Hardhat #0；Borg 的測試向量用同一把（`crates/borg-locutus/tests/link.rs`） */
+/** Info: (20261219 - Luphia) Hardhat #0；Borg 的測試向量用同一把（`crates/borg-locutus/tests/link.rs`） */
 export const HARDHAT0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80" as const;
 export const HARDHAT1 = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d" as const;
 

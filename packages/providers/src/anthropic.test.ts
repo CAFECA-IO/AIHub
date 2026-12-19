@@ -94,7 +94,7 @@ describe("toAnthropicRequest", () => {
   });
 
   it("輸入 token 的估計不低於「每 2 位元組 1 個 token」", () => {
-    const text = "字".repeat(1000); // 3,000 位元組
+    const text = "字".repeat(1000); // Info: (20261219 - Luphia) 3,000 位元組
     expect(toAnthropicRequest(req({ messages: [{ role: "user", content: text }] }), sonnet).estimatedInputTokens).toBeGreaterThanOrEqual(1500);
   });
 
@@ -161,7 +161,7 @@ describe("fromAnthropicMessage", () => {
   });
 });
 
-// ── 串流 ──
+// Info: (20261219 - Luphia) ── 串流 ──
 const ev = (o: unknown) => `event: x\ndata: ${JSON.stringify(o)}\n\n`;
 const STREAM = [
   ev({ type: "message_start", message: { id: "msg_s", usage: { input_tokens: 25, output_tokens: 1 } } }),
@@ -177,7 +177,7 @@ const STREAM = [
   ev({ type: "message_stop" }),
 ].join("");
 
-/** 把字串切成任意大小的位元組區塊，模擬網路分段（包含切在多位元組字元中間） */
+/** Info: (20261219 - Luphia) 把字串切成任意大小的位元組區塊，模擬網路分段（包含切在多位元組字元中間） */
 function byteStream(text: string, size: number): ReadableStream<Uint8Array> {
   const bytes = new TextEncoder().encode(text);
   let i = 0;
@@ -232,7 +232,7 @@ describe("串流轉換", () => {
     expect(state.error).toEqual({ type: "overloaded_error", message: "Overloaded" });
     expect(chunks.at(-1)!.choices[0]!.delta).toEqual({ content: "哈" });
     expect(state.usage.inputTokens).toBe(25);
-    expect(estimateOutputTokens(state)).toBe(2); // 3 位元組 → 2 個 token
+    expect(estimateOutputTokens(state)).toBe(2); // Info: (20261219 - Luphia) 3 位元組 → 2 個 token
   });
 
   it("連線被切斷（沒有 message_stop）時標示為未完成", async () => {

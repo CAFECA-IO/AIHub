@@ -1,5 +1,5 @@
 /**
- * OpenAI Chat Completions ↔ Anthropic Messages API 的轉換。
+ * Info: (20261219 - Luphia) OpenAI Chat Completions ↔ Anthropic Messages API 的轉換。
  *
  * 支援：文字與圖片輸入、system 訊息、stop、max_tokens、串流、工具呼叫（含平行呼叫、舊版 functions）、
  * response_format（json_schema 走 output_config.format；json_object 以 system 說明盡力而為）、
@@ -34,9 +34,9 @@ import {
 } from "./openai";
 
 export const ANTHROPIC_VERSION = "2023-06-01";
-/** 呼叫端沒有指定 max_tokens 時的預設值。Claude 5.5 系列的思考 token 也算在 max_tokens 內，設太小容易被截斷。 */
+/** Info: (20261219 - Luphia) 呼叫端沒有指定 max_tokens 時的預設值。Claude 5.5 系列的思考 token 也算在 max_tokens 內，設太小容易被截斷。 */
 export const DEFAULT_MAX_TOKENS = 16_000;
-/** 預估輸入 token 時每張圖片的估計值（實際依解析度而定，這裡取保守值） */
+/** Info: (20261219 - Luphia) 預估輸入 token 時每張圖片的估計值（實際依解析度而定，這裡取保守值） */
 const IMAGE_TOKEN_ESTIMATE = 5_000;
 
 type MediaBlock = { type: "text"; text: string } | { type: "image"; source: { type: "base64"; media_type: string; data: string } | { type: "url"; url: string } };
@@ -71,11 +71,11 @@ export interface AnthropicRequest {
 
 export interface Translated {
   body: AnthropicRequest;
-  /** 呼叫端是否自己指定了 max_tokens */
+  /** Info: (20261219 - Luphia) 呼叫端是否自己指定了 max_tokens */
   maxTokensExplicit: boolean;
-  /** 輸入 token 的保守估計，用來預扣額度 */
+  /** Info: (20261219 - Luphia) 輸入 token 的保守估計，用來預扣額度 */
   estimatedInputTokens: number;
-  /** 送給上游的工具名稱 → 呼叫端的原名（名稱不合 Anthropic 格式時會被換掉） */
+  /** Info: (20261219 - Luphia) 送給上游的工具名稱 → 呼叫端的原名（名稱不合 Anthropic 格式時會被換掉） */
   toolNames: Map<string, string>;
 }
 
@@ -90,7 +90,7 @@ const UNSUPPORTED: Record<string, string> = {
 const present = (v: unknown): boolean => v !== undefined && v !== null && v !== false && !(Array.isArray(v) && v.length === 0);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** OpenAI 的 tools（或舊版 functions）→ Anthropic 的 tools */
+/** Info: (20261219 - Luphia) OpenAI 的 tools（或舊版 functions）→ Anthropic 的 tools */
 function toAnthropicTools(req: ChatCompletionRequest): { tools: AnthropicTool[]; names: string[] } | null {
   const raw = present(req.tools) ? req.tools : present(req.functions) ? (req.functions as unknown[]).map((f) => ({ type: "function", function: f })) : null;
   if (!raw) return null;
@@ -117,7 +117,7 @@ function toAnthropicTools(req: ChatCompletionRequest): { tools: AnthropicTool[];
   return { tools, names };
 }
 
-/** OpenAI 工具呼叫的 arguments（JSON 字串）→ Anthropic 的 input 物件 */
+/** Info: (20261219 - Luphia) OpenAI 工具呼叫的 arguments（JSON 字串）→ Anthropic 的 input 物件 */
 function parseArguments(args: unknown, at: string): unknown {
   if (args === undefined || args === null || args === "") return {};
   if (isObj(args)) return args;
@@ -130,7 +130,7 @@ function parseArguments(args: unknown, at: string): unknown {
   }
 }
 
-/** 呼叫端帶回的 reasoning_details → Anthropic 的 thinking 區塊（只還原 Anthropic 產生、帶簽章的部分） */
+/** Info: (20261219 - Luphia) 呼叫端帶回的 reasoning_details → Anthropic 的 thinking 區塊（只還原 Anthropic 產生、帶簽章的部分） */
 function thinkingBlocks(m: ChatMessage): AnthropicBlock[] {
   const out: AnthropicBlock[] = [];
   for (const d of readReasoningDetails(m)) {
@@ -151,22 +151,22 @@ export function toAnthropicRequest(req: ChatCompletionRequest, model: ModelInfo)
   if (Array.isArray(modalities) && modalities.some((m) => m !== "text")) throw new BadRequestError("Only text output is supported.", "modalities");
   const caps = capsOf(model);
 
-  // ── 工具 ──
+  // Info: (20261219 - Luphia) ── 工具 ──
   const translatedTools = toAnthropicTools(req);
   if (translatedTools && !caps.tools) throw new BadRequestError(`The model \`${model.id}\` does not support tool calling.`, "tools");
   const toolNames = toolNameMap(translatedTools?.names ?? []);
 
-  // ── 結構化輸出 ──
+  // Info: (20261219 - Luphia) ── 結構化輸出 ──
   const format = planResponseFormat(req.response_format, caps, false);
 
   const system: string[] = [];
   const messages: AnthropicRequest["messages"] = [];
-  // 舊版 function_call 沒有 ID：依序配對 role: "function" 的結果
+  // Info: (20261219 - Luphia) 舊版 function_call 沒有 ID：依序配對 role: "function" 的結果
   const pendingFunctions: { id: string; name: string }[] = [];
   let legacyCount = 0;
 
   const push = (role: "user" | "assistant", blocks: AnthropicBlock[]) => {
-    if (blocks.length === 0) return; // 空訊息直接略過，Anthropic 不接受空內容
+    if (blocks.length === 0) return; // Info: (20261219 - Luphia) 空訊息直接略過，Anthropic 不接受空內容
     const last = messages[messages.length - 1];
     if (last && last.role === role) last.content.push(...blocks);
     else messages.push({ role, content: blocks });
@@ -224,14 +224,14 @@ export function toAnthropicRequest(req: ChatCompletionRequest, model: ModelInfo)
       pendingFunctions.push({ id, name: m.function_call.name });
       blocks.push({ type: "tool_use", id, name: anthropicToolName(m.function_call.name), input: parseArguments(m.function_call.arguments, `${at}.function_call.arguments`) });
     }
-    // 只有思考區塊、沒有其他內容的訊息不送（Anthropic 不接受以思考區塊結尾的 assistant 訊息）
+    // Info: (20261219 - Luphia) 只有思考區塊、沒有其他內容的訊息不送（Anthropic 不接受以思考區塊結尾的 assistant 訊息）
     if (blocks.every((b) => b.type === "thinking" || b.type === "redacted_thinking")) return;
     push("assistant", blocks);
   });
 
   if (messages.length === 0) throw new BadRequestError("At least one user message is required.", "messages");
   if (messages[0]!.role !== "user") throw new BadRequestError("The first non-system message must be from the user.", "messages");
-  // Anthropic 要求工具結果排在 user 訊息的最前面
+  // Info: (20261219 - Luphia) Anthropic 要求工具結果排在 user 訊息的最前面
   for (const m of messages) {
     if (m.role === "user") m.content.sort((a, b) => Number(b.type === "tool_result") - Number(a.type === "tool_result"));
   }
@@ -269,7 +269,7 @@ export function toAnthropicRequest(req: ChatCompletionRequest, model: ModelInfo)
     if (tc) body.tool_choice = tc;
   }
 
-  // 保守估計：文字每 2 個 UTF-8 位元組算 1 個 token；工具定義、工具呼叫與結果以 JSON 長度計；另加每則訊息的固定開銷
+  // Info: (20261219 - Luphia) 保守估計：文字每 2 個 UTF-8 位元組算 1 個 token；工具定義、工具呼叫與結果以 JSON 長度計；另加每則訊息的固定開銷
   let bytes = Buffer.byteLength(systemText);
   let images = 0;
   for (const m of messages) {
@@ -307,7 +307,7 @@ function toBlocks(content: unknown, at: string): MediaBlock[] {
   return out;
 }
 
-// ───────────────────────── 回應 ─────────────────────────
+// Info: (20261219 - Luphia) ───────────────────────── 回應 ─────────────────────────
 
 interface AnthropicUsage {
   input_tokens?: number;
@@ -317,7 +317,7 @@ interface AnthropicUsage {
   cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number } | null;
 }
 
-/** 把上游的 usage 併入目前的用量；串流時後到的事件只會帶部分欄位 */
+/** Info: (20261219 - Luphia) 把上游的 usage 併入目前的用量；串流時後到的事件只會帶部分欄位 */
 export function mergeUsage(prev: Usage, u: AnthropicUsage | null | undefined): Usage {
   if (!u) return prev;
   const next = { ...prev };
@@ -330,7 +330,7 @@ export function mergeUsage(prev: Usage, u: AnthropicUsage | null | undefined): U
     next.cacheWrite1hTokens = h1 ?? 0;
     next.cacheWrite5mTokens = m5 ?? 0;
   } else if (typeof u.cache_creation_input_tokens === "number") {
-    // 沒有細分時全部視為 5 分鐘快取
+    // Info: (20261219 - Luphia) 沒有細分時全部視為 5 分鐘快取
     next.cacheWrite5mTokens = u.cache_creation_input_tokens;
     next.cacheWrite1hTokens = 0;
   }
@@ -370,7 +370,7 @@ export interface Completed {
 }
 
 /**
- * 非串流回應 → OpenAI 格式。
+ * Info: (20261219 - Luphia) 非串流回應 → OpenAI 格式。
  * 工具呼叫放在 tool_calls（名稱換回呼叫端的原名）；思考內容放在 reasoning 與 reasoning_details，
  * 呼叫端在下一輪把整則 assistant 訊息原樣帶回，就能還原成帶簽章的 thinking 區塊。
  */
@@ -410,9 +410,9 @@ export function fromAnthropicMessage(msg: AnthropicMessage, publicModel: string,
   };
 }
 
-// ───────────────────────── 串流 ─────────────────────────
+// Info: (20261219 - Luphia) ───────────────────────── 串流 ─────────────────────────
 
-/** 把位元組串流切成 SSE 事件的 data 內容（一個事件一個字串） */
+/** Info: (20261219 - Luphia) 把位元組串流切成 SSE 事件的 data 內容（一個事件一個字串） */
 export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   let buf = "";
@@ -442,15 +442,15 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator
 export interface StreamState {
   usage: Usage;
   upstreamId: string | null;
-  /** 已送出的文字位元組數；上游中途失敗、拿不到最終用量時用來估算輸出 token */
+  /** Info: (20261219 - Luphia) 已送出的文字位元組數；上游中途失敗、拿不到最終用量時用來估算輸出 token */
   emittedBytes: number;
-  /** 上游是否正常送完（收到 message_stop） */
+  /** Info: (20261219 - Luphia) 上游是否正常送完（收到 message_stop） */
   complete: boolean;
-  /** 上游在串流中回報的錯誤 */
+  /** Info: (20261219 - Luphia) 上游在串流中回報的錯誤 */
   error: { type: string; message: string } | null;
-  /** 上游的結束原因（stop_reason） */
+  /** Info: (20261219 - Luphia) 上游的結束原因（stop_reason） */
   stopReason: string | null;
-  /** 是否送出過非空白文字、工具呼叫（用來判斷空回應） */
+  /** Info: (20261219 - Luphia) 是否送出過非空白文字、工具呼叫（用來判斷空回應） */
   sawText: boolean;
   sawTools: boolean;
 }
@@ -458,7 +458,7 @@ export interface StreamState {
 export const newStreamState = (): StreamState => ({ usage: ZERO_USAGE, upstreamId: null, emittedBytes: 0, complete: false, error: null, stopReason: null, sawText: false, sawTools: false });
 
 /**
- * Anthropic 串流事件 → OpenAI chunk。state 會隨事件更新，呼叫端在串流結束後讀取用量。
+ * Info: (20261219 - Luphia) Anthropic 串流事件 → OpenAI chunk。state 會隨事件更新，呼叫端在串流結束後讀取用量。
  * 工具呼叫以 tool_calls 片段送出（依 index 接起來）；思考內容以 reasoning 與 reasoning_details 片段送出，
  * reasoning_details 的 index 是上游內容區塊的位置，呼叫端依 index 把文字與簽章接起來。
  */
@@ -476,7 +476,7 @@ export async function* toChatChunks(
     ...(o.includeUsage ? { usage: null } : {}),
   });
   let stopReason: string | null = null;
-  /** 上游內容區塊 index → 工具呼叫的序號，以及是否已送出參數 */
+  /** Info: (20261219 - Luphia) 上游內容區塊 index → 工具呼叫的序號，以及是否已送出參數 */
   const tools = new Map<number, { n: number; args: boolean }>();
   const fmt = ANTHROPIC_REASONING_FORMAT;
 
@@ -530,7 +530,7 @@ export async function* toChatChunks(
         break;
       }
       case "content_block_stop": {
-        // 沒有參數的工具呼叫上游不會送參數片段；補上 "{}"，呼叫端才能直接 JSON.parse
+        // Info: (20261219 - Luphia) 沒有參數的工具呼叫上游不會送參數片段；補上 "{}"，呼叫端才能直接 JSON.parse
         const t = tools.get(Number(ev.index));
         if (t && !t.args) {
           t.args = true;
@@ -551,12 +551,12 @@ export async function* toChatChunks(
         state.error = { type: String(ev.error?.type ?? "api_error"), message: String(ev.error?.message ?? "Upstream error") };
         return;
       default:
-        break; // ping 等
+        break; // Info: (20261219 - Luphia) ping 等
     }
   }
 }
 
-/** 上游中途失敗時估算輸出 token：每 2 個位元組算 1 個（保守，偏向不低估） */
+/** Info: (20261219 - Luphia) 上游中途失敗時估算輸出 token：每 2 個位元組算 1 個（保守，偏向不低估） */
 export function estimateOutputTokens(state: StreamState): number {
   return Math.max(state.usage.outputTokens, Math.ceil(state.emittedBytes / 2));
 }

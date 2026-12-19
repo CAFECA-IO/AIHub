@@ -4,7 +4,7 @@ import { db } from "@/server/db";
 import { jsonError, requireSameOrigin } from "@/server/http";
 import { hubDisconnect } from "@/server/locutus";
 
-/** 啟用或停用節點。停用時同時切斷它目前的連線，進行中的請求會失敗。 */
+/** Info: (20261219 - Luphia) 啟用或停用節點。停用時同時切斷它目前的連線，進行中的請求會失敗。 */
 export async function POST(req: Request, { params }: { params: Promise<{ address: string }> }) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;

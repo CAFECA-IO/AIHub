@@ -1,5 +1,5 @@
 /**
- * OpenAI 相容上游的 /v1/chat/completions：請求原樣轉給上游，回應原樣轉回（只把模型代號換回對外名稱）。
+ * Info: (20261219 - Luphia) OpenAI 相容上游的 /v1/chat/completions：請求原樣轉給上游，回應原樣轉回（只把模型代號換回對外名稱）。
  * 計費流程與 Anthropic 相同：預扣 → 依上游回報的用量結算。
  */
 import { computeCostMicro, selectTier, ZERO_USAGE, type Usage } from "@aihub/billing";
@@ -43,9 +43,9 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   const { model } = upstream;
   const log = deps.log ?? (() => {});
 
-  // OpenAI 的模型帶工具時改走 Responses API（Chat Completions 不接受 GPT-6 系列的工具呼叫）
+  // Info: (20261219 - Luphia) OpenAI 的模型帶工具時改走 Responses API（Chat Completions 不接受 GPT-6 系列的工具呼叫）
   const viaResponses = wantsResponsesApi(req, model);
-  // Locutus 節點的模型：請求格式相同，只是經集線器派給節點，另有思考等級與輸出上限的限制
+  // Info: (20261219 - Luphia) Locutus 節點的模型：請求格式相同，只是經集線器派給節點，另有思考等級與輸出上限的限制
   const locutus = upstream.kind === "locutus";
   if (locutus && !deps.locutus) return c.json(err("This provider is not configured.", "upstream_error", "provider_unavailable"), 503);
   let t;
@@ -58,11 +58,11 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     throw e;
   }
 
-  // ── 預扣：估計輸入 + 輸出上限全部用完 ──
+  // Info: (20261219 - Luphia) ── 預扣：估計輸入 + 輸出上限全部用完 ──
   const reserveFor = (maxTokens: number) => computeCostMicro(model.prices, { inputTokens: t.estimatedInputTokens, outputTokens: maxTokens, cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 });
   let reserve = reserveFor(t.maxTokens);
   if (!t.maxTokensExplicit) {
-    // 呼叫端沒指定上限：額度不夠預設值時，調降到額度負擔得起的上限
+    // Info: (20261219 - Luphia) 呼叫端沒指定上限：額度不夠預設值時，調降到額度負擔得起的上限
     const balance = await deps.getBalanceMicro(key);
     if (balance !== null && reserve > balance) {
       const tier = selectTier(model.prices, t.estimatedInputTokens);
@@ -97,7 +97,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   const fail = (errorCode: string) => settle({ status: "error", costMicro: 0n, ...NO_USAGE, errorCode });
   const charge = (u: Usage) => ({ costMicro: computeCostMicro(model.prices, u), ...usageFields(u) });
 
-  // ── 呼叫上游 ──
+  // Info: (20261219 - Luphia) ── 呼叫上游 ──
   const upstreamAbort = new AbortController();
   const timeout = setTimeout(() => upstreamAbort.abort(), UPSTREAM_TIMEOUT_MS);
   let res: Response;
@@ -119,9 +119,9 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   if (!res.ok) {
     clearTimeout(timeout);
     const body = await res.json().catch(() => null);
-    // 有些上游把錯誤包在陣列裡
+    // Info: (20261219 - Luphia) 有些上游把錯誤包在陣列裡
     const m = mapUpstreamError(res.status, Array.isArray(body) ? body[0] : body);
-    // 集線器自己的錯誤（沒有節點、節點都滿、節點斷線）：用它的說明，不說成上游過載
+    // Info: (20261219 - Luphia) 集線器自己的錯誤（沒有節點、節點都滿、節點斷線）：用它的說明，不說成上游過載
     const hubError = locutus ? (body as { error?: { type?: string; message?: string } } | null)?.error : undefined;
     if (hubError?.type?.startsWith("locutus_") && hubError.message) Object.assign(m, { type: "upstream_error", message: hubError.message });
     if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", model.provider, res.status);
@@ -134,7 +134,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   const created = Math.floor(started / 1000);
   const chatId = `chatcmpl-${requestId}`;
 
-  // ── 非串流 ──
+  // Info: (20261219 - Luphia) ── 非串流 ──
   if (!t.stream && viaResponses) {
     try {
       const done = fromResponsesResult((await res.json()) as Parameters<typeof fromResponsesResult>[0], model.id, chatId, created);
@@ -162,7 +162,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
       if (msg) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, msg) });
       return c.json(body);
     } catch {
-      // 上游回了 200 但內容讀不完整：無法得知用量，不收費
+      // Info: (20261219 - Luphia) 上游回了 200 但內容讀不完整：無法得知用量，不收費
       await fail("upstream_invalid_response");
       return c.json(err("The upstream provider returned an invalid response.", "upstream_error", "upstream_invalid_response"), 502);
     } finally {
@@ -170,7 +170,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     }
   }
 
-  // ── 串流 ──
+  // Info: (20261219 - Luphia) ── 串流 ──
   if (!res.body) {
     clearTimeout(timeout);
     await fail("upstream_invalid_response");
@@ -183,8 +183,8 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
 
   return stream(c, async (out) => {
     const state = newCompatStreamState();
-    // 呼叫端中途斷線時不中止上游：用量在串流結尾才回報，讀完才能確實結算
-    // Locutus 節點例外：沒有人在讀就通知節點停止，不讓它為離開的呼叫端繼續佔用 GPU
+    // Info: (20261219 - Luphia) 呼叫端中途斷線時不中止上游：用量在串流結尾才回報，讀完才能確實結算
+    // Info: (20261219 - Luphia) Locutus 節點例外：沒有人在讀就通知節點停止，不讓它為離開的呼叫端繼續佔用 GPU
     let clientGone = false;
     out.onAbort(() => {
       clientGone = true;
@@ -215,7 +215,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
         clearInterval(keepalive);
         clearTimeout(timeout);
       }
-      // 拿不到用量時：輸入用估計值，輸出以已送出的內容估算
+      // Info: (20261219 - Luphia) 拿不到用量時：輸入用估計值，輸出以已送出的內容估算
       const usage = rs.usage ?? { ...ZERO_USAGE, inputTokens: t.estimatedInputTokens, outputTokens: Math.ceil(rs.emittedBytes / 2) };
       if (rs.finished && !rs.error && !interrupted) {
         await settle({ status: clientGone ? "aborted" : "ok", ...charge(usage), upstreamId: rs.upstreamId, errorCode: rs.usage ? undefined : "usage_estimated", finishReason: classifyFinish(rs.finishReason, { text: rs.sawText, tools: rs.sawTools }) });
@@ -234,7 +234,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
           try {
             collector.feed(JSON.parse(data));
           } catch {
-            // 無法解析的事件不轉發，也不收集
+            // Info: (20261219 - Luphia) 無法解析的事件不轉發，也不收集
           }
         }
         const relayed = relayCompatEvent(data, state, { model: model.id, includeUsage: t.includeUsage });
@@ -250,14 +250,14 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
 
     const upstreamId = state.upstreamId;
     if (!state.error && !interrupted && state.finished) {
-      // 正常結束。上游沒回報用量時（不支援 include_usage）以估算值入帳
+      // Info: (20261219 - Luphia) 正常結束。上游沒回報用量時（不支援 include_usage）以估算值入帳
       const usage = state.usage ?? estimateCompatUsage(state, t.estimatedInputTokens);
       await settle({ status: clientGone ? "aborted" : "ok", ...charge(usage), upstreamId, errorCode: state.usage ? undefined : "usage_estimated", finishReason: classifyFinish(state.finishReason, { text: state.sawText, tools: state.sawToolCalls }) });
       if (collector && !clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, collector.message()) });
       await send("data: [DONE]\n\n");
       return;
     }
-    // 上游沒有正常送完：已產生的內容照樣計費，用量以回報值或估算值為準
+    // Info: (20261219 - Luphia) 上游沒有正常送完：已產生的內容照樣計費，用量以回報值或估算值為準
     const usage = state.usage ?? estimateCompatUsage(state, t.estimatedInputTokens);
     const code = state.error?.type ?? "upstream_stream_interrupted";
     if (locutus && clientGone) return void (await settle({ status: "aborted", ...charge(usage), upstreamId, errorCode: state.usage ? undefined : "usage_estimated" }));

@@ -2,7 +2,7 @@ import { createDb, type Db } from "@aihub/db";
 
 const g = globalThis as { __aihubDb?: Db };
 
-/** 每個程序共用一個連線池 */
+/** Info: (20261219 - Luphia) 每個程序共用一個連線池 */
 export function db(): Db {
   if (!g.__aihubDb) {
     const url = process.env.DATABASE_URL;

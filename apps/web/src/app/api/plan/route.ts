@@ -5,7 +5,7 @@ import { getSession } from "@/server/session";
 
 const usd = (micro: bigint) => `$${(Number(micro) / 1_000_000).toFixed(2)}`;
 
-/** 月費方案：subscribe（訂閱或恢復續訂）、cancel、knowledge（開關知識經驗） */
+/** Info: (20261219 - Luphia) 月費方案：subscribe（訂閱或恢復續訂）、cancel、knowledge（開關知識經驗） */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;

@@ -8,21 +8,21 @@ export const dynamic = "force-dynamic";
 const MAX_ROWS = 10_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-// 試算表會把 = + - @ 開頭的儲存格當成公式；金鑰名稱是使用者自己取的，前面補一個單引號
+// Info: (20261219 - Luphia) 試算表會把 = + - @ 開頭的儲存格當成公式；金鑰名稱是使用者自己取的，前面補一個單引號
 const cell = (v: string | number) => {
   const s = String(v);
   const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
   return /[",\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 };
 
-/** 以目前的篩選條件匯出請求紀錄（最多 10,000 筆，新的在前）。只含計量資料，沒有請求與回應的內容。 */
+/** Info: (20261219 - Luphia) 以目前的篩選條件匯出請求紀錄（最多 10,000 筆，新的在前）。只含計量資料，沒有請求與回應的內容。 */
 export async function GET(req: Request) {
   const s = await getSession();
   if (!s) return jsonError(401, "unauthenticated", "請先登入");
   const q = new URL(req.url).searchParams;
   const range = q.get("range");
   const filter: UsageFilter = { account: s.account, since: range === "month" ? monthStart() : daysAgoStart(range === "30d" ? 29 : 6) };
-  // 金鑰以帳號限定在查詢條件內，填別人的金鑰代號只會查不到資料
+  // Info: (20261219 - Luphia) 金鑰以帳號限定在查詢條件內，填別人的金鑰代號只會查不到資料
   const key = q.get("key");
   if (key && UUID.test(key)) filter.apiKeyId = key;
   const model = q.get("model");

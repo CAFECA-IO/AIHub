@@ -5,7 +5,7 @@ import { jsonError, requireSameOrigin } from "@/server/http";
 
 const NUM = /^\d{1,7}(\.\d{1,4})?$/;
 
-/** 儲存估算參數 */
+/** Info: (20261219 - Luphia) 儲存估算參數 */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;

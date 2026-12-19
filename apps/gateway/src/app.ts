@@ -14,31 +14,31 @@ export interface ApiKeyInfo {
   name: string;
   keyPrefix: string;
   limitMicro: bigint | null;
-  /** 內部服務金鑰才有：每月預算（null 表示不限）。這時 account 不是使用者帳號。 */
+  /** Info: (20261219 - Luphia) 內部服務金鑰才有：每月預算（null 表示不限）。這時 account 不是使用者帳號。 */
   internal?: { budgetMicro: bigint | null };
-  /** 成功的呼叫是否保存為知識經驗 */
+  /** Info: (20261219 - Luphia) 成功的呼叫是否保存為知識經驗 */
   captureKnowledge?: boolean;
 }
 
 export interface AppDeps {
-  /** 檢查資料庫連線；失敗時丟出例外 */
+  /** Info: (20261219 - Luphia) 檢查資料庫連線；失敗時丟出例外 */
   pingDb?: () => Promise<void>;
-  /** 是否開啟 /debug/sse 串流測試端點 */
+  /** Info: (20261219 - Luphia) 是否開啟 /debug/sse 串流測試端點 */
   enableDebugSse?: boolean;
-  /** 以金鑰雜湊找出可用的 API Key；找不到或已停用回傳 null */
+  /** Info: (20261219 - Luphia) 以金鑰雜湊找出可用的 API Key；找不到或已停用回傳 null */
   findApiKey?: (keyHash: string) => Promise<ApiKeyInfo | null>;
-  /** 驗證通過後呼叫（更新最後使用時間）；失敗不影響請求 */
+  /** Info: (20261219 - Luphia) 驗證通過後呼叫（更新最後使用時間）；失敗不影響請求 */
   onApiKeyUsed?: (key: ApiKeyInfo) => void;
-  /** 這把金鑰目前可用的額度：使用者金鑰為帳號餘額；內部金鑰為本月剩餘預算（不限時為 null） */
+  /** Info: (20261219 - Luphia) 這把金鑰目前可用的額度：使用者金鑰為帳號餘額；內部金鑰為本月剩餘預算（不限時為 null） */
   getBalanceMicro?: (key: ApiKeyInfo) => Promise<bigint | null>;
-  /** 聊天端點所需的上游與計費相依；未提供時不註冊 /v1/chat/completions */
+  /** Info: (20261219 - Luphia) 聊天端點所需的上游與計費相依；未提供時不註冊 /v1/chat/completions */
   chat?: Omit<ChatDeps, "getBalanceMicro">;
-  /** 代理以自己的金鑰開帳號（/v1/auth/*、DELETE /v1/key）；未提供時不註冊 */
+  /** Info: (20261219 - Luphia) 代理以自己的金鑰開帳號（/v1/auth/*、DELETE /v1/key）；未提供時不註冊 */
   agents?: AgentDeps;
-  /** 純 API 的儲值（/v1/deposit*）；未提供時不註冊 */
+  /** Info: (20261219 - Luphia) 純 API 的儲值（/v1/deposit*）；未提供時不註冊 */
   deposit?: DepositDeps;
   /**
-   * 給後臺（web）查詢與操作 Locutus 集線器的內部端點（/internal/locutus/*）；未提供時不註冊。
+   * Info: (20261219 - Luphia) 給後臺（web）查詢與操作 Locutus 集線器的內部端點（/internal/locutus/*）；未提供時不註冊。
    * token 為 null（主金鑰不可用）時一律回 503。
    */
   locutusAdmin?: { token: string | null; status: () => unknown; disconnect: (address: string) => boolean };
@@ -46,7 +46,7 @@ export interface AppDeps {
 
 type Env = { Variables: { apiKey: ApiKeyInfo } };
 
-/** OpenAI 相容的錯誤格式 */
+/** Info: (20261219 - Luphia) OpenAI 相容的錯誤格式 */
 const apiError = (message: string, type: string, code: string) => ({ error: { message, type, code } });
 
 const microToUsd = (micro: bigint): number => Number(micro) / 1_000_000;
@@ -55,7 +55,7 @@ export function createApp(deps: AppDeps = {}) {
   const app = new Hono<Env>();
 
   /**
-   * 要求 AIHub 金鑰：`Authorization: Bearer sk-aihub-…`，或 Anthropic SDK 使用的 `x-api-key: sk-aihub-…`。
+   * Info: (20261219 - Luphia) 要求 AIHub 金鑰：`Authorization: Bearer sk-aihub-…`，或 Anthropic SDK 使用的 `x-api-key: sk-aihub-…`。
    * format 決定驗證失敗時的錯誤格式。
    */
   const requireKey = (format: "openai" | "anthropic") =>
@@ -76,7 +76,7 @@ export function createApp(deps: AppDeps = {}) {
   const requireApiKey = requireKey("openai");
 
   /**
-   * 每個 /v1/* 回應都帶 x-request-id：計費的請求用帳本裡的請求編號（由各端點設定）；
+   * Info: (20261219 - Luphia) 每個 /v1/* 回應都帶 x-request-id：計費的請求用帳本裡的請求編號（由各端點設定）；
    * 其他回應（金鑰無效、參數錯誤、額度不足等在預扣前就結束的請求）在這裡補一個，並把錯誤記到 log，回報時能對得上。
    */
   app.use("/v1/*", async (c, next) => {
@@ -86,7 +86,7 @@ export function createApp(deps: AppDeps = {}) {
     try {
       c.res.headers.set("x-request-id", id);
     } catch {
-      // 標頭不可修改（例如直接轉回上游的回應）：複製一份
+      // Info: (20261219 - Luphia) 標頭不可修改（例如直接轉回上游的回應）：複製一份
       c.res = new Response(c.res.body, c.res);
       c.res.headers.set("x-request-id", id);
     }
@@ -98,22 +98,22 @@ export function createApp(deps: AppDeps = {}) {
       code = b.error?.code ?? b.error?.type ?? null;
       message = typeof b.error?.message === "string" ? b.error.message.slice(0, 300) : null;
     } catch {
-      // 不是 JSON 的錯誤回應
+      // Info: (20261219 - Luphia) 不是 JSON 的錯誤回應
     }
     let model: unknown = null;
     try {
       model = ((await c.req.json()) as { model?: unknown } | null)?.model ?? null;
     } catch {
-      // 沒有本文或不是 JSON
+      // Info: (20261219 - Luphia) 沒有本文或不是 JSON
     }
     const key = c.get("apiKey") as ApiKeyInfo | undefined;
     console.log(JSON.stringify({ event: "request_rejected", requestId: id, path: c.req.path, status: c.res.status, account: key?.account ?? null, model, code, message }));
   });
 
-  // 存活檢查：程序有回應即可
+  // Info: (20261219 - Luphia) 存活檢查：程序有回應即可
   app.get("/healthz", (c) => c.json({ status: "ok" }));
 
-  // 就緒檢查：資料庫可連線才算就緒
+  // Info: (20261219 - Luphia) 就緒檢查：資料庫可連線才算就緒
   app.get("/readyz", async (c) => {
     try {
       await deps.pingDb?.();
@@ -123,7 +123,7 @@ export function createApp(deps: AppDeps = {}) {
     }
   });
 
-  // OpenAI 相容的模型清單，附上游原價
+  // Info: (20261219 - Luphia) OpenAI 相容的模型清單，附上游原價
   app.get("/v1/models", async (c) => c.json(listModels(deps.chat ? await deps.chat.catalog.list() : [])));
 
   if (deps.chat) {
@@ -135,13 +135,13 @@ export function createApp(deps: AppDeps = {}) {
       chat,
     );
 
-    // Anthropic 原生端點：請求與回應原樣直通，可直接搭配 Anthropic SDK 使用
+    // Info: (20261219 - Luphia) Anthropic 原生端點：請求與回應原樣直通，可直接搭配 Anthropic SDK 使用
     const messagesLimit = bodyLimit({ maxSize: 32 * 1024 * 1024, onError: (c) => c.json(anthropicError("request_too_large", "Request body is too large (limit 32 MB)."), 413) });
     app.post("/v1/messages", requireKey("anthropic"), messagesLimit, createMessagesHandler({ ...deps.chat, getBalanceMicro: deps.getBalanceMicro ?? (async () => 0n) }));
     app.post("/v1/messages/count_tokens", requireKey("anthropic"), messagesLimit, createCountTokensHandler(deps.chat));
   }
 
-  // 目前這把金鑰的資訊與帳號餘額；也用來確認金鑰是否有效
+  // Info: (20261219 - Luphia) 目前這把金鑰的資訊與帳號餘額；也用來確認金鑰是否有效
   app.get("/v1/key", requireApiKey, async (c) => {
     const key = c.get("apiKey");
     const balance = deps.getBalanceMicro ? await deps.getBalanceMicro(key) : 0n;
@@ -169,7 +169,7 @@ export function createApp(deps: AppDeps = {}) {
 
   if (deps.locutusAdmin) {
     const admin = deps.locutusAdmin;
-    // 內部端點：web 以主金鑰導出的權杖呼叫；web 只轉發 /v1/*，外部連不到這裡
+    // Info: (20261219 - Luphia) 內部端點：web 以主金鑰導出的權杖呼叫；web 只轉發 /v1/*，外部連不到這裡
     const guard = createMiddleware(async (c, next) => {
       if (!admin.token) return c.json(apiError("The gateway's secret key is not configured.", "server_error", "not_configured"), 503);
       const got = Buffer.from(/^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "");
@@ -189,8 +189,8 @@ export function createApp(deps: AppDeps = {}) {
   if (deps.deposit) registerDepositRoutes(app, deps.deposit, requireApiKey);
 
   if (deps.enableDebugSse) {
-    // 串流測試：每隔 interval 毫秒送一筆事件，共 count 筆。
-    // 經過反向代理後若事件是「一筆一筆」到達而非最後一次全到，代表代理沒有緩衝 SSE。
+    // Info: (20261219 - Luphia) 串流測試：每隔 interval 毫秒送一筆事件，共 count 筆。
+    // Info: (20261219 - Luphia) 經過反向代理後若事件是「一筆一筆」到達而非最後一次全到，代表代理沒有緩衝 SSE。
     app.get("/debug/sse", (c) => {
       const count = clamp(Number(c.req.query("count") ?? 10), 1, 600);
       const interval = clamp(Number(c.req.query("interval") ?? 1000), 0, 60_000);

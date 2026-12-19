@@ -54,7 +54,7 @@ function Field({ label, value, copyable = true }: { label: string; value: string
   );
 }
 
-/** 輸入想儲值的美元金額，算出要付的 BOLT 與交易內容 */
+/** Info: (20261219 - Luphia) 輸入想儲值的美元金額，算出要付的 BOLT 與交易內容 */
 function PayCard({ cfg, account, onCredited }: { cfg: DepositConfig; account: `0x${string}`; onCredited: () => void }) {
   const rate = BigInt(cfg.usdMicroPerBolt);
   const min = BigInt(cfg.minDepositUsdMicro);
@@ -119,7 +119,7 @@ function PayCard({ cfg, account, onCredited }: { cfg: DepositConfig; account: `0
   );
 }
 
-/** 瀏覽器錢包（EIP-1193，例如 MetaMask）注入的 window.ethereum */
+/** Info: (20261219 - Luphia) 瀏覽器錢包（EIP-1193，例如 MetaMask）注入的 window.ethereum */
 interface Eip1193 {
   request(args: { method: string; params?: unknown[] }): Promise<unknown>;
 }
@@ -140,9 +140,9 @@ const errorText = (e: unknown): string => {
   return /insufficient funds/i.test(m) ? "錢包的 BOLT 不夠（含手續費）。" : `錢包回報錯誤：${m.slice(0, 200)}`;
 };
 
-/** 以瀏覽器錢包付款：連接 → 切換到 BorgChain（沒有就新增）→ 送出交易 → 追蹤到入帳 */
+/** Info: (20261219 - Luphia) 以瀏覽器錢包付款：連接 → 切換到 BorgChain（沒有就新增）→ 送出交易 → 追蹤到入帳 */
 function WalletPay({ cfg, wei, data, onCredited }: { cfg: DepositConfig; wei: bigint; data: `0x${string}`; onCredited: () => void }) {
-  // 錢包是瀏覽器擴充功能注入的，只在掛載後判斷，避免伺服器與瀏覽器的畫面不一致
+  // Info: (20261219 - Luphia) 錢包是瀏覽器擴充功能注入的，只在掛載後判斷，避免伺服器與瀏覽器的畫面不一致
   const [hasWallet, setHasWallet] = useState<boolean | null>(null);
   const [st, setSt] = useState<PayState>({ kind: "idle" });
   useEffect(() => setHasWallet(walletOf() !== null), []);
@@ -155,7 +155,7 @@ function WalletPay({ cfg, wei, data, onCredited }: { cfg: DepositConfig; wei: bi
     try {
       await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: chainHex }] });
     } catch (e) {
-      // 4902：錢包還沒有這條鏈，先新增（新增時錢包通常會順便切換）
+      // Info: (20261219 - Luphia) 4902：錢包還沒有這條鏈，先新增（新增時錢包通常會順便切換）
       if ((e as { code?: number }).code !== 4902) throw e;
       await eth.request({
         method: "wallet_addEthereumChain",
@@ -174,7 +174,7 @@ function WalletPay({ cfg, wei, data, onCredited }: { cfg: DepositConfig; wei: bi
   };
 
   const follow = async (hash: string) => {
-    // 最多追 5 分鐘；之後使用者可以在入金紀錄看結果
+    // Info: (20261219 - Luphia) 最多追 5 分鐘；之後使用者可以在入金紀錄看結果
     for (let i = 0; i < 100; i++) {
       await new Promise((r) => setTimeout(r, 3000));
       const r = (await fetch(`/api/deposit/tx?hash=${hash}`).then((x) => x.json()).catch(() => null)) as { status?: string; creditMicro?: string } | null;
@@ -284,7 +284,7 @@ export function DepositPanel() {
 
   useEffect(() => {
     void load();
-    // 每 20 秒更新牌價與入金紀錄
+    // Info: (20261219 - Luphia) 每 20 秒更新牌價與入金紀錄
     const t = setInterval(() => void load(), 20_000);
     return () => clearInterval(t);
   }, [load]);

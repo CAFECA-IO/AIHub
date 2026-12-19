@@ -20,12 +20,12 @@ export default async function AdminUsage({ searchParams }: { searchParams: Promi
   await requireAdminPage();
   const sp = await searchParams;
   const range = one(sp, "range") in RANGES ? (one(sp, "range") as keyof typeof RANGES) : "30d";
-  // 預設只看使用者的用量；內部服務金鑰的成本由平臺負擔，另外統計
+  // Info: (20261219 - Luphia) 預設只看使用者的用量；內部服務金鑰的成本由平臺負擔，另外統計
   const source = one(sp, "source") in SOURCES ? (one(sp, "source") as keyof typeof SOURCES) : "user";
   const filter: UsageFilter = { since: range === "month" ? monthStart() : daysAgoStart(range === "7d" ? 6 : 29), source };
   const modelIds = await allModelIds();
   if (modelIds.includes(one(sp, "model"))) filter.modelId = one(sp, "model");
-  // 「進行中」只用來篩選下方的請求紀錄，統計數字不分狀態
+  // Info: (20261219 - Luphia) 「進行中」只用來篩選下方的請求紀錄，統計數字不分狀態
   const status = one(sp, "status") in STATUSES ? (one(sp, "status") as keyof typeof STATUSES) : "";
   const listFilter: UsageFilter = status === "abnormal" ? { ...filter, abnormalFinish: true } : { ...filter, status: status || undefined };
   const page = pageOf(sp.page);

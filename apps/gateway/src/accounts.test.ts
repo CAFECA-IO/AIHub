@@ -87,7 +87,7 @@ beforeEach(() => {
   st = { keys: [], nonces: new Set(), disabled: new Set(), deposits: [], events: new Map(), snap: snapshot() };
 });
 
-/** 走完代理開帳號的流程，回傳 API 金鑰 */
+/** Info: (20261219 - Luphia) 走完代理開帳號的流程，回傳 API 金鑰 */
 async function signUp(a = app(), body: Record<string, unknown> = {}) {
   const n = (await (await a.request(`/v1/auth/nonce?address=${agent.address}`)).json()) as { data: { message: string } };
   const signature = await agent.signMessage({ message: n.data.message });
@@ -114,7 +114,7 @@ describe("代理開帳號", () => {
     const me = await a.request("/v1/key", { headers: bearer(body.data.key) });
     expect(((await me.json()) as { data: { account: string } }).data.account).toBe(ACCOUNT);
 
-    // 第二把：同一個帳號
+    // Info: (20261219 - Luphia) 第二把：同一個帳號
     const again = (await (await signUp(a)).json()) as { data: { created_account: boolean; name: string } };
     expect(again.data).toMatchObject({ created_account: false, name: "agent" });
   });
@@ -218,7 +218,7 @@ describe("儲值 API", () => {
     const ev: DepositEvent = { account: ACCOUNT as `0x${string}`, payer: ACCOUNT as `0x${string}`, amountWei: 1000n * BOLT, usdMicro: 100_000_000n, rate: 100_000n, seq: 1n, txHash: tx as `0x${string}`, logIndex: 0, blockNumber: 5n, blockHash: "0x01" };
     st.events.set(tx, [ev]);
     expect(await get(tx)).toMatchObject({ status: "pending", amount: "1000", gross_usd: 100, fee_usd: 5, credit_usd: 95, credited_at: null });
-    // 別人帳號的入金不顯示
+    // Info: (20261219 - Luphia) 別人帳號的入金不顯示
     st.events.set(other, [{ ...ev, account: "0x0000000000000000000000000000000000000001", txHash: other as `0x${string}` }]);
     expect((await get(other)).status).toBe("not_found");
 

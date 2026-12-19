@@ -1,4 +1,4 @@
-/** 管理後臺的查詢：全站的使用者、金流與系統狀態。呼叫端必須先確認操作者是管理者。 */
+/** Info: (20261219 - Luphia) 管理後臺的查詢：全站的使用者、金流與系統狀態。呼叫端必須先確認操作者是管理者。 */
 import { and, desc, eq, gte, ilike, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "./index";
 import { getBalanceMicro } from "./queries";
@@ -10,14 +10,14 @@ const sumText = (col: unknown) => sql<string>`coalesce(sum(${col}), 0)::text`;
 export interface AdminOverview {
   users: number;
   newUsers: number;
-  /** 全站尚未用掉的額度：所有帳本分錄的總和 */
+  /** Info: (20261219 - Luphia) 全站尚未用掉的額度：所有帳本分錄的總和 */
   totalBalanceMicro: bigint;
-  /** 使用者的請求（不含內部服務） */
+  /** Info: (20261219 - Luphia) 使用者的請求（不含內部服務） */
   today: { requests: number; costMicro: bigint };
-  /** 內部服務金鑰今日的請求與成本 */
+  /** Info: (20261219 - Luphia) 內部服務金鑰今日的請求與成本 */
   todayInternal: { requests: number; costMicro: bigint };
   month: { deposits: number; grossMicro: bigint; feeMicro: bigint };
-  /** 進行中超過 stuckMinutes 分鐘的請求數 */
+  /** Info: (20261219 - Luphia) 進行中超過 stuckMinutes 分鐘的請求數 */
   stuckRequests: number;
   lastHour: { requests: number; failed: number };
 }
@@ -51,27 +51,27 @@ export async function adminOverview(db: Db, o: { monthStart: Date; todayStart: D
   };
 }
 
-/** chain-worker 寫入的狀態：各鍵的值與更新時間 */
+/** Info: (20261219 - Luphia) chain-worker 寫入的狀態：各鍵的值與更新時間 */
 export async function listChainState(db: Db) {
   return db.select().from(chainState);
 }
 
-// 子查詢裡引用外層的 users.account 時必須寫出資料表名稱
+// Info: (20261219 - Luphia) 子查詢裡引用外層的 users.account 時必須寫出資料表名稱
 const balanceOf = sql<string>`coalesce((select sum(l.amount_micro) from ledger_entries l where l.account = "users"."account"), 0)`;
 
 export interface UserListFilter {
-  /** 帳號地址或代稱的一部分 */
+  /** Info: (20261219 - Luphia) 帳號地址或代稱的一部分 */
   q?: string;
   status?: "active" | "disabled";
   sort?: "balance" | "spend" | "login";
-  /** 「本月花費」的起算時間 */
+  /** Info: (20261219 - Luphia) 「本月花費」的起算時間 */
   monthStart: Date;
 }
 
 function userWhere(f: UserListFilter): SQL | undefined {
   const c: SQL[] = [];
   if (f.q) {
-    // 把使用者輸入中的萬用字元當成一般字元
+    // Info: (20261219 - Luphia) 把使用者輸入中的萬用字元當成一般字元
     const like = `%${f.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
     c.push(or(ilike(users.account, like), ilike(users.handle, like))!);
   }
@@ -86,7 +86,7 @@ export async function countUsers(db: Db, f: UserListFilter): Promise<number> {
 }
 
 export async function listUsers(db: Db, f: UserListFilter, page: { limit: number; offset: number }) {
-  // 手寫的 SQL 片段不會套用欄位的型別轉換，日期要自己轉成字串
+  // Info: (20261219 - Luphia) 手寫的 SQL 片段不會套用欄位的型別轉換，日期要自己轉成字串
   const spend = sql<string>`coalesce((select sum(r.cost_micro) from requests r where r.account = "users"."account" and r.created_at >= ${f.monthStart.toISOString()}::timestamptz), 0)`;
   const keys = sql<number>`(select count(*) from api_keys k where k.account = "users"."account" and k.disabled_at is null)::int`;
   const order = f.sort === "spend" ? desc(spend) : f.sort === "login" ? sql`${users.lastLoginAt} desc nulls last` : desc(balanceOf);
@@ -122,7 +122,7 @@ export async function getUserDetail(db: Db, account: string) {
   };
 }
 
-/** 停用或恢復帳號。停用後 API 金鑰與登入都立即失效。回傳帳號是否存在。 */
+/** Info: (20261219 - Luphia) 停用或恢復帳號。停用後 API 金鑰與登入都立即失效。回傳帳號是否存在。 */
 export async function setUserDisabled(db: Db, account: string, disabled: boolean): Promise<boolean> {
   const rows = await db
     .update(users)
@@ -169,7 +169,7 @@ export async function listAllDeposits(db: Db, limit = 20) {
 }
 
 /**
- * 入金對帳：入金紀錄（一筆鏈上事件一筆）的總額，應等於帳本中入金與手續費分錄的總額。
+ * Info: (20261219 - Luphia) 入金對帳：入金紀錄（一筆鏈上事件一筆）的總額，應等於帳本中入金與手續費分錄的總額。
  * 兩邊不一致代表有入金沒有記入帳本，或帳本被記了沒有對應事件的入金。
  */
 export async function depositReconciliation(db: Db, o: { contract?: string | null } = {}) {
@@ -181,7 +181,7 @@ export async function depositReconciliation(db: Db, o: { contract?: string | nul
         fee: sql<string>`coalesce(-sum(${ledgerEntries.amountMicro}) filter (where ${ledgerEntries.type} = 'fee'), 0)::text`,
       })
       .from(ledgerEntries),
-    // 目前這個入金合約已入帳的筆數（依合約的序號計），可與合約的 seq 對照
+    // Info: (20261219 - Luphia) 目前這個入金合約已入帳的筆數（依合約的序號計），可與合約的 seq 對照
     o.contract ? db.select({ n: count }).from(deposits).where(and(eq(deposits.contract, o.contract), isNotNull(deposits.seq))) : Promise.resolve([{ n: 0 }]),
   ]);
   const deposited = { count: d?.n ?? 0, grossMicro: BigInt(d?.gross ?? "0"), feeMicro: BigInt(d?.fee ?? "0") };

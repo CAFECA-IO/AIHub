@@ -30,7 +30,7 @@ function useAction() {
   return { busy, error, run };
 }
 
-/** 訂閱、恢復續訂、取消 */
+/** Info: (20261219 - Luphia) 訂閱、恢復續訂、取消 */
 export function PlanButtons({ state, fee }: { state: "none" | "active" | "cancelled"; fee: string }) {
   const { busy, error, run } = useAction();
   const confirm = useConfirm();
@@ -70,7 +70,7 @@ export function PlanButtons({ state, fee }: { state: "none" | "active" | "cancel
   );
 }
 
-/** 知識經驗的開關 */
+/** Info: (20261219 - Luphia) 知識經驗的開關 */
 export function KnowledgeToggle({ enabled, allowed }: { enabled: boolean; allowed: boolean }) {
   const { busy, error, run } = useAction();
   const confirm = useConfirm();
@@ -95,7 +95,7 @@ export function KnowledgeToggle({ enabled, allowed }: { enabled: boolean; allowe
   );
 }
 
-/** 刪除一筆或全部知識經驗 */
+/** Info: (20261219 - Luphia) 刪除一筆或全部知識經驗 */
 export function DeleteKnowledge({ id, all, count }: { id?: string; all?: boolean; count?: number }) {
   const { busy, error, run } = useAction();
   const confirm = useConfirm();

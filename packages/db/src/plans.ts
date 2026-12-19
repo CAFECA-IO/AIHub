@@ -1,4 +1,4 @@
-/** 月費方案：訂閱、取消、續扣、失效與知識經驗的保留期限 */
+/** Info: (20261219 - Luphia) 月費方案：訂閱、取消、續扣、失效與知識經驗的保留期限 */
 import { and, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { allocatePoints } from "./coupons";
 import type { Db } from "./index";
@@ -8,15 +8,15 @@ import { ledgerEntries, planCharges, settings, subscriptions } from "./schema";
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 export const PLAN_DAYS = 30;
-/** 續扣失敗後持續重試的天數，超過就視為方案失效 */
+/** Info: (20261219 - Luphia) 續扣失敗後持續重試的天數，超過就視為方案失效 */
 export const PAST_DUE_DAYS = 30;
-/** 方案失效後知識經驗保留的天數 */
+/** Info: (20261219 - Luphia) 方案失效後知識經驗保留的天數 */
 export const RETENTION_DAYS = 365;
 const DAY = 86_400_000;
 
 export type Subscription = typeof subscriptions.$inferSelect;
 
-/** 方案目前是否有效（含已取消但尚未到期） */
+/** Info: (20261219 - Luphia) 方案目前是否有效（含已取消但尚未到期） */
 export const isActive = (s: Subscription | null, now = new Date()): boolean => Boolean(s && s.periodEnd > now);
 
 export async function getSubscription(db: Db, account: string): Promise<Subscription | null> {
@@ -37,7 +37,7 @@ export async function setPlanFee(db: Db, actor: string, usd: string): Promise<vo
     .onConflictDoUpdate({ target: settings.key, set: { value: usd, updatedBy: actor, updatedAt: sql`now()` } });
 }
 
-/** 在交易內扣一期月費：檢查可用額度、寫帳本分錄、先用優惠點數。額度不足回傳 false。 */
+/** Info: (20261219 - Luphia) 在交易內扣一期月費：檢查可用額度、寫帳本分錄、先用優惠點數。額度不足回傳 false。 */
 async function charge(tx: Tx, account: string, fee: bigint, start: Date): Promise<boolean> {
   if ((await getBalanceMicro(tx, account)) < fee) return false;
   const end = new Date(start.getTime() + PLAN_DAYS * DAY);
@@ -52,7 +52,7 @@ const lock = (tx: Tx, account: string) => tx.execute(sql`select pg_advisory_xact
 export type SubscribeResult = { ok: true; resumed: boolean; periodEnd: Date } | { ok: false; reason: "already_active" | "insufficient_balance"; feeMicro: bigint };
 
 /**
- * 訂閱：方案仍有效但已取消時，只是恢復續訂，不另外扣款；
+ * Info: (20261219 - Luphia) 訂閱：方案仍有效但已取消時，只是恢復續訂，不另外扣款；
  * 沒有有效方案時，從可用額度扣第一期月費（優惠點數優先），從現在起算 30 天。
  */
 export async function subscribe(db: Db, account: string): Promise<SubscribeResult> {
@@ -77,7 +77,7 @@ export async function subscribe(db: Db, account: string): Promise<SubscribeResul
   });
 }
 
-/** 取消：用到本期結束，不再續扣，已扣的月費不退。回傳是否有可取消的方案。 */
+/** Info: (20261219 - Luphia) 取消：用到本期結束，不再續扣，已扣的月費不退。回傳是否有可取消的方案。 */
 export async function cancelSubscription(db: Db, account: string): Promise<boolean> {
   const rows = await db
     .update(subscriptions)
@@ -87,7 +87,7 @@ export async function cancelSubscription(db: Db, account: string): Promise<boole
   return rows.length > 0;
 }
 
-/** 開關知識經驗；只有方案有效時可以開啟，關閉則隨時可以 */
+/** Info: (20261219 - Luphia) 開關知識經驗；只有方案有效時可以開啟，關閉則隨時可以 */
 export async function setKnowledgeEnabled(db: Db, account: string, enabled: boolean): Promise<boolean> {
   const cond = enabled ? and(eq(subscriptions.account, account), sql`${subscriptions.periodEnd} > now()`) : eq(subscriptions.account, account);
   const rows = await db.update(subscriptions).set({ knowledgeEnabled: enabled, updatedAt: sql`now()` }).where(cond).returning({ a: subscriptions.account });
@@ -95,7 +95,7 @@ export async function setKnowledgeEnabled(db: Db, account: string, enabled: bool
 }
 
 /**
- * 排程：到期的方案續扣或失效，並刪除失效滿一年的知識經驗。回傳各項處理筆數。
+ * Info: (20261219 - Luphia) 排程：到期的方案續扣或失效，並刪除失效滿一年的知識經驗。回傳各項處理筆數。
  * - 未取消、到期：續扣；成功則從原到期時間（逾期續扣則從現在）再算 30 天；額度不足則標記 pastDue，之後每輪重試。
  * - 已取消或逾期超過 30 天：標記失效（lapsedAt = 到期時間），開始計算一年的保留期。
  */
@@ -118,7 +118,7 @@ export async function runPlanJobs(db: Db): Promise<{ renewed: number; pastDue: n
         out.lapsed += 1;
         return;
       }
-      // 準時續扣（到期一小時內）沿用原週期；逾期後補扣則從現在重新起算
+      // Info: (20261219 - Luphia) 準時續扣（到期一小時內）沿用原週期；逾期後補扣則從現在重新起算
       const start = now.getTime() - s.periodEnd.getTime() < 3600_000 ? s.periodEnd : now;
       if (await charge(tx, account, await getPlanFeeMicro(tx), start)) {
         await tx.update(subscriptions).set({ periodStart: start, periodEnd: new Date(start.getTime() + PLAN_DAYS * DAY), pastDueAt: null, updatedAt: now }).where(eq(subscriptions.account, account));
@@ -129,7 +129,7 @@ export async function runPlanJobs(db: Db): Promise<{ renewed: number; pastDue: n
       }
     });
   }
-  // 失效滿一年：刪除該帳號的知識經驗（分批）
+  // Info: (20261219 - Luphia) 失效滿一年：刪除該帳號的知識經驗（分批）
   const expired = await db
     .select({ account: subscriptions.account })
     .from(subscriptions)
@@ -143,7 +143,7 @@ export async function runPlanJobs(db: Db): Promise<{ renewed: number; pastDue: n
   return out;
 }
 
-/** 後臺統計：有效方案數、開啟知識經驗的帳號數、知識經驗佔用空間 */
+/** Info: (20261219 - Luphia) 後臺統計：有效方案數、開啟知識經驗的帳號數、知識經驗佔用空間 */
 export async function planStats(db: Db) {
   const rows = await db.execute<{ active: number; knowledge: number; items: number; bytes: string }>(sql`
     select

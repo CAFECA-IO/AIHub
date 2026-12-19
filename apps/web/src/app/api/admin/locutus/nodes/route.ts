@@ -3,7 +3,7 @@ import { logAdminAction, requireAdminApi } from "@/server/admin";
 import { db } from "@/server/db";
 import { jsonError, requireSameOrigin } from "@/server/http";
 
-/** 登錄 Locutus 節點，或修改已登錄節點的名稱。登錄後節點下一次連線（最慢 60 秒內重試）就會通過。 */
+/** Info: (20261219 - Luphia) 登錄 Locutus 節點，或修改已登錄節點的名稱。登錄後節點下一次連線（最慢 60 秒內重試）就會通過。 */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;

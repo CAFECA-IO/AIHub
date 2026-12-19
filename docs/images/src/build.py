@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""產生 README 用的示意圖（SVG）。修改後執行：python3 docs/images/src/build.py
+"""Info: (20261219 - Luphia) 產生 README 用的示意圖（SVG）。修改後執行：python3 docs/images/src/build.py
 
 圖中實線方塊是已實作的部分，虛線方塊是規劃中的設計。
 只用 <rect>、<path>、<text>，不用 foreignObject，GitHub 上以 <img> 顯示時文字才會正常出現。
@@ -22,7 +22,7 @@ FILLS = {
 
 
 def width_of(s: str, size: float) -> float:
-    """粗估文字寬度：全形字約等於字級，半形約 0.56 倍"""
+    """Info: (20261219 - Luphia) 粗估文字寬度：全形字約等於字級，半形約 0.56 倍"""
     return sum(size if unicodedata.east_asian_width(c) in "WF" else size * 0.56 for c in s)
 
 
@@ -99,7 +99,7 @@ class Svg:
         print(f"wrote {self.name}.svg")
 
 
-# ───────────────────────── 1. 系統架構 ─────────────────────────
+# Info: (20261219 - Luphia) ───────────────────────── 1. 系統架構 ─────────────────────────
 def architecture():
     s = Svg("architecture", 960, 610, "AIHub 系統架構")
     s.box(20, 44, 170, 62, "外部專案", ["知識庫、記憶、技能、工具", "獨立的專案，不在本 repo"], "planned")
@@ -138,7 +138,7 @@ def architecture():
     s.save()
 
 
-# ───────────────────────── 2. 呼叫流程 ─────────────────────────
+# Info: (20261219 - Luphia) ───────────────────────── 2. 呼叫流程 ─────────────────────────
 def call_flow():
     s = Svg("call-flow", 960, 470, "一次 API 呼叫的流程：指定模型與不指定模型")
     s.box(20, 50, 190, 84, "送出請求", ["Authorization: Bearer", "sk-aihub-…"], mono_lines=True)
@@ -151,7 +151,7 @@ def call_flow():
     s.arrow([(420, 92), (460, 92)])
     s.arrow([(610, 78), (670, 58)])
     s.arrow([(610, 106), (670, 138)], dashed=True)
-    # 兩條路匯流後回到左邊，接第二列
+    # Info: (20261219 - Luphia) 兩條路匯流後回到左邊，接第二列
     s.raw(f'<path d="M940,55 L952,55 L952,212 M940,141 L952,141" fill="none" stroke="{LINE}" stroke-width="1.6"/>')
     s.arrow([(952, 212), (115, 212), (115, 250)])
 
@@ -169,7 +169,7 @@ def call_flow():
     s.save()
 
 
-# ───────────────────────── 3. 付費 ─────────────────────────
+# Info: (20261219 - Luphia) ───────────────────────── 3. 付費 ─────────────────────────
 def payment_flow():
     s = Svg("payment-flow", 960, 300, "以 BorgChain 的 BOLT 付費的流程")
     xs = [10, 160, 310, 460, 610]
@@ -194,7 +194,7 @@ def payment_flow():
     s.save()
 
 
-# ───────────────────────── 4. 計費：預付額度 ─────────────────────────
+# Info: (20261219 - Luphia) ───────────────────────── 4. 計費：預付額度 ─────────────────────────
 def billing():
     s = Svg("billing", 960, 380, "預付額度的計費方式：儲值成為額度，每次呼叫依實際用量扣除")
     s.box(20, 50, 190, 90, "儲值", ["折合 100 USD 的 BOLT", "最低折合 100 USD"], "money")
@@ -219,7 +219,7 @@ def billing():
     s.save()
 
 
-# ───────────────────────── 5. 選擇模型 ─────────────────────────
+# Info: (20261219 - Luphia) ───────────────────────── 5. 選擇模型 ─────────────────────────
 def model_routing():
     s = Svg("model-routing", 960, 360, "未指定模型時如何選擇模型")
     s.box(20, 40, 250, 92, "偏好", ["省錢、均衡、品質", "金鑰可設預設值", "每次請求可覆寫"], "planned")
@@ -229,7 +229,7 @@ def model_routing():
     s.box(330, 112, 150, 80, "路由規則", ["判定複雜度", "查表得出模型"], "planned")
     s.arrow([(480, 152), (530, 152)], dashed=True)
 
-    # 對照表
+    # Info: (20261219 - Luphia) 對照表
     tx, ty, cw, ch = 530, 40, 100, 46
     cols = ["", "省錢", "均衡", "品質"]
     rows = [("簡單", ["Haiku", "Haiku", "Sonnet"]), ("一般", ["Haiku", "Sonnet", "Opus"]), ("複雜", ["Sonnet", "Opus", "Fable"])]
@@ -251,7 +251,7 @@ def model_routing():
     s.save()
 
 
-# ───────────────────────── 6. 外部專案：知識庫、記憶、技能、工具 ─────────────────────────
+# Info: (20261219 - Luphia) ───────────────────────── 6. 外部專案：知識庫、記憶、技能、工具 ─────────────────────────
 def external_projects():
     s = Svg("external-projects", 960, 500, "知識庫、記憶、技能與工具由外部專案提供，透過 API 金鑰使用 AIHub 的模型")
     s.box(20, 150, 170, 80, "你的程式", ["應用程式或 Agent"])

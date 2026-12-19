@@ -3,7 +3,7 @@ import { loadFinance, PERIODS, type Period } from "@/server/finance";
 
 const usd = (micro: bigint) => (Number(micro) / 1_000_000).toFixed(2);
 
-/** 每月明細匯出 CSV（含估算值） */
+/** Info: (20261219 - Luphia) 每月明細匯出 CSV（含估算值） */
 export async function GET(req: Request) {
   const s = await requireAdminApi();
   if (s instanceof Response) return s;

@@ -2,25 +2,25 @@ import { and, desc, eq, gte, isNotNull, isNull, sql, type SQL } from "drizzle-or
 import type { Db } from "./index";
 import { apiKeys, internalKeys, requests } from "./schema";
 
-/** 主控台的統計以這個時區切日 */
+/** Info: (20261219 - Luphia) 主控台的統計以這個時區切日 */
 export const REPORT_TZ = "Asia/Taipei";
 
 export interface UsageFilter {
-  /** 省略表示全站（只給後臺使用） */
+  /** Info: (20261219 - Luphia) 省略表示全站（只給後臺使用） */
   account?: string;
-  /** 只看這個時間之後的請求 */
+  /** Info: (20261219 - Luphia) 只看這個時間之後的請求 */
   since: Date;
   apiKeyId?: string;
   modelId?: string;
   status?: "ok" | "error" | "aborted" | "pending";
-  /** 請求來源：使用者、內部服務金鑰，或全部（預設）。指定 account 時自然只有使用者的請求。 */
+  /** Info: (20261219 - Luphia) 請求來源：使用者、內部服務金鑰，或全部（預設）。指定 account 時自然只有使用者的請求。 */
   source?: "user" | "internal" | "all";
   internalKeyId?: string;
-  /** 只看「完成但結束得不正常」的請求：空回應、被截斷、被拒絕回答（見 ABNORMAL_FINISH） */
+  /** Info: (20261219 - Luphia) 只看「完成但結束得不正常」的請求：空回應、被截斷、被拒絕回答（見 ABNORMAL_FINISH） */
   abnormalFinish?: boolean;
 }
 
-/** 完成但結束得不正常的結束原因；呼叫端常把這些當成「AI 沒有回答」 */
+/** Info: (20261219 - Luphia) 完成但結束得不正常的結束原因；呼叫端常把這些當成「AI 沒有回答」 */
 export const ABNORMAL_FINISH = ["empty", "length_empty", "length", "content_filter"] as const;
 const abnormal = () => sql`${requests.status} in ('ok', 'aborted') and ${requests.finishReason} in (${sql.join(ABNORMAL_FINISH.map((f) => sql`${f}`), sql`, `)})`;
 
@@ -41,15 +41,15 @@ export interface UsageSummary {
   costMicro: bigint;
   requests: number;
   failed: number;
-  /** 完成但結束得不正常（空回應、被截斷、被拒絕回答） */
+  /** Info: (20261219 - Luphia) 完成但結束得不正常（空回應、被截斷、被拒絕回答） */
   abnormal: number;
   promptTokens: number;
   completionTokens: number;
-  /** 成功請求的平均延遲（毫秒）；沒有成功的請求時為 null */
+  /** Info: (20261219 - Luphia) 成功請求的平均延遲（毫秒）；沒有成功的請求時為 null */
   avgLatencyMs: number | null;
 }
 
-/** 期間內的花費、請求數與 token 數。進行中的請求不計入花費。 */
+/** Info: (20261219 - Luphia) 期間內的花費、請求數與 token 數。進行中的請求不計入花費。 */
 export async function usageSummary(db: Db, f: UsageFilter): Promise<UsageSummary> {
   const [r] = await db
     .select({
@@ -74,9 +74,9 @@ export async function usageSummary(db: Db, f: UsageFilter): Promise<UsageSummary
   };
 }
 
-/** 每日花費與請求數，日期為 REPORT_TZ 的 YYYY-MM-DD，只回傳有請求的日子 */
+/** Info: (20261219 - Luphia) 每日花費與請求數，日期為 REPORT_TZ 的 YYYY-MM-DD，只回傳有請求的日子 */
 export async function usageDaily(db: Db, f: UsageFilter): Promise<{ day: string; costMicro: bigint; requests: number }[]> {
-  // 時區是程式內的常數，直接寫進 SQL：若作為參數傳入，select 與 group by 會是不同的參數，PostgreSQL 不認為是同一個運算式
+  // Info: (20261219 - Luphia) 時區是程式內的常數，直接寫進 SQL：若作為參數傳入，select 與 group by 會是不同的參數，PostgreSQL 不認為是同一個運算式
   const day = sql<string>`to_char(${requests.createdAt} at time zone ${sql.raw(`'${REPORT_TZ}'`)}, 'YYYY-MM-DD')`;
   const rows = await db
     .select({ day, cost: sql<string>`coalesce(sum(${requests.costMicro}), 0)::text`, n: sql<number>`count(*)::int` })
@@ -87,7 +87,7 @@ export async function usageDaily(db: Db, f: UsageFilter): Promise<{ day: string;
   return rows.map((r) => ({ day: r.day, costMicro: BigInt(r.cost), requests: r.n }));
 }
 
-/** 請求紀錄，新的在前。不含請求與回應的內容。 */
+/** Info: (20261219 - Luphia) 請求紀錄，新的在前。不含請求與回應的內容。 */
 export async function listRequests(db: Db, f: UsageFilter, page: { limit: number; offset: number }) {
   return db
     .select({
@@ -95,7 +95,7 @@ export async function listRequests(db: Db, f: UsageFilter, page: { limit: number
       account: requests.account,
       createdAt: requests.createdAt,
       modelId: requests.modelId,
-      /** 使用者金鑰的名稱，或內部金鑰的服務名稱 */
+      /** Info: (20261219 - Luphia) 使用者金鑰的名稱，或內部金鑰的服務名稱 */
       keyName: sql<string | null>`coalesce(${apiKeys.name}, ${internalKeys.name})`,
       internalKeyId: requests.internalKeyId,
       status: requests.status,
@@ -117,7 +117,7 @@ export async function listRequests(db: Db, f: UsageFilter, page: { limit: number
 }
 
 /**
- * 有效的金鑰，附每把金鑰的累計花費（進行中的請求以預扣額計，與花費上限的判斷一致）。
+ * Info: (20261219 - Luphia) 有效的金鑰，附每把金鑰的累計花費（進行中的請求以預扣額計，與花費上限的判斷一致）。
  * 子查詢裡的外層欄位必須寫出資料表名稱：只寫 id 會被解析成子查詢自己的 requests.id。
  */
 export async function listKeysWithSpend(db: Db, account: string) {
@@ -130,7 +130,7 @@ export async function listKeysWithSpend(db: Db, account: string) {
   return rows.map(({ spent: s, ...k }) => ({ ...k, spentMicro: BigInt(s) }));
 }
 
-/** 依模型彙總，花費高的在前 */
+/** Info: (20261219 - Luphia) 依模型彙總，花費高的在前 */
 export async function usageByModel(db: Db, f: UsageFilter) {
   const cost = sql<string>`coalesce(sum(${requests.costMicro}), 0)`;
   const rows = await db
@@ -149,7 +149,7 @@ export async function usageByModel(db: Db, f: UsageFilter) {
   return rows.map((r) => ({ modelId: r.modelId, costMicro: BigInt(r.cost), requests: r.n, failed: r.failed, promptTokens: Number(r.prompt), completionTokens: Number(r.completion) }));
 }
 
-/** 用量最高的帳號（依花費） */
+/** Info: (20261219 - Luphia) 用量最高的帳號（依花費） */
 export async function usageTopAccounts(db: Db, f: UsageFilter, limit = 10) {
   const cost = sql<string>`coalesce(sum(${requests.costMicro}), 0)`;
   const rows = await db

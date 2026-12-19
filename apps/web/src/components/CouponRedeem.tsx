@@ -6,7 +6,7 @@ import { useState, type FormEvent } from "react";
 const usd = (micro: string) => `$${(Number(micro) / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const date = (iso: string) => new Date(iso).toLocaleDateString("zh-TW", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Taipei" });
 
-/** 兌換優惠券 */
+/** Info: (20261219 - Luphia) 兌換優惠券 */
 export function CouponRedeem() {
   const router = useRouter();
   const [code, setCode] = useState("");

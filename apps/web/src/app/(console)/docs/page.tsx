@@ -6,7 +6,7 @@ import { renderMarkdown } from "@/lib/markdown";
 export const metadata: Metadata = { title: "API 文件" };
 
 /**
- * 目錄的分組，依 docs/API.md 的第二層標題文字對應。
+ * Info: (20261219 - Luphia) 目錄的分組，依 docs/API.md 的第二層標題文字對應。
  * 沒列在這裡的新章節會放進「其他」，不會從目錄消失；新增章節時記得補進來。
  */
 const GROUPS: { label: string; sections: string[] }[] = [
@@ -37,13 +37,13 @@ function buildToc(headings: { id: string; text: string; level: number }[]): TocG
   return groups.filter((g) => g.sections.length);
 }
 
-/** 內容來自 repo 的 docs/API.md（建置時帶入），那是 API 文件的單一來源 */
+/** Info: (20261219 - Luphia) 內容來自 repo 的 docs/API.md（建置時帶入），那是 API 文件的單一來源 */
 export default function Docs() {
   const { nodes, headings } = renderMarkdown(API_DOC);
   return (
     <div id="top" className="md:grid md:grid-cols-[240px_minmax(0,1fr)] md:items-start md:gap-10">
       <DocsToc groups={buildToc(headings)} />
-      {/* 手機上標題要讓出頂端固定的章節列 */}
+      {/* Info: (20261219 - Luphia) 手機上標題要讓出頂端固定的章節列 */}
       <article className="flex min-w-0 flex-col gap-3.5 [&_h2]:scroll-mt-16 [&_h3]:scroll-mt-16 md:[&_h2]:scroll-mt-4 md:[&_h3]:scroll-mt-4">{nodes}</article>
     </div>
   );

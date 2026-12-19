@@ -32,7 +32,7 @@ describe("代理登入（SIWE）", () => {
     await rejects(signed({ signer: other }).then((s) => verifySignIn(CTX, KEY, s.message, s.signature, NOW)), "invalid_signature");
     const s = await signed();
     await rejects(verifySignIn(CTX, KEY, s.message.replace("Sign in to AIHub", "Sign in to AIHUB"), s.signature, NOW), "invalid_signature");
-    // 宣稱別的地址（例如某個 CAFECA 合約帳戶），簽章對不上
+    // Info: (20261219 - Luphia) 宣稱別的地址（例如某個 CAFECA 合約帳戶），簽章對不上
     const claim = await signed({ address: "0x64fdac51a74bec427e3024f8bd6cab20d3a37418" });
     await rejects(verifySignIn(CTX, KEY, claim.message, claim.signature, NOW), "invalid_signature");
   });
@@ -52,7 +52,7 @@ describe("代理登入（SIWE）", () => {
     await rejects(verifySignIn(CTX, Buffer.alloc(32, 8), s.message, s.signature, NOW), "invalid_nonce");
     expect(() => checkSignInNonce(KEY, s.nonce.replace(/^./, (c) => (c === "0" ? "1" : "0")), NOW)).toThrow(SignInError);
     expect(() => checkSignInNonce(KEY, "abc", NOW)).toThrow(SignInError);
-    // 未來時間的 nonce
+    // Info: (20261219 - Luphia) 未來時間的 nonce
     expect(() => checkSignInNonce(KEY, issueSignInNonce(KEY, NOW + 3600), NOW)).toThrow(SignInError);
     expect(checkSignInNonce(KEY, s.nonce, NOW + 299)).toBe(NOW + 300);
   });

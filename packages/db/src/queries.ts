@@ -2,23 +2,23 @@ import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { Db } from "./index";
 import { apiKeys, internalKeys, ledgerEntries, users } from "./schema";
 
-/** 內部服務金鑰在請求紀錄與日誌裡的帳號欄位顯示值 */
+/** Info: (20261219 - Luphia) 內部服務金鑰在請求紀錄與日誌裡的帳號欄位顯示值 */
 export const INTERNAL_ACCOUNT = "internal";
 
 export interface ActiveApiKey {
   id: string;
-  /** 使用者金鑰為帳號地址；內部金鑰為 INTERNAL_ACCOUNT */
+  /** Info: (20261219 - Luphia) 使用者金鑰為帳號地址；內部金鑰為 INTERNAL_ACCOUNT */
   account: string;
   name: string;
   keyPrefix: string;
   limitMicro: bigint | null;
-  /** 內部服務金鑰才有：每月預算（null 表示不限） */
+  /** Info: (20261219 - Luphia) 內部服務金鑰才有：每月預算（null 表示不限） */
   internal?: { budgetMicro: bigint | null };
-  /** 成功的呼叫是否保存為知識經驗：使用者需方案有效且開啟；內部金鑰一律保存 */
+  /** Info: (20261219 - Luphia) 成功的呼叫是否保存為知識經驗：使用者需方案有效且開啟；內部金鑰一律保存 */
   captureKnowledge?: boolean;
 }
 
-/** 以金鑰雜湊找出可用的 API Key（使用者金鑰或內部金鑰）；金鑰或帳號被停用時回傳 null */
+/** Info: (20261219 - Luphia) 以金鑰雜湊找出可用的 API Key（使用者金鑰或內部金鑰）；金鑰或帳號被停用時回傳 null */
 export async function findActiveApiKey(db: Db, keyHash: string): Promise<ActiveApiKey | null> {
   const capture = sql<boolean>`exists (select 1 from subscriptions s where s.account = ${apiKeys.account} and s.knowledge_enabled and s.period_end > now())`;
   const [row] = await db
@@ -37,7 +37,7 @@ export async function findActiveApiKey(db: Db, keyHash: string): Promise<ActiveA
   return { id: ik.id, account: INTERNAL_ACCOUNT, name: ik.name, keyPrefix: ik.keyPrefix, limitMicro: null, internal: { budgetMicro: ik.budgetMicro }, captureKnowledge: true };
 }
 
-/** 更新最後使用時間；一分鐘內用過就不寫入，避免每次請求都更新資料列 */
+/** Info: (20261219 - Luphia) 更新最後使用時間；一分鐘內用過就不寫入，避免每次請求都更新資料列 */
 export async function touchApiKey(db: Db, id: string, internal = false): Promise<void> {
   const t = internal ? internalKeys : apiKeys;
   await db
@@ -47,7 +47,7 @@ export async function touchApiKey(db: Db, id: string, internal = false): Promise
 }
 
 /**
- * 可用額度（micro-USD）= 帳本分錄總和 − 已過到期時間、但排程還沒寫入失效分錄的優惠點數。
+ * Info: (20261219 - Luphia) 可用額度（micro-USD）= 帳本分錄總和 − 已過到期時間、但排程還沒寫入失效分錄的優惠點數。
  * 後者讓點數一過期就不能再用，不必等排程。
  */
 export async function getBalanceMicro(db: Pick<Db, "select" | "execute">, account: string): Promise<bigint> {

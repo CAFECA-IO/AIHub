@@ -11,7 +11,7 @@ async function post(path: string, body: unknown) {
   return j;
 }
 
-/** 建立優惠券 */
+/** Info: (20261219 - Luphia) 建立優惠券 */
 export function CouponCreate() {
   const router = useRouter();
   const [f, setF] = useState({ code: "", amountUsd: "", maxRedemptions: "", redeemUntil: "", validity: "days", validDays: "30", expiresAt: "", note: "" });

@@ -7,7 +7,7 @@ import { getSession } from "@/server/session";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** 下載自己的知識經驗（JSONL）。只有登入的本人能下載；方案到期後仍可下載。 */
+/** Info: (20261219 - Luphia) 下載自己的知識經驗（JSONL）。只有登入的本人能下載；方案到期後仍可下載。 */
 export async function GET(req: Request) {
   const s = await getSession();
   if (!s) return jsonError(401, "unauthenticated", "請先登入");
@@ -17,7 +17,7 @@ export async function GET(req: Request) {
   const key = q.get("key") ?? "";
   const format = q.get("format") === "meta" ? "meta" : "chat";
   const filter = { ...rangeFilter(range), modelId: /^[\w.:/-]{1,160}$/.test(model) ? model : undefined, apiKeyId: UUID.test(key) ? key : undefined };
-  // 金鑰必須是自己的（查詢條件已限定帳號，這裡只是讓錯誤的參數直接回 400）
+  // Info: (20261219 - Luphia) 金鑰必須是自己的（查詢條件已限定帳號，這裡只是讓錯誤的參數直接回 400）
   if (filter.apiKeyId) {
     const [k] = await db().select({ id: schema.apiKeys.id }).from(schema.apiKeys).where(and(eq(schema.apiKeys.id, filter.apiKeyId), eq(schema.apiKeys.account, s.account))).limit(1);
     if (!k) return jsonError(400, "invalid_key", "找不到這把金鑰");

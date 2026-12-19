@@ -5,7 +5,7 @@ import { LogoutButton } from "./LogoutButton";
 import { BottomNav, NavTabs, type NavItem } from "./Nav";
 import { ThemeToggle } from "./ThemeToggle";
 
-/** 前臺與後臺共用的外框：頂部列、分頁列、手機的底部分頁列 */
+/** Info: (20261219 - Luphia) 前臺與後臺共用的外框：頂部列、分頁列、手機的底部分頁列 */
 export function Shell({
   items,
   session,
@@ -17,7 +17,7 @@ export function Shell({
   items: NavItem[];
   session: { account: string; handle: string | null } | null;
   cluster: string | null;
-  /** 後臺：字標旁改標示「管理後臺」，並提供回到使用者介面的連結 */
+  /** Info: (20261219 - Luphia) 後臺：字標旁改標示「管理後臺」，並提供回到使用者介面的連結 */
   admin?: boolean;
   navLabel?: string;
   children: ReactNode;

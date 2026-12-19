@@ -7,9 +7,9 @@ import type { ReactNode } from "react";
 export interface NavItem {
   label: string;
   href: string;
-  /** 手機底部分頁列的短標籤與圖示；沒有的項目收在「更多」之下 */
+  /** Info: (20261219 - Luphia) 手機底部分頁列的短標籤與圖示；沒有的項目收在「更多」之下 */
   short?: string;
-  /** 只在路徑完全相同時標示為目前頁面 */
+  /** Info: (20261219 - Luphia) 只在路徑完全相同時標示為目前頁面 */
   exact?: boolean;
   icon?: "home" | "wallet" | "key" | "chart" | "users" | "book" | "cube";
 }
@@ -67,11 +67,11 @@ const Icon = ({ name }: { name: string }) => (
   </svg>
 );
 
-/** 分頁是否為目前頁面。exact 的項目（例如 /admin）只在路徑完全相同時才算。 */
+/** Info: (20261219 - Luphia) 分頁是否為目前頁面。exact 的項目（例如 /admin）只在路徑完全相同時才算。 */
 const isActive = (path: string, i: { href: string; exact?: boolean }) => path === i.href || (!i.exact && path.startsWith(`${i.href}/`));
 const tab = (on: boolean) => `whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-semibold hover:no-underline ${on ? "bg-on text-onink" : "text-mut hover:text-ink"}`;
 
-/** 桌面：頁首下方的分頁列。手機：「更多」群組的頁面上方顯示該群組的橫向分頁。 */
+/** Info: (20261219 - Luphia) 桌面：頁首下方的分頁列。手機：「更多」群組的頁面上方顯示該群組的橫向分頁。 */
 export function NavTabs({ items, label = "主選單" }: { items: NavItem[]; label?: string }) {
   const path = usePathname();
   const more = items.filter((i) => !i.icon);
@@ -98,7 +98,7 @@ export function NavTabs({ items, label = "主選單" }: { items: NavItem[]; labe
   );
 }
 
-/** 手機底部的分頁列：有圖示的項目，加上通往其餘頁面的「更多」 */
+/** Info: (20261219 - Luphia) 手機底部的分頁列：有圖示的項目，加上通往其餘頁面的「更多」 */
 export function BottomNav({ items, label = "主選單" }: { items: NavItem[]; label?: string }) {
   const path = usePathname();
   const primary = items.filter((i) => i.icon);

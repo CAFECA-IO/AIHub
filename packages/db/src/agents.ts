@@ -2,7 +2,7 @@ import { and, count, eq, isNull, lt } from "drizzle-orm";
 import type { Db } from "./index";
 import { apiKeys, settings, usedSignInNonces, users } from "./schema";
 
-/** 一個帳號最多幾把有效的 API 金鑰（與主控台相同） */
+/** Info: (20261219 - Luphia) 一個帳號最多幾把有效的 API 金鑰（與主控台相同） */
 export const MAX_ACTIVE_KEYS = 20;
 
 export type AgentKeyResult =
@@ -10,7 +10,7 @@ export type AgentKeyResult =
   | { ok: false; code: "nonce_used" | "account_disabled" | "too_many_keys" };
 
 /**
- * 代理以自己的金鑰登入後建立 API 金鑰，全部在同一個交易裡：
+ * Info: (20261219 - Luphia) 代理以自己的金鑰登入後建立 API 金鑰，全部在同一個交易裡：
  * 記下 nonce（已用過就拒絕）→ 沒有帳號就建立（帳號就是代理的地址）→ 檢查停用與金鑰數量 → 建立金鑰。
  */
 export async function createAgentApiKey(
@@ -18,7 +18,7 @@ export async function createAgentApiKey(
   k: { account: string; nonce: string; nonceExpiresAt: Date; name: string; keyHash: string; keyPrefix: string; limitMicro: bigint | null },
 ): Promise<AgentKeyResult> {
   return db.transaction(async (tx) => {
-    // 順手清掉過期的 nonce，資料表不會一直長大
+    // Info: (20261219 - Luphia) 順手清掉過期的 nonce，資料表不會一直長大
     await tx.delete(usedSignInNonces).where(lt(usedSignInNonces.expiresAt, new Date()));
     const [used] = await tx.insert(usedSignInNonces).values({ nonce: k.nonce, account: k.account, expiresAt: k.nonceExpiresAt }).onConflictDoNothing().returning({ nonce: usedSignInNonces.nonce });
     if (!used) return { ok: false, code: "nonce_used" };
@@ -35,7 +35,7 @@ export async function createAgentApiKey(
   });
 }
 
-/** 撤銷一把金鑰（代理以這把金鑰本身呼叫）；回傳是否有撤銷 */
+/** Info: (20261219 - Luphia) 撤銷一把金鑰（代理以這把金鑰本身呼叫）；回傳是否有撤銷 */
 export async function revokeApiKey(db: Db, id: string, account: string): Promise<boolean> {
   const r = await db
     .update(apiKeys)

@@ -20,7 +20,7 @@ async function start(pingMs?: number) {
   return { hub, url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
-/** 以真的 WebSocket 連線扮演節點 */
+/** Info: (20261219 - Luphia) 以真的 WebSocket 連線扮演節點 */
 function client(url: string) {
   const ws = new WebSocket(url);
   const frames: Array<Record<string, any>> = [];
@@ -108,7 +108,7 @@ describe("WebSocket 入口", () => {
     await new Promise((r) => setTimeout(r, 150));
     expect(pings).toBeGreaterThanOrEqual(2);
     expect(hub.status()).toHaveLength(1);
-    // 停止處理收到的資料：不再回 pong
+    // Info: (20261219 - Luphia) 停止處理收到的資料：不再回 pong
     (c.ws as unknown as { _socket: { pause(): void } })._socket.pause();
     await new Promise((r) => setTimeout(r, 200));
     expect(hub.status()).toEqual([]);

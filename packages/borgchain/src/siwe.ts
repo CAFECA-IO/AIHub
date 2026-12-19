@@ -3,7 +3,7 @@ import { type Address, type Hex, getAddress, isAddress, recoverMessageAddress } 
 import { createSiweMessage, parseSiweMessage } from "viem/siwe";
 
 /**
- * 代理以自己的金鑰登入（EIP-4361，Sign-In with Ethereum）。
+ * Info: (20261219 - Luphia) 代理以自己的金鑰登入（EIP-4361，Sign-In with Ethereum）。
  *
  * - nonce 由伺服器以 HMAC 簽出並帶有時間，驗證時檢查簽章與時效；伺服器不保存尚未使用的 nonce，
  *   使用過的 nonce 才寫進資料庫防止重放。
@@ -11,7 +11,7 @@ import { createSiweMessage, parseSiweMessage } from "viem/siwe";
  *   ERC-1271。CAFECA 的身分是合約帳戶，沒有私鑰，所以這條路徑無法冒用 CAFECA 的帳號。
  */
 
-/** nonce 與登入訊息的有效時間 */
+/** Info: (20261219 - Luphia) nonce 與登入訊息的有效時間 */
 export const SIGN_IN_TTL_SECONDS = 300;
 export const SIGN_IN_STATEMENT = "Sign in to AIHub with this key. The account is this address.";
 
@@ -27,13 +27,13 @@ export class SignInError extends Error {
 
 const mac = (key: Buffer, body: string) => createHmac("sha256", key).update(`aihub sign-in nonce|${body}`).digest("hex").slice(0, 32);
 
-/** 發出 nonce：發出時間（16 進位秒）＋隨機值＋HMAC，只含英數字（EIP-4361 的要求） */
+/** Info: (20261219 - Luphia) 發出 nonce：發出時間（16 進位秒）＋隨機值＋HMAC，只含英數字（EIP-4361 的要求） */
 export function issueSignInNonce(key: Buffer, nowSec: number): string {
   const body = `${Math.floor(nowSec).toString(16).padStart(10, "0")}${randomBytes(8).toString("hex")}`;
   return `${body}${mac(key, body)}`;
 }
 
-/** nonce 是否由本伺服器發出、尚未過期；回傳它的到期時間（unix 秒） */
+/** Info: (20261219 - Luphia) nonce 是否由本伺服器發出、尚未過期；回傳它的到期時間（unix 秒） */
 export function checkSignInNonce(key: Buffer, nonce: string, nowSec: number): number {
   if (!/^[0-9a-f]{58}$/.test(nonce)) throw new SignInError("invalid_nonce", "nonce 格式不對");
   const body = nonce.slice(0, 26);
@@ -47,14 +47,14 @@ export function checkSignInNonce(key: Buffer, nonce: string, nowSec: number): nu
 }
 
 export interface SignInContext {
-  /** 例如 aihub.caloud.tw */
+  /** Info: (20261219 - Luphia) 例如 aihub.caloud.tw */
   domain: string;
-  /** 例如 https://aihub.caloud.tw */
+  /** Info: (20261219 - Luphia) 例如 https://aihub.caloud.tw */
   uri: string;
   chainId: number;
 }
 
-/** 組出要簽署的訊息 */
+/** Info: (20261219 - Luphia) 組出要簽署的訊息 */
 export function signInMessage(ctx: SignInContext, address: Address, nonce: string, nowSec: number): { message: string; expiresAt: number } {
   const issued = Number.parseInt(nonce.slice(0, 10), 16);
   const expiresAt = issued + SIGN_IN_TTL_SECONDS;
@@ -72,7 +72,7 @@ export function signInMessage(ctx: SignInContext, address: Address, nonce: strin
   return { message, expiresAt };
 }
 
-/** 驗證簽好的登入訊息；通過時回傳帳號（小寫地址）、nonce 與它的到期時間 */
+/** Info: (20261219 - Luphia) 驗證簽好的登入訊息；通過時回傳帳號（小寫地址）、nonce 與它的到期時間 */
 export async function verifySignIn(ctx: SignInContext, key: Buffer, message: string, signature: Hex, nowSec: number): Promise<{ account: Address; nonce: string; expiresAt: number }> {
   if (message.length > 2000) throw new SignInError("invalid_message", "訊息太長");
   const m = parseSiweMessage(message);

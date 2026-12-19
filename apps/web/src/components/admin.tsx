@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 export const short = (account: string) => `${account.slice(0, 6)}…${account.slice(-4)}`;
 
-/** 帳號地址，連到後臺的使用者頁 */
+/** Info: (20261219 - Luphia) 帳號地址，連到後臺的使用者頁 */
 export function AccountLink({ account }: { account: string }) {
   return (
     <Link href={`/admin/users/${account}`} className="font-mono text-[13px]" title={account}>

@@ -42,7 +42,7 @@ CREATE TABLE "providers" (
 ALTER TABLE "models" ADD CONSTRAINT "models_provider_id_providers_id_fk" FOREIGN KEY ("provider_id") REFERENCES "public"."providers"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "catalog_events_created_idx" ON "catalog_events" USING btree ("created_at");--> statement-breakpoint
 CREATE INDEX "models_provider_idx" ON "models" USING btree ("provider_id");--> statement-breakpoint
--- 七家上游供應商；金鑰與啟用狀態之後在後臺設定。Anthropic 維持啟用（沿用 ANTHROPIC_API_KEY）。
+-- Info: (20261219 - Luphia) 七家上游供應商；金鑰與啟用狀態之後在後臺設定。Anthropic 維持啟用（沿用 ANTHROPIC_API_KEY）。
 INSERT INTO "providers" ("id","name","kind","base_url","max_tokens_param","enabled","sort") VALUES
 	('anthropic','Anthropic','anthropic','https://api.anthropic.com','max_tokens',true,0),
 	('openai','OpenAI','openai','https://api.openai.com/v1','max_completion_tokens',false,10),
@@ -52,7 +52,7 @@ INSERT INTO "providers" ("id","name","kind","base_url","max_tokens_param","enabl
 	('dashscope','阿里雲百煉 DashScope','openai','https://dashscope-intl.aliyuncs.com/compatible-mode/v1','max_tokens',false,50),
 	('moonshot','Moonshot Kimi','openai','https://api.moonshot.ai/v1','max_tokens',false,60);
 --> statement-breakpoint
--- 模型與上游原價（美元／百萬 token）。Anthropic 以外的模型預設停用，核對牌價後再於後臺啟用。
+-- Info: (20261219 - Luphia) 模型與上游原價（美元／百萬 token）。Anthropic 以外的模型預設停用，核對牌價後再於後臺啟用。
 INSERT INTO "models" ("id","provider_id","upstream_id","name","context_window","max_output_tokens","prices","enabled","sort","note") VALUES
 	('anthropic/claude-fable-5-2','anthropic','claude-fable-5-2','Claude Fable 5.2',1000000,128000,'[{"minPromptTokens": 0, "input": "8", "output": "40", "cacheRead": "0.20", "cacheWrite5m": "10", "cacheWrite1h": "16"}]'::jsonb,true,0,'platform.claude.com 定價頁，2026-11-22 核對'),
 	('anthropic/claude-opus-5-5','anthropic','claude-opus-5-5','Claude Opus 5.5',1000000,128000,'[{"minPromptTokens": 0, "input": "4", "output": "20", "cacheRead": "0.20", "cacheWrite5m": "5", "cacheWrite1h": "8"}]'::jsonb,true,10,'platform.claude.com 定價頁，2026-11-22 核對'),

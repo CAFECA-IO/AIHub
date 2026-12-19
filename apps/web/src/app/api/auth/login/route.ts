@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;
 
-  // nonce 不論成功與否都先作廢：一個 nonce 只能用一次
+  // Info: (20261219 - Luphia) nonce 不論成功與否都先作廢：一個 nonce 只能用一次
   const jar = await cookies();
   const nonce = jar.get(NONCE_COOKIE)?.value;
   jar.delete(NONCE_COOKIE);

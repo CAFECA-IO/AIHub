@@ -20,6 +20,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      # pnpm test 會先確認 contracts/out 與合約原始碼一致，再在行程內的 EVM 執行合約測試
+      # Info: (20261219 - Luphia) pnpm test 會先確認 contracts/out 與合約原始碼一致，再在行程內的 EVM 執行合約測試
       - run: pnpm test
       - run: pnpm build

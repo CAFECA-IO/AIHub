@@ -7,7 +7,7 @@ import { jsonError, requireSameOrigin } from "@/server/http";
 
 export const maxDuration = 200;
 
-/** action=run：以 AI 估算；action=apply／discard：套用或放棄待決定的估算 */
+/** Info: (20261219 - Luphia) action=run：以 AI 估算；action=apply／discard：套用或放棄待決定的估算 */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;

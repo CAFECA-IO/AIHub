@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 /**
- * 只支援 docs/API.md 用到的 Markdown：#–### 標題、段落、無序與有序清單、表格、
+ * Info: (20261219 - Luphia) 只支援 docs/API.md 用到的 Markdown：#–### 標題、段落、無序與有序清單、表格、
  * 圍欄程式碼、引言，以及行內的 `程式碼`、**粗體**、[連結](網址)。
  * 內容來自 repo 內的文件（建置時帶入），不是使用者輸入；仍然一律輸出為 React 節點，不插入 HTML。
  */
@@ -31,7 +31,7 @@ function inline(text: string, key = ""): ReactNode[] {
     if (m[1] !== undefined) out.push(<code key={k} className="rounded-[5px] bg-mutb px-1.5 py-px font-mono text-[13px]">{m[1]}</code>);
     else if (m[2] !== undefined) out.push(<strong key={k}>{inline(m[2], `${k}-`)}</strong>);
     else if (m[3] !== undefined && m[4] !== undefined) {
-      // 只接受站內路徑與 http(s) 連結
+      // Info: (20261219 - Luphia) 只接受站內路徑與 http(s) 連結
       const href = /^(https?:\/\/|\/|#)/.test(m[4]) ? m[4] : "#";
       out.push(
         <a key={k} href={href}>
@@ -97,7 +97,7 @@ export function renderMarkdown(md: string): { nodes: ReactNode[]; headings: Head
       i += 2;
       const rows: string[][] = [];
       while (i < lines.length && /^\|/.test(lines[i]!)) rows.push(cells(lines[i++]!));
-      // 四欄以上的表格在窄螢幕改成逐筆卡片：第一欄當標題，其餘欄以「表頭：內容」列出，不必橫向捲動
+      // Info: (20261219 - Luphia) 四欄以上的表格在窄螢幕改成逐筆卡片：第一欄當標題，其餘欄以「表頭：內容」列出，不必橫向捲動
       const stack = head.length >= 4;
       nodes.push(
         <div key={key()} className={`card overflow-x-auto ${stack ? "hidden md:block" : ""}`}>
@@ -172,8 +172,8 @@ export function renderMarkdown(md: string): { nodes: ReactNode[]; headings: Head
       nodes.push(ordered ? <ol key={key()} className={`${cls} list-decimal`}>{children}</ol> : <ul key={key()} className={`${cls} list-disc`}>{children}</ul>);
       continue;
     }
-    // 第一行一定收進段落：沒有被上面任何區塊接手的行（例如表格中間多了空行，後半段沒有表頭）
-    // 若不先收下，迴圈不會前進，會無限產生空段落直到記憶體用完（2026-12-13 正式站 /docs 因此當掉）
+    // Info: (20261219 - Luphia) 第一行一定收進段落：沒有被上面任何區塊接手的行（例如表格中間多了空行，後半段沒有表頭）
+    // Info: (20261219 - Luphia) 若不先收下，迴圈不會前進，會無限產生空段落直到記憶體用完（2026-12-13 正式站 /docs 因此當掉）
     const para: string[] = [lines[i++]!.trim()];
     while (i < lines.length && lines[i]!.trim() !== "" && !/^(#{1,3}\s|```|\||>\s?|\s*([-*]|\d+\.)\s)/.test(lines[i]!)) para.push(lines[i++]!.trim());
     nodes.push(

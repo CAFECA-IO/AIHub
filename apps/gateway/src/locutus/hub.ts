@@ -1,5 +1,5 @@
 /**
- * Locutus 集線器：`borg-locutus-link/1` 的平台端（Borg `docs/spec/locutus-platform-link.md`）。
+ * Info: (20261219 - Luphia) Locutus 集線器：`borg-locutus-link/1` 的平台端（Borg `docs/spec/locutus-platform-link.md`）。
  *
  * 節點主動連進來並保持連線；集線器驗證它的 hello（地址要在登錄名單），之後把 OpenAI／Anthropic 格式的
  * 請求原文派給它，回應原樣串流回來，結束時節點附上簽章的收據。
@@ -10,22 +10,22 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { verifyMessage } from "viem";
 import { MAX_SKEW_S, QUEUE, formatOf, helloMessage, parseHello, parseReceipt, receiptMessage, requestHash, type Hello, type LinkPath, type NodeModel, type Receipt } from "./proto";
 
-/** 一條節點連線的傳送端 */
+/** Info: (20261219 - Luphia) 一條節點連線的傳送端 */
 export interface LinkSocket {
   send(text: string): void;
   close(): void;
 }
 
-/** 集線器把連線上收到的事件交給這個物件 */
+/** Info: (20261219 - Luphia) 集線器把連線上收到的事件交給這個物件 */
 export interface LinkSession {
-  /** 收到一個文字訊框 */
+  /** Info: (20261219 - Luphia) 收到一個文字訊框 */
   message(text: string): void;
-  /** 連線已關閉 */
+  /** Info: (20261219 - Luphia) 連線已關閉 */
   closed(): void;
 }
 
 export interface RegisteredNode {
-  /** 後臺登錄的名稱 */
+  /** Info: (20261219 - Luphia) 後臺登錄的名稱 */
   name: string;
 }
 
@@ -50,29 +50,29 @@ export type HubEvent =
   | { event: "locutus_receipt_invalid"; address: string; jobId: string; reason: string };
 
 export interface HubDeps {
-  /** 集線器的公開名稱（challenge 的 hub）。節點只簽給它設定的名稱，兩邊必須一致。 */
+  /** Info: (20261219 - Luphia) 集線器的公開名稱（challenge 的 hub）。節點只簽給它設定的名稱，兩邊必須一致。 */
   name: string;
-  /** 已登錄且啟用的節點；沒有回傳 null */
+  /** Info: (20261219 - Luphia) 已登錄且啟用的節點；沒有回傳 null */
   findNode: (address: string) => Promise<RegisteredNode | null>;
-  /** 驗證 EIP-191 簽章；預設用 viem */
+  /** Info: (20261219 - Luphia) 驗證 EIP-191 簽章；預設用 viem */
   verify?: (address: string, message: string, signature: string) => Promise<boolean>;
-  /** 收據（有效與無效的都會呼叫）；失敗不影響請求 */
+  /** Info: (20261219 - Luphia) 收據（有效與無效的都會呼叫）；失敗不影響請求 */
   saveReceipt?: (r: ReceiptRecord) => Promise<void> | void;
-  /** 節點通過驗證時呼叫（記錄最後連線時間）；失敗不影響連線 */
+  /** Info: (20261219 - Luphia) 節點通過驗證時呼叫（記錄最後連線時間）；失敗不影響連線 */
   onLinked?: (address: string, agent: string | null) => Promise<void> | void;
   log?: (e: HubEvent) => void;
-  /** 毫秒 */
+  /** Info: (20261219 - Luphia) 毫秒 */
   now?: () => number;
-  /** 等 hello 的時限，預設 15 秒 */
+  /** Info: (20261219 - Luphia) 等 hello 的時限，預設 15 秒 */
   helloTimeoutMs?: number;
 }
 
-/** 派單失敗：沒有節點、節點忙碌、節點在送出開頭前失敗或斷線 */
+/** Info: (20261219 - Luphia) 派單失敗：沒有節點、節點忙碌、節點在送出開頭前失敗或斷線 */
 export class HubError extends Error {
   constructor(
     readonly status: number,
     message: string,
-    /** no_node：沒有節點供應這個模型；busy：都滿了；node：節點回報失敗；unlinked：節點斷線；aborted：呼叫端取消 */
+    /** Info: (20261219 - Luphia) no_node：沒有節點供應這個模型；busy：都滿了；node：節點回報失敗；unlinked：節點斷線；aborted：呼叫端取消 */
     readonly reason: "no_node" | "busy" | "node" | "unlinked" | "aborted",
   ) {
     super(message);
@@ -81,27 +81,27 @@ export class HubError extends Error {
 }
 
 export interface DispatchRequest {
-  /** 節點宣告的模型 id（也必須是 body.model） */
+  /** Info: (20261219 - Luphia) 節點宣告的模型 id（也必須是 body.model） */
   model: string;
   path: LinkPath;
-  /** 請求的 JSON 原文；收據的請求雜湊以這段文字計算 */
+  /** Info: (20261219 - Luphia) 請求的 JSON 原文；收據的請求雜湊以這段文字計算 */
   body: string;
-  /** 閘道的請求編號；寫進收據紀錄，方便和請求紀錄對照 */
+  /** Info: (20261219 - Luphia) 閘道的請求編號；寫進收據紀錄，方便和請求紀錄對照 */
   requestId?: string;
-  /** 呼叫端取消（用戶斷線、逾時）時通知節點停止 */
+  /** Info: (20261219 - Luphia) 呼叫端取消（用戶斷線、逾時）時通知節點停止 */
   signal?: AbortSignal;
 }
 
 export interface DispatchResponse {
   jobId: string;
-  /** 處理這個請求的節點 */
+  /** Info: (20261219 - Luphia) 處理這個請求的節點 */
   node: string;
-  /** 節點後端的 HTTP 狀態與 content-type */
+  /** Info: (20261219 - Luphia) 節點後端的 HTTP 狀態與 content-type */
   status: number;
   contentType: string;
-  /** 回應內容，依節點送來的順序；節點中途斷線或回報失敗時以錯誤結束 */
+  /** Info: (20261219 - Luphia) 回應內容，依節點送來的順序；節點中途斷線或回報失敗時以錯誤結束 */
   body: ReadableStream<Uint8Array>;
-  /** 回應結束後的收據；被取消、斷線或收據格式不對時為 null。valid 為 false 表示簽章或內容不符。 */
+  /** Info: (20261219 - Luphia) 回應結束後的收據；被取消、斷線或收據格式不對時為 null。valid 為 false 表示簽章或內容不符。 */
   receipt: Promise<{ receipt: Receipt; valid: boolean } | null>;
 }
 
@@ -113,7 +113,7 @@ export interface NodeStatus {
   inFlight: number;
   models: NodeModel[];
   linkedAt: number;
-  /** 這條連線上收到的無效收據數 */
+  /** Info: (20261219 - Luphia) 這條連線上收到的無效收據數 */
   invalidReceipts: number;
 }
 
@@ -122,7 +122,7 @@ interface Job {
   requestId: string | null;
   model: string;
   requestHash: string;
-  /** 送出 head 之前 */
+  /** Info: (20261219 - Luphia) 送出 head 之前 */
   pending: { resolve: (r: DispatchResponse) => void; reject: (e: HubError) => void } | null;
   controller: ReadableStreamDefaultController<Uint8Array> | null;
   receipt: DispatchResponse["receipt"];
@@ -155,7 +155,7 @@ export class LocutusHub {
     this.now = deps.now ?? Date.now;
   }
 
-  /** 已連線的節點 */
+  /** Info: (20261219 - Luphia) 已連線的節點 */
   status(): NodeStatus[] {
     return [...this.nodes.values()].map((n) => ({
       address: n.address,
@@ -169,14 +169,14 @@ export class LocutusHub {
     }));
   }
 
-  /** 已連線節點宣告的模型（同一個 id 只列一次，取第一個節點的宣告） */
+  /** Info: (20261219 - Luphia) 已連線節點宣告的模型（同一個 id 只列一次，取第一個節點的宣告） */
   models(): NodeModel[] {
     const out = new Map<string, NodeModel>();
     for (const n of this.nodes.values()) for (const m of n.hello.models) if (!out.has(m.id)) out.set(m.id, m);
     return [...out.values()];
   }
 
-  /** 切斷一個節點（後臺停用時）；進行中的請求以斷線處理 */
+  /** Info: (20261219 - Luphia) 切斷一個節點（後臺停用時）；進行中的請求以斷線處理 */
   disconnect(address: string, reason = "removed by the platform"): boolean {
     const node = this.nodes.get(address.toLowerCase());
     if (!node) return false;
@@ -184,7 +184,7 @@ export class LocutusHub {
     return true;
   }
 
-  /** 接受一條新連線：送出 challenge，等節點的 hello */
+  /** Info: (20261219 - Luphia) 接受一條新連線：送出 challenge，等節點的 hello */
   accept(socket: LinkSocket): LinkSession {
     const nonce = randomBytes(32).toString("hex");
     let node: Node | null = null;
@@ -197,7 +197,7 @@ export class LocutusHub {
       try {
         socket.send(frame({ t: "error", message: reason }));
       } catch {
-        // 連線已經斷了
+        // Info: (20261219 - Luphia) 連線已經斷了
       }
       socket.close();
     };
@@ -220,8 +220,8 @@ export class LocutusHub {
         return fail("the hub cannot check its node list right now");
       }
       if (!registered) return fail("this address is not registered with the platform");
-      if ((state as string) === "closed") return; // 驗證期間連線已關
-      // 同一個地址的新連線取代舊連線
+      if ((state as string) === "closed") return; // Info: (20261219 - Luphia) 驗證期間連線已關
+      // Info: (20261219 - Luphia) 同一個地址的新連線取代舊連線
       const old = this.nodes.get(h.address);
       if (old) this.drop(old, "replaced by a new link from the same address", true);
       node = { address: h.address, name: registered.name, hello: h, socket, jobs: new Map(), linkedAt: this.now(), invalidReceipts: 0 };
@@ -260,7 +260,7 @@ export class LocutusHub {
   }
 
   /**
-   * 把請求派給進行中最少的節點。在節點送出回應開頭（head）時完成；
+   * Info: (20261219 - Luphia) 把請求派給進行中最少的節點。在節點送出回應開頭（head）時完成；
    * 沒有節點、節點都滿、或節點在開頭之前失敗時丟出 HubError。
    */
   dispatch(req: DispatchRequest): Promise<DispatchResponse> {
@@ -288,7 +288,7 @@ export class LocutusHub {
         try {
           node.socket.send(frame({ t: "cancel", id }));
         } catch {
-          // 連線已經斷了
+          // Info: (20261219 - Luphia) 連線已經斷了
         }
         this.finish(job, new HubError(499, "the request was cancelled", "aborted"));
       };
@@ -314,7 +314,7 @@ export class LocutusHub {
     });
   }
 
-  /** 結束一個請求：error 為 null 表示正常結束（串流關閉），否則拒絕或讓串流出錯 */
+  /** Info: (20261219 - Luphia) 結束一個請求：error 為 null 表示正常結束（串流關閉），否則拒絕或讓串流出錯 */
   private finish(job: Job, error: HubError | null): void {
     job.detach();
     if (job.pending) {
@@ -325,7 +325,7 @@ export class LocutusHub {
         if (error) job.controller.error(error);
         else job.controller.close();
       } catch {
-        // 呼叫端已經取消讀取
+        // Info: (20261219 - Luphia) 呼叫端已經取消讀取
       }
     }
     job.controller = null;
@@ -340,7 +340,7 @@ export class LocutusHub {
       try {
         node.socket.send(frame({ t: "error", message: reason }));
       } catch {
-        // 連線已經斷了
+        // Info: (20261219 - Luphia) 連線已經斷了
       }
       node.socket.close();
     }
@@ -350,7 +350,7 @@ export class LocutusHub {
   private onFrame(node: Node, o: Record<string, unknown>): void {
     const id = typeof o.id === "string" ? o.id : null;
     const job = id ? node.jobs.get(id) : undefined;
-    if (!job) return; // 已取消或不認得的請求：忽略
+    if (!job) return; // Info: (20261219 - Luphia) 已取消或不認得的請求：忽略
     switch (o.t) {
       case "head": {
         if (!job.pending) return;
@@ -358,7 +358,7 @@ export class LocutusHub {
         job.pending = null;
         const body = new ReadableStream<Uint8Array>({
           start: (c) => void (job.controller = c),
-          // 呼叫端不再讀取：通知節點停止
+          // Info: (20261219 - Luphia) 呼叫端不再讀取：通知節點停止
           cancel: () => {
             if (node.jobs.get(job.id) !== job) return;
             node.jobs.delete(job.id);
@@ -368,7 +368,7 @@ export class LocutusHub {
             try {
               node.socket.send(frame({ t: "cancel", id: job.id }));
             } catch {
-              // 連線已經斷了
+              // Info: (20261219 - Luphia) 連線已經斷了
             }
           },
         });
@@ -436,7 +436,7 @@ export class LocutusHub {
         invalidReason: reason,
       });
     } catch {
-      // 收據寫不進去不影響請求
+      // Info: (20261219 - Luphia) 收據寫不進去不影響請求
     }
   }
 }

@@ -22,12 +22,12 @@ import type { Hono, MiddlewareHandler } from "hono";
 import { type Address, isAddress, toHex } from "viem";
 import type { ApiKeyInfo } from "./app";
 
-/** 額度不足（402）時附在錯誤裡，讓程式知道去哪裡儲值 */
+/** Info: (20261219 - Luphia) 額度不足（402）時附在錯誤裡，讓程式知道去哪裡儲值 */
 export const DEPOSIT_HINT = { asset: "BOLT", info: "/v1/deposit", quote: "/v1/deposit/quote", docs: "/docs#儲值" } as const;
 
 export interface AgentDeps {
   signIn: SignInContext;
-  /** 簽出 nonce 的金鑰（由主金鑰導出） */
+  /** Info: (20261219 - Luphia) 簽出 nonce 的金鑰（由主金鑰導出） */
   nonceKey: Buffer;
   createKey: (k: { account: string; nonce: string; nonceExpiresAt: Date; name: string; keyHash: string; keyPrefix: string; limitMicro: bigint | null }) => Promise<AgentKeyResult>;
   revokeKey: (id: string, account: string) => Promise<boolean>;
@@ -50,12 +50,12 @@ export interface DepositRow {
 }
 
 export interface DepositDeps {
-  /** chain-worker 寫入的入金合約快照；入金功能未運作時為 null */
+  /** Info: (20261219 - Luphia) chain-worker 寫入的入金合約快照；入金功能未運作時為 null */
   snapshot: () => Promise<DepositSnapshot | null>;
   feeBps: bigint;
   list: (account: string, limit: number) => Promise<DepositRow[]>;
   byTx: (account: string, txHash: string) => Promise<DepositRow[]>;
-  /** 交易裡由入金合約發出的事件；交易還沒上鏈時為 null */
+  /** Info: (20261219 - Luphia) 交易裡由入金合約發出的事件；交易還沒上鏈時為 null */
   txEvents: (contract: Address, txHash: `0x${string}`) => Promise<DepositEvent[] | null>;
   now?: () => number;
 }
@@ -65,9 +65,9 @@ const apiError = (status: number, code: string, message: string, type = "invalid
 const usd = (micro: bigint): number => Number(micro) / 1_000_000;
 const nowSec = (now?: () => number) => Math.floor((now ?? Date.now)() / 1000);
 
-/** 代理以自己的金鑰開帳號、取得與撤銷 API 金鑰 */
+/** Info: (20261219 - Luphia) 代理以自己的金鑰開帳號、取得與撤銷 API 金鑰 */
 export function registerAgentRoutes(app: Hono<Env>, deps: AgentDeps, requireApiKey: MiddlewareHandler<Env>) {
-  // 取得要簽的登入訊息。不需要金鑰、不寫資料庫：nonce 由伺服器簽出，5 分鐘內有效
+  // Info: (20261219 - Luphia) 取得要簽的登入訊息。不需要金鑰、不寫資料庫：nonce 由伺服器簽出，5 分鐘內有效
   app.get("/v1/auth/nonce", (c) => {
     const address = c.req.query("address") ?? "";
     if (!isAddress(address, { strict: false })) {
@@ -80,7 +80,7 @@ export function registerAgentRoutes(app: Hono<Env>, deps: AgentDeps, requireApiK
     return c.json({ data: { account: address.toLowerCase(), nonce, message, expires_at: new Date(expiresAt * 1000).toISOString() } });
   });
 
-  // 以簽好的訊息建立 API 金鑰；帳號不存在就建立（帳號就是簽署的地址）
+  // Info: (20261219 - Luphia) 以簽好的訊息建立 API 金鑰；帳號不存在就建立（帳號就是簽署的地址）
   app.post("/v1/auth/keys", async (c) => {
     const body = (await c.req.json().catch(() => null)) as { message?: unknown; signature?: unknown; name?: unknown; limit_usd?: unknown } | null;
     const fail = (status: 400 | 401 | 403 | 409, code: string, message: string) => c.json(apiError(status, code, message, status === 401 ? "authentication_error" : "invalid_request_error").body, status);
@@ -111,11 +111,11 @@ export function registerAgentRoutes(app: Hono<Env>, deps: AgentDeps, requireApiK
       if (r.code === "account_disabled") return fail(403, "account_disabled", "This account is disabled.");
       return fail(409, "too_many_keys", "This account already has 20 active keys. Revoke one with DELETE /v1/key first.");
     }
-    // 完整金鑰只在這裡回傳一次
+    // Info: (20261219 - Luphia) 完整金鑰只在這裡回傳一次
     return c.json({ data: { key: k.key, id: r.id, name, prefix: k.prefix, account: signed.account, limit_usd: limitMicro === null ? null : usd(limitMicro), created_account: r.createdAccount } }, 201);
   });
 
-  // 撤銷目前使用的這把金鑰
+  // Info: (20261219 - Luphia) 撤銷目前使用的這把金鑰
   app.delete("/v1/key", requireApiKey, async (c) => {
     const key = c.get("apiKey");
     if (key.internal) return c.json(apiError(403, "internal_key", "Internal service keys are managed in the admin console.").body, 403);
@@ -144,7 +144,7 @@ function rowJson(rows: DepositRow[], status: "credited") {
   };
 }
 
-/** 純 API 的儲值：入金資訊、報價（附可直接簽署的交易）、入金紀錄與狀態 */
+/** Info: (20261219 - Luphia) 純 API 的儲值：入金資訊、報價（附可直接簽署的交易）、入金紀錄與狀態 */
 export function registerDepositRoutes(app: Hono<Env>, deps: DepositDeps, requireApiKey: MiddlewareHandler<Env>) {
   const unavailable = apiError(503, "deposit_unavailable", "Deposits are not available right now (the deposit contract is not deployed or cannot be reached).", "api_error");
   const noInternal = apiError(403, "internal_key", "Internal service keys have no account balance and cannot deposit.");
@@ -168,7 +168,7 @@ export function registerDepositRoutes(app: Hono<Env>, deps: DepositDeps, require
         min_deposit_usd: usd(BigInt(s.minDepositUsdMicro)),
         fee_percent: Number(deps.feeBps) / 100,
         paused: s.paused,
-        // 入帳暫停時入金交易仍會成功，恢復後補入帳
+        // Info: (20261219 - Luphia) 入帳暫停時入金交易仍會成功，恢復後補入帳
         crediting_delayed: s.halted !== null,
         abi: depositAbi,
       },

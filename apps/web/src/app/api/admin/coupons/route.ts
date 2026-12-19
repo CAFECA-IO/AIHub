@@ -5,11 +5,11 @@ import { db } from "@/server/db";
 import { jsonError, requireSameOrigin } from "@/server/http";
 import { optionalUsd } from "@/server/money";
 
-// 不含容易混淆的 0／O、1／I／L
+// Info: (20261219 - Luphia) 不含容易混淆的 0／O、1／I／L
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const randomCode = () => Array.from({ length: 10 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
 
-/** 台北時間的日期（YYYY-MM-DD）→ 那天結束的時間點 */
+/** Info: (20261219 - Luphia) 台北時間的日期（YYYY-MM-DD）→ 那天結束的時間點 */
 function endOfDayTaipei(date: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!m) return null;
@@ -17,7 +17,7 @@ function endOfDayTaipei(date: string): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-/** 建立優惠券。點數與期限建立後不能修改。 */
+/** Info: (20261219 - Luphia) 建立優惠券。點數與期限建立後不能修改。 */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;

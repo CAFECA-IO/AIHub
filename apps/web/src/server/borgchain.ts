@@ -6,7 +6,7 @@ import { db } from "./db";
 let cached: { key: string; admin: DepositContractAdmin } | null = null;
 
 /**
- * 以系統金鑰操作入金合約。金鑰由主金鑰 AIHUB_SECRET_KEY 導出，只在這個程序的記憶體裡；
+ * Info: (20261219 - Luphia) 以系統金鑰操作入金合約。金鑰由主金鑰 AIHUB_SECRET_KEY 導出，只在這個程序的記憶體裡；
  * 同一個程序共用一個實例，交易依序送出。主金鑰不可用時丟出錯誤。
  */
 export function contractAdmin(): DepositContractAdmin {

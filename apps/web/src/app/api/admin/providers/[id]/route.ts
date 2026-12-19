@@ -5,13 +5,13 @@ import { hasKey } from "@/server/catalog";
 import { db } from "@/server/db";
 import { jsonError, requireSameOrigin } from "@/server/http";
 
-/** 取出這家供應商目前使用的金鑰；只在伺服器端使用，不回給瀏覽器 */
+/** Info: (20261219 - Luphia) 取出這家供應商目前使用的金鑰；只在伺服器端使用，不回給瀏覽器 */
 function currentKey(p: ProviderRow): string | null {
   if (p.keyCipher) return decryptSecret(p.keyCipher, parseSecretKey(process.env.AIHUB_SECRET_KEY), p.id);
   return p.id === "anthropic" ? process.env.ANTHROPIC_API_KEY || null : null;
 }
 
-/** 以「列出模型」測試金鑰；只記錄狀態碼，不記錄上游的回應內容 */
+/** Info: (20261219 - Luphia) 以「列出模型」測試金鑰；只記錄狀態碼，不記錄上游的回應內容 */
 async function check(p: ProviderRow, key: string): Promise<{ ok: boolean; message: string }> {
   const base = p.baseUrl.replace(/\/+$/, "");
   const url = p.kind === "anthropic" ? `${base}/v1/models?limit=1` : `${base}/models`;
@@ -27,7 +27,7 @@ async function check(p: ProviderRow, key: string): Promise<{ ok: boolean; messag
   }
 }
 
-/** 供應商的金鑰與啟用狀態。金鑰加密後存放，任何回應都不含金鑰。 */
+/** Info: (20261219 - Luphia) 供應商的金鑰與啟用狀態。金鑰加密後存放，任何回應都不含金鑰。 */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;
@@ -51,7 +51,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       }
       case "clear_key": {
         await setProviderKey(db(), s.account, p.id, null);
-        // 沒有金鑰就不能繼續啟用（Anthropic 仍可沿用環境變數）
+        // Info: (20261219 - Luphia) 沒有金鑰就不能繼續啟用（Anthropic 仍可沿用環境變數）
         if (p.enabled && !(p.id === "anthropic" && process.env.ANTHROPIC_API_KEY)) await setProviderEnabled(db(), s.account, p.id, false);
         logAdminAction(s.account, "clear_provider_key", { provider: p.id });
         return Response.json({ ok: true });
@@ -59,7 +59,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       case "enable":
       case "disable": {
         const enabled = body.action === "enable";
-        // Locutus 沒有上游金鑰：請求經閘道的集線器派給節點
+        // Info: (20261219 - Luphia) Locutus 沒有上游金鑰：請求經閘道的集線器派給節點
         if (enabled && p.kind !== "locutus" && !hasKey(p)) return jsonError(400, "no_key", p.keyCipher ? "這家供應商的金鑰無法以目前的主金鑰解開，請重新輸入" : "請先設定金鑰再啟用");
         await setProviderEnabled(db(), s.account, p.id, enabled);
         logAdminAction(s.account, enabled ? "enable_provider" : "disable_provider", { provider: p.id });
@@ -77,7 +77,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
   } catch (e) {
     if (e instanceof SecretKeyError) return jsonError(503, "secret_key_not_configured", `${e.message}，無法處理上游金鑰`);
-    // 解密失敗（主金鑰換過）等：不把細節回給瀏覽器
+    // Info: (20261219 - Luphia) 解密失敗（主金鑰換過）等：不把細節回給瀏覽器
     console.error("provider admin action failed", p.id, (e as Error).message);
     return jsonError(500, "internal_error", "操作失敗；如果換過 AIHUB_SECRET_KEY，請重新設定這家供應商的金鑰");
   }

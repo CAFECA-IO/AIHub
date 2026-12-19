@@ -3,7 +3,7 @@ import { logAdminAction, requireAdminApi } from "@/server/admin";
 import { db } from "@/server/db";
 import { jsonError, requireSameOrigin } from "@/server/http";
 
-/** 設定月費（只影響之後的扣款） */
+/** Info: (20261219 - Luphia) 設定月費（只影響之後的扣款） */
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
   if (bad) return bad;

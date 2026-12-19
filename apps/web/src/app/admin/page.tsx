@@ -39,7 +39,7 @@ export default async function AdminHome() {
   const cfg = parseSnapshot(state.get(DEPOSIT_SNAPSHOT_KEY)?.value ?? null);
   const rateLeftHours = cfg ? (cfg.rateValidUntil * 1000 - Date.now()) / 3600_000 : 0;
   const rateState: "ok" | "soon" | "expired" = !cfg ? "ok" : cfg.usdMicroPerBolt === "0" || rateLeftHours < 0 ? "expired" : rateLeftHours < 48 ? "soon" : "ok";
-  // chain-worker 每輪都會更新某一筆狀態；最近一次更新的時間代表它最後一次運作
+  // Info: (20261219 - Luphia) chain-worker 每輪都會更新某一筆狀態；最近一次更新的時間代表它最後一次運作
   const lastSeen = chain.reduce<Date | null>((m, c) => (!m || c.updatedAt > m ? c.updatedAt : m), null);
   const workerStale = lastSeen ? Date.now() - lastSeen.getTime() > 10 * 60_000 : true;
 

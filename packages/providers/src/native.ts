@@ -1,5 +1,5 @@
 /**
- * Anthropic 原生端點（POST /v1/messages）的直通處理。
+ * Info: (20261219 - Luphia) Anthropic 原生端點（POST /v1/messages）的直通處理。
  *
  * 請求大致原樣轉給上游，回應原樣轉回，所以工具呼叫、思考區塊、提示快取都能照 Anthropic 的方式運作。
  * AIHub 只做三件事：把模型名稱換成上游代號、擋下「會額外計費而目前沒有計價」的選項、估算輸入以便預扣。
@@ -10,14 +10,14 @@ import { capsOf, MODELS, type ModelInfo } from "./catalog";
 import { toolCallIdFor } from "./interop";
 import { BadRequestError } from "./openai";
 
-/** 可接受 `anthropic/claude-…` 或上游代號 `claude-…` */
+/** Info: (20261219 - Luphia) 可接受 `anthropic/claude-…` 或上游代號 `claude-…` */
 export function resolveModel(id: unknown, models: readonly ModelInfo[] = MODELS): ModelInfo | undefined {
   if (typeof id !== "string") return undefined;
   return models.find((m) => m.id === id || m.upstreamId === id);
 }
 
 /**
- * 允許直通的頂層欄位。其餘一律拒絕，尤其是會改變計價的選項：
+ * Info: (20261219 - Luphia) 允許直通的頂層欄位。其餘一律拒絕，尤其是會改變計價的選項：
  * speed（fast mode，價格加倍）、inference_geo（1.1 倍）、service_tier、container、mcp_servers，
  * 以及 context_management（伺服器端壓縮會多做一次推論，其用量的回報方式尚未確認）。
  * temperature 等取樣參數照樣轉發，由上游依模型與 API 版本決定是否接受。
@@ -41,7 +41,7 @@ const ALLOWED_FIELDS = new Set([
 ]);
 
 /**
- * 允許的工具類型：自訂工具，以及由呼叫端自己執行的 Anthropic 內建工具（不另外收費）。
+ * Info: (20261219 - Luphia) 允許的工具類型：自訂工具，以及由呼叫端自己執行的 Anthropic 內建工具（不另外收費）。
  * 伺服器端工具（web_search、code_execution 等）另有按次或按時計費，目前不開放。
  */
 const CLIENT_TOOL_PREFIXES = ["bash_", "text_editor_", "computer_", "memory_"];
@@ -49,15 +49,15 @@ const CLIENT_TOOL_PREFIXES = ["bash_", "text_editor_", "computer_", "memory_"];
 const IMAGE_TOKEN_ESTIMATE = 5_000;
 
 export interface NativeRequest {
-  /** 轉給上游的請求（模型已換成上游代號） */
+  /** Info: (20261219 - Luphia) 轉給上游的請求（模型已換成上游代號） */
   body: Record<string, unknown>;
   stream: boolean;
   maxTokens: number;
-  /** 輸入 token 的保守估計，用來預扣額度 */
+  /** Info: (20261219 - Luphia) 輸入 token 的保守估計，用來預扣額度 */
   estimatedInputTokens: number;
-  /** 請求是否使用提示快取（快取寫入的單價高於一般輸入） */
+  /** Info: (20261219 - Luphia) 請求是否使用提示快取（快取寫入的單價高於一般輸入） */
   usesCache: boolean;
-  /** AIHub 為了讓上游接受而調整過的欄位（回應標頭 x-aihub-adjusted 會列出） */
+  /** Info: (20261219 - Luphia) AIHub 為了讓上游接受而調整過的欄位（回應標頭 x-aihub-adjusted 會列出） */
   adjusted: string[];
 }
 
@@ -89,14 +89,14 @@ export function prepareNativeRequest(raw: unknown, model: ModelInfo, o: { requir
   walk(req.messages, est);
   walk(req.tools, est);
   if (req.cache_control) est.cache = true;
-  // 每 2 個 UTF-8 位元組算 1 個 token；圖片取固定值；其他 base64 內容（如 PDF）每 3 個字元算 1 個 token
+  // Info: (20261219 - Luphia) 每 2 個 UTF-8 位元組算 1 個 token；圖片取固定值；其他 base64 內容（如 PDF）每 3 個字元算 1 個 token
   const estimatedInputTokens = Math.ceil(est.textBytes / 2) + est.images * IMAGE_TOKEN_ESTIMATE + Math.ceil(est.otherBase64 / 3) + (req.messages as unknown[]).length * 8 + 512;
 
   const body: Record<string, unknown> = { ...req, model: model.upstreamId, messages: fixToolIds(req.messages as unknown[]) };
   if (maxTokens) body.max_tokens = maxTokens;
   const adjusted: string[] = [];
-  // Claude 5.x 的 Opus／Sonnet／Fable 不接受強制呼叫工具（tool_choice 為 any 或 tool 時上游回 400）：改成 auto，
-  // 保留 disable_parallel_tool_use。模型仍可能不呼叫工具，呼叫端要檢查 stop_reason。
+  // Info: (20261219 - Luphia) Claude 5.x 的 Opus／Sonnet／Fable 不接受強制呼叫工具（tool_choice 為 any 或 tool 時上游回 400）：改成 auto，
+  // Info: (20261219 - Luphia) 保留 disable_parallel_tool_use。模型仍可能不呼叫工具，呼叫端要檢查 stop_reason。
   const tc = req.tool_choice as { type?: unknown; disable_parallel_tool_use?: unknown } | undefined;
   if (tc && (tc.type === "any" || tc.type === "tool") && capsOf(model).toolChoice === "auto") {
     body.tool_choice = { type: "auto", ...(tc.disable_parallel_tool_use === true ? { disable_parallel_tool_use: true } : {}) };
@@ -106,7 +106,7 @@ export function prepareNativeRequest(raw: unknown, model: ModelInfo, o: { requir
 }
 
 /**
- * 別家模型產生的工具呼叫 ID（例如 Kimi 的 functions.get_weather:0）不合 Anthropic 的格式：
+ * Info: (20261219 - Luphia) 別家模型產生的工具呼叫 ID（例如 Kimi 的 functions.get_weather:0）不合 Anthropic 的格式：
  * tool_use.id 與 tool_result.tool_use_id 以同樣的規則換掉，兩邊仍然對得上。
  */
 function fixToolIds(messages: unknown[]): unknown[] {
@@ -129,7 +129,7 @@ function fixToolIds(messages: unknown[]): unknown[] {
   });
 }
 
-/** 走訪內容，累計文字位元組數；base64 資料不當成文字計算 */
+/** Info: (20261219 - Luphia) 走訪內容，累計文字位元組數；base64 資料不當成文字計算 */
 function walk(v: unknown, est: { textBytes: number; images: number; otherBase64: number; cache: boolean }, key = "", parent?: Record<string, unknown>): void {
   if (typeof v === "string") {
     if (key === "data" && parent?.type === "base64") {
@@ -138,7 +138,7 @@ function walk(v: unknown, est: { textBytes: number; images: number; otherBase64:
     } else if (key !== "signature") {
       est.textBytes += Buffer.byteLength(v);
     } else {
-      // 思考區塊的 signature 是加密後的思考內容，傳回上游時只有實際保留的部分會計入輸入
+      // Info: (20261219 - Luphia) 思考區塊的 signature 是加密後的思考內容，傳回上游時只有實際保留的部分會計入輸入
       est.textBytes += Math.ceil(v.length / 2);
     }
     return;
@@ -155,14 +155,14 @@ function walk(v: unknown, est: { textBytes: number; images: number; otherBase64:
   }
 }
 
-/** 伺服器端工具的使用次數（理論上不會出現，因為請求端已擋下；出現時仍要計費） */
+/** Info: (20261219 - Luphia) 伺服器端工具的使用次數（理論上不會出現，因為請求端已擋下；出現時仍要計費） */
 export function webSearchRequests(usage: unknown): number {
   const n = (usage as { server_tool_use?: { web_search_requests?: unknown } } | null)?.server_tool_use?.web_search_requests;
   return typeof n === "number" && n > 0 ? n : 0;
 }
 
 /**
- * 追蹤原生串流的用量。事件本身原樣轉給呼叫端，這裡只讀不改。
+ * Info: (20261219 - Luphia) 追蹤原生串流的用量。事件本身原樣轉給呼叫端，這裡只讀不改。
  * emittedBytes 累計所有輸出（文字、工具參數、思考），上游中途失敗時用來估算輸出 token。
  */
 export async function trackNativeStream(events: AsyncIterable<string>, state: StreamState & { webSearches?: number }, onEvent?: (ev: unknown) => void): Promise<void> {

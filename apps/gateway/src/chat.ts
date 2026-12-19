@@ -31,27 +31,27 @@ import { visibleTo } from "./catalog";
 import type { LocutusDispatch } from "./locutus/upstream";
 
 export interface ChatDeps {
-  /** 模型目錄與上游設定；供應商沒有金鑰時端點回 503 */
+  /** Info: (20261219 - Luphia) 模型目錄與上游設定；供應商沒有金鑰時端點回 503 */
   catalog: Catalog;
   fetch: typeof fetch;
-  /** 可用額度：使用者為帳號餘額，內部金鑰為本月剩餘預算；null 表示不限 */
+  /** Info: (20261219 - Luphia) 可用額度：使用者為帳號餘額，內部金鑰為本月剩餘預算；null 表示不限 */
   getBalanceMicro: (key: ApiKeyInfo) => Promise<bigint | null>;
   begin: (r: BeginRequest) => Promise<BeginResult>;
   finish: (f: FinishRequest) => Promise<boolean>;
   log?: (entry: Record<string, unknown>) => void;
-  /** 保存知識經驗；未提供時不保存 */
+  /** Info: (20261219 - Luphia) 保存知識經驗；未提供時不保存 */
   saveKnowledge?: SaveKnowledge;
-  /** Locutus 集線器的派單；未提供時 Locutus 的模型回 503 */
+  /** Info: (20261219 - Luphia) Locutus 集線器的派單；未提供時 Locutus 的模型回 503 */
   locutus?: LocutusDispatch;
 }
 
-/** 單次上游呼叫的時限。孤兒請求的回收時限必須比它長。 */
+/** Info: (20261219 - Luphia) 單次上游呼叫的時限。孤兒請求的回收時限必須比它長。 */
 export const UPSTREAM_TIMEOUT_MS = 20 * 60_000;
-/** 沒指定 max_tokens 而額度不夠預設值時，自動調降的下限；再低就直接回 402 */
+/** Info: (20261219 - Luphia) 沒指定 max_tokens 而額度不夠預設值時，自動調降的下限；再低就直接回 402 */
 const MIN_AUTO_MAX_TOKENS = 1024;
 const KEEPALIVE_MS = 15_000;
 
-/** 知識經驗只留內容、工具呼叫與思考文字；思考簽章只對上游有意義，不保存 */
+/** Info: (20261219 - Luphia) 知識經驗只留內容、工具呼叫與思考文字；思考簽章只對上游有意義，不保存 */
 export const knowledgeMessage = (m: { content: string | null; tool_calls?: unknown[]; reasoning?: string }) => ({
   role: "assistant",
   content: m.content,
@@ -73,7 +73,7 @@ export const usageFields = (u: Usage) => ({
 });
 export const NO_USAGE = { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
-/** 金鑰的花費上限或內部金鑰的每月預算不足時的訊息 */
+/** Info: (20261219 - Luphia) 金鑰的花費上限或內部金鑰的每月預算不足時的訊息 */
 export function limitMessage(reason: "key_limit_exceeded" | "budget_exceeded", available: bigint, reserve: bigint): string {
   return reason === "budget_exceeded"
     ? `This internal key has reached its monthly budget (remaining ${usd(available)}, this request may cost up to ${usd(reserve)}). It resets at the start of next month.`
@@ -81,7 +81,7 @@ export function limitMessage(reason: "key_limit_exceeded" | "budget_exceeded", a
 }
 
 /**
- * 上游帳戶（AIHub 自己在上游的帳戶）額度用完。OpenAI 以 429 insufficient_quota、Gemini 以 RESOURCE_EXHAUSTED_BILLING 回報；
+ * Info: (20261219 - Luphia) 上游帳戶（AIHub 自己在上游的帳戶）額度用完。OpenAI 以 429 insufficient_quota、Gemini 以 RESOURCE_EXHAUSTED_BILLING 回報；
  * Anthropic 以 400 invalid_request_error 加「credit balance is too low」的訊息回報，不認出來的話會被當成呼叫端的請求錯誤原樣轉述。
  */
 export function isUpstreamQuota(status: number, kinds: readonly unknown[], message: string): boolean {
@@ -90,14 +90,14 @@ export function isUpstreamQuota(status: number, kinds: readonly unknown[], messa
   return /credit balance is too low/i.test(message);
 }
 
-/** 上游回限流或過載時，把它的 Retry-After 轉給呼叫端 */
+/** Info: (20261219 - Luphia) 上游回限流或過載時，把它的 Retry-After 轉給呼叫端 */
 export function forwardRetryAfter(c: { header: (name: string, value: string) => void }, res: Response, status: number) {
   const v = res.headers.get("retry-after");
   if (v && (status === 429 || status === 503 || status === 529)) c.header("Retry-After", v);
 }
 
 /**
- * 上游錯誤 → 回給呼叫端的狀態碼與訊息。上游的認證錯誤是 AIHub 的設定問題，不把細節外洩。
+ * Info: (20261219 - Luphia) 上游錯誤 → 回給呼叫端的狀態碼與訊息。上游的認證錯誤是 AIHub 的設定問題，不把細節外洩。
  * - 上游帳戶額度用完（OpenAI 的 insufficient_quota 以 429 回報）是 AIHub 的問題，不是呼叫端該重試的限流：回 503，
  *   且錯誤碼不用 insufficient_quota（那是 AIHub 自己「帳號餘額不足」的類型）
  * - 上游回 404 多半是模型代號不對或這個介面不提供該模型：附上上游的原文，方便管理者排查
@@ -130,11 +130,11 @@ export function createChatHandler(deps: ChatDeps) {
       return c.json(err("Request body must be valid JSON.", "invalid_request_error", "invalid_json"), 400);
     }
     const resolved = await deps.catalog.resolve(req?.model);
-    // 僅限內部的模型對一般金鑰等同不存在
+    // Info: (20261219 - Luphia) 僅限內部的模型對一般金鑰等同不存在
     if (!resolved || !visibleTo(resolved, key)) return c.json(err(`The model \`${String(req?.model)}\` does not exist. See GET /v1/models.`, "invalid_request_error", "model_not_found", "model"), 404);
     const { model, apiKey, baseUrl } = resolved;
     if (!apiKey) return c.json(err("This provider is not configured.", "upstream_error", "provider_unavailable"), 503);
-    // OpenAI 相容的上游：請求原樣轉發
+    // Info: (20261219 - Luphia) OpenAI 相容的上游：請求原樣轉發
     if (resolved.kind !== "anthropic") return handleCompat(c, deps, req, { ...resolved, apiKey }, started);
 
     let t;
@@ -145,10 +145,10 @@ export function createChatHandler(deps: ChatDeps) {
       throw e;
     }
 
-    // ── 預扣：以「估計輸入 + max_tokens 全部用完」為成本上限 ──
+    // Info: (20261219 - Luphia) ── 預扣：以「估計輸入 + max_tokens 全部用完」為成本上限 ──
     let reserve = reserveFor(model, t.estimatedInputTokens, t.body.max_tokens);
     if (!t.maxTokensExplicit) {
-      // 呼叫端沒指定 max_tokens：額度不夠預設值時，調降到額度負擔得起的上限
+      // Info: (20261219 - Luphia) 呼叫端沒指定 max_tokens：額度不夠預設值時，調降到額度負擔得起的上限
       const balance = await deps.getBalanceMicro(key);
       if (balance !== null && reserve > balance) {
         const tier = selectTier(model.prices, t.estimatedInputTokens);
@@ -186,14 +186,14 @@ export function createChatHandler(deps: ChatDeps) {
       try {
         await deps.finish({ ...f, requestId, latencyMs });
       } catch (e) {
-        // 結算失敗時請求停在 pending，之後由孤兒回收退回預扣額
+        // Info: (20261219 - Luphia) 結算失敗時請求停在 pending，之後由孤兒回收退回預扣額
         console.error("settle failed", requestId, e);
       }
       log({ requestId, account: key.account, model: model.id, stream: Boolean(req.stream), status: f.status, costMicro: f.costMicro.toString(), promptTokens: f.promptTokens, completionTokens: f.completionTokens, latencyMs, errorCode: f.errorCode ?? null });
     };
     const fail = (errorCode: string) => settle({ status: "error", costMicro: 0n, ...NO_USAGE, errorCode });
 
-    // ── 呼叫上游 ──
+    // Info: (20261219 - Luphia) ── 呼叫上游 ──
     const upstreamAbort = new AbortController();
     const timeout = setTimeout(() => upstreamAbort.abort(), UPSTREAM_TIMEOUT_MS);
     let res: Response;
@@ -223,7 +223,7 @@ export function createChatHandler(deps: ChatDeps) {
     const id = `chatcmpl-${requestId}`;
     const created = Math.floor(started / 1000);
 
-    // ── 非串流 ──
+    // Info: (20261219 - Luphia) ── 非串流 ──
     if (!req.stream) {
       try {
         const done = fromAnthropicMessage((await res.json()) as Parameters<typeof fromAnthropicMessage>[0], model.id, id, created, t.toolNames);
@@ -231,7 +231,7 @@ export function createChatHandler(deps: ChatDeps) {
         captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(done.usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, knowledgeMessage(done.completion.choices[0].message)) });
         return c.json(done.completion);
       } catch {
-        // 上游回了 200 但內容讀不完整：無法得知用量，不收費
+        // Info: (20261219 - Luphia) 上游回了 200 但內容讀不完整：無法得知用量，不收費
         await fail("upstream_invalid_response");
         return c.json(err("The upstream provider returned an invalid response.", "upstream_error", "upstream_invalid_response"), 502);
       } finally {
@@ -239,7 +239,7 @@ export function createChatHandler(deps: ChatDeps) {
       }
     }
 
-    // ── 串流 ──
+    // Info: (20261219 - Luphia) ── 串流 ──
     if (!res.body) {
       clearTimeout(timeout);
       await fail("upstream_invalid_response");
@@ -252,8 +252,8 @@ export function createChatHandler(deps: ChatDeps) {
 
     return stream(c, async (out) => {
       const state = newStreamState();
-      // 呼叫端中途斷線時不中止上游：把回應讀完以取得確切用量再結算。
-      // 上游只在串流結尾回報輸出 token（含不對外顯示的思考 token），中途放棄就無從得知實際成本。
+      // Info: (20261219 - Luphia) 呼叫端中途斷線時不中止上游：把回應讀完以取得確切用量再結算。
+      // Info: (20261219 - Luphia) 上游只在串流結尾回報輸出 token（含不對外顯示的思考 token），中途放棄就無從得知實際成本。
       let clientGone = false;
       out.onAbort(() => {
         clientGone = true;
@@ -266,7 +266,7 @@ export function createChatHandler(deps: ChatDeps) {
           clientGone = true;
         }
       };
-      // 模型思考期間上游不會送出文字，定時送註解行避免中間的代理因閒置而切斷連線
+      // Info: (20261219 - Luphia) 模型思考期間上游不會送出文字，定時送註解行避免中間的代理因閒置而切斷連線
       const keepalive = setInterval(() => void send(": keepalive\n\n"), KEEPALIVE_MS);
       const collector = key.captureKnowledge ? new CompatCollector() : null;
 
@@ -276,7 +276,7 @@ export function createChatHandler(deps: ChatDeps) {
           await send(`data: ${JSON.stringify(chunk)}\n\n`);
         }
       } catch {
-        // 上游連線中斷；state.complete 仍為 false，下面依已知用量結算
+        // Info: (20261219 - Luphia) 上游連線中斷；state.complete 仍為 false，下面依已知用量結算
       } finally {
         clearInterval(keepalive);
         clearTimeout(timeout);
@@ -288,7 +288,7 @@ export function createChatHandler(deps: ChatDeps) {
         await send("data: [DONE]\n\n");
         return;
       }
-      // 上游沒有正常送完：輸入 token 已知，輸出 token 以已送出的文字估算
+      // Info: (20261219 - Luphia) 上游沒有正常送完：輸入 token 已知，輸出 token 以已送出的文字估算
       const usage = { ...state.usage, outputTokens: estimateOutputTokens(state) };
       const code = state.error?.type ?? "upstream_stream_interrupted";
       await settle({ status: "error", costMicro: computeCostMicro(model.prices, usage), ...usageFields(usage), upstreamId: state.upstreamId, errorCode: code });
@@ -297,7 +297,7 @@ export function createChatHandler(deps: ChatDeps) {
   };
 }
 
-/** GET /v1/models：OpenAI 相容的清單，另附上游原價（美元／百萬 token） */
+/** Info: (20261219 - Luphia) GET /v1/models：OpenAI 相容的清單，另附上游原價（美元／百萬 token） */
 export function listModels(models: readonly ModelInfo[]) {
   const perMillion = (micro: bigint) => Number(micro) / 1_000_000;
   return {

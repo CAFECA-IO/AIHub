@@ -11,13 +11,13 @@ interface InternalKeyView {
   prefix: string;
   budgetMicro: string | null;
   monthCostMicro: string;
-  /** 計入預算的金額：已結算的成本加上進行中請求的預扣 */
+  /** Info: (20261219 - Luphia) 計入預算的金額：已結算的成本加上進行中請求的預扣 */
   monthUsedMicro: string;
   monthRequests: number;
   lastUsedAt: string | null;
   createdAt: string;
   disabled: boolean;
-  /** 已保存的知識經驗筆數 */
+  /** Info: (20261219 - Luphia) 已保存的知識經驗筆數 */
   knowledge: number;
 }
 

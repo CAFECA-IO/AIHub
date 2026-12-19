@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /*
- * 配色取自 AIHub 標誌：深藍 #08203d 與亮藍 #01a3fb。深色為預設，淺色由同一組色相推導。
+ * Info: (20261219 - Luphia) 配色取自 AIHub 標誌：深藍 #08203d 與亮藍 #01a3fb。深色為預設，淺色由同一組色相推導。
  * 文字與背景的對比度都在 4.5:1 以上。使用者沒有選擇時跟隨系統設定；選擇後寫在 <html data-theme>。
  * 主要按鈕用較深的中藍 #0272bd 配白字（亮藍配白字的對比不足 4.5:1）；停用狀態用中性灰。
  */
@@ -63,7 +63,7 @@
   --color-bar: var(--bar);
 }
 
-/* 放在 base 層：元件與工具類別（例如分頁的 text-mut）才能蓋過這些預設樣式 */
+/* Info: (20261219 - Luphia) 放在 base 層：元件與工具類別（例如分頁的 text-mut）才能蓋過這些預設樣式 */
 @layer base {
   body {
     background: var(--bg);
@@ -79,21 +79,21 @@
 
 @layer components {
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
-  /* 按鈕與欄位：桌面 38px，手機放大到 44px 以利觸控 */
+  /* Info: (20261219 - Luphia) 按鈕與欄位：桌面 38px，手機放大到 44px 以利觸控 */
   .btn { display: inline-flex; align-items: center; justify-content: center; height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--btn); background: var(--btn); color: var(--btnink); font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
   .btn:hover { text-decoration: none; filter: brightness(1.08); }
-  /* 停用狀態用中性灰，不用半透明：半透明的亮色按鈕看起來像另一種顏色，而不是不能按 */
+  /* Info: (20261219 - Luphia) 停用狀態用中性灰，不用半透明：半透明的亮色按鈕看起來像另一種顏色，而不是不能按 */
   .btn:disabled { background: var(--mutb); border-color: var(--line2); color: var(--mut); cursor: not-allowed; filter: none; }
   .btn-ghost { background: var(--field); border-color: var(--line2); color: var(--ink2); }
   .btn-danger { background: var(--field); border-color: var(--line2); color: var(--bad); }
-  /* 確認對話框裡的危險操作：實心紅底白字 */
+  /* Info: (20261219 - Luphia) 確認對話框裡的危險操作：實心紅底白字 */
   .btn-danger-solid { background: #c62f2f; border-color: #c62f2f; color: #fff; }
   .btn-sm { height: 44px; padding: 0 10px; border-radius: 8px; font-weight: 500; }
   .input { box-sizing: border-box; height: 44px; max-width: 100%; padding: 0 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--field); color: var(--ink); font-size: 14px; }
   .label { font-size: 12px; font-weight: 600; color: var(--mut); }
-  /* 開關：開為主要按鈕的藍色，關為中性灰；整個按鈕（含文字）都可點，高度 44px */
+  /* Info: (20261219 - Luphia) 開關：開為主要按鈕的藍色，關為中性灰；整個按鈕（含文字）都可點，高度 44px */
   .switch { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 4px; border: 0; background: none; color: var(--ink2); font-size: 14px; font-weight: 600; cursor: pointer; }
-  /* 關閉時用 --mut，與卡片底色的對比達 3:1 以上 */
+  /* Info: (20261219 - Luphia) 關閉時用 --mut，與卡片底色的對比達 3:1 以上 */
   .switch-track { position: relative; flex: none; width: 40px; height: 24px; border-radius: 999px; background: var(--mut); transition: background 0.15s; }
   .switch-thumb { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); transition: transform 0.15s; }
   .switch[aria-checked="true"] .switch-track { background: var(--btn); }

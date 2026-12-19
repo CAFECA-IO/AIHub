@@ -9,7 +9,7 @@ export const LEDGER_TYPE: Record<string, { label: string; kind: "ok" | "warn" | 
   plan_fee: { label: "月費", kind: "acc" },
 };
 
-/** 帶正負號的金額：+$1.00、−$0.042 */
+/** Info: (20261219 - Luphia) 帶正負號的金額：+$1.00、−$0.042 */
 export function signedUsd(micro: bigint): string {
   const abs = micro < 0n ? -micro : micro;
   const text = (Number(abs) / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 });

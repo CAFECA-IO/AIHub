@@ -15,7 +15,7 @@ import {
 import { compile } from "../compile.mjs";
 
 export type Artifact = { abi: Abi; bytecode: Hex; deployedBytecode: Hex };
-/** 編譯一次，所有測試共用 */
+/** Info: (20261219 - Luphia) 編譯一次，所有測試共用 */
 export const artifacts = compile() as unknown as Record<string, Artifact>;
 
 export interface DecodedLog {
@@ -24,7 +24,7 @@ export interface DecodedLog {
   args: Record<string, unknown>;
 }
 
-/** 合約還原：`errorName` 是自訂錯誤的名稱（解不出來時為 undefined） */
+/** Info: (20261219 - Luphia) 合約還原：`errorName` 是自訂錯誤的名稱（解不出來時為 undefined） */
 export class Revert extends Error {
   constructor(
     readonly errorName: string | undefined,
@@ -37,9 +37,9 @@ export class Revert extends Error {
 
 const addr = (a: Hex): Address => createAddressFromString(a);
 
-/** 行程內的 EVM（Prague），只提供合約測試需要的操作：撥款、部署、呼叫、調整時間。 */
+/** Info: (20261219 - Luphia) 行程內的 EVM（Prague），只提供合約測試需要的操作：撥款、部署、呼叫、調整時間。 */
 export class Chain {
-  /** 目前的區塊時間（unix 秒） */
+  /** Info: (20261219 - Luphia) 目前的區塊時間（unix 秒） */
   now = 1_800_000_000n;
   private height = 1n;
   private readonly abis: Abi[] = [];
@@ -110,7 +110,7 @@ export class Chain {
           logs.push({ address: bytesToHex(address), eventName: String(d.eventName), args: (d.args ?? {}) as unknown as Record<string, unknown> });
           break;
         } catch {
-          // 換下一份 ABI
+          // Info: (20261219 - Luphia) 換下一份 ABI
         }
       }
     }
@@ -127,7 +127,7 @@ export class Chain {
     return r.created;
   }
 
-  /** 送出會改變狀態的呼叫；還原時丟出 Revert */
+  /** Info: (20261219 - Luphia) 送出會改變狀態的呼叫；還原時丟出 Revert */
   async send(opts: { from: Hex; to: Hex; abi: Abi; fn: string; args?: readonly unknown[]; value?: bigint }) {
     const data = encodeFunctionData({ abi: opts.abi, functionName: opts.fn, args: opts.args ?? [] });
     const r = await this.run(opts.from, opts.to, data, opts.value ?? 0n);
@@ -135,7 +135,7 @@ export class Chain {
     return { logs: r.logs, gasUsed: r.gasUsed, result };
   }
 
-  /** 不帶資料的直接轉帳 */
+  /** Info: (20261219 - Luphia) 不帶資料的直接轉帳 */
   async transfer(from: Hex, to: Hex, value: bigint) {
     return this.run(from, to, "0x", value);
   }

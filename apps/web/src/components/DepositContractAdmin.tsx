@@ -29,7 +29,7 @@ interface Status {
 const time = (unix: number) => new Date(unix * 1000).toLocaleString("zh-TW", { dateStyle: "short", timeStyle: "short" });
 const short = (a: string) => `${a.slice(0, 8)}…${a.slice(-4)}`;
 const ONE_BOLT = 10n ** 18n;
-/** BOLT 數量顯示到小數 6 位（無條件捨去） */
+/** Info: (20261219 - Luphia) BOLT 數量顯示到小數 6 位（無條件捨去） */
 const bolt = (v: string) => {
   const [i, f = ""] = v.split(".");
   const frac = f.slice(0, 6).replace(/0+$/, "");
