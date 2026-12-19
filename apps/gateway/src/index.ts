@@ -3,11 +3,37 @@ import { randomUUID } from "node:crypto";
 import { gatewayInternalToken, decryptSecret, knowledgeKey, parseSecretKey, sealJson, signInNonceKey } from "@aihub/auth";
 import { DEFAULT_DEPOSIT_POLICY } from "@aihub/billing";
 import { DEPOSIT_SNAPSHOT_KEY, RpcDepositSource, borgchainConfig, parseSnapshot } from "@aihub/borgchain";
-import { listLocutusNodes, findEnabledLocutusNode, insertLocutusReceipt, touchLocutusNode, beginRequest, createDb, expireCouponGrants, insertKnowledge, runPlanJobs, lookupGatewayKey, recordInternalRejection, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey, createAgentApiKey, findDepositsByTx, getChainState, listRecentDeposits, revokeApiKey } from "@aihub/db";
+import { locutusSupply } from "@aihub/providers";
+import {
+  getProvider,
+  listLocutusNodes,
+  findEnabledLocutusNode,
+  insertLocutusReceipt,
+  touchLocutusNode,
+  beginRequest,
+  createDb,
+  expireCouponGrants,
+  insertKnowledge,
+  runPlanJobs,
+  lookupGatewayKey,
+  recordInternalRejection,
+  finishRequest,
+  getBalanceMicro,
+  internalMonthSpentMicro,
+  loadCatalog,
+  reconcileOrphanRequests,
+  runMigrations,
+  touchApiKey,
+  createAgentApiKey,
+  findDepositsByTx,
+  getChainState,
+  listRecentDeposits,
+  revokeApiKey,
+} from "@aihub/db";
 import { createApp } from "./app";
 import { createCatalog } from "./catalog";
 import { UPSTREAM_TIMEOUT_MS } from "./chat";
-import { LocutusHub } from "./locutus/hub";
+import { HubError, LocutusHub } from "./locutus/hub";
 import { LINK_PATH, attachLocutusLink } from "./locutus/ws";
 
 const port = Number(process.env.PORT ?? 8080);
@@ -27,6 +53,7 @@ const { db, ping, close } = createDb(databaseUrl);
 // Info: (20261219 - Luphia) 上游金鑰：後臺設定的存在資料庫（以 AIHUB_SECRET_KEY 加密）；Anthropic 另可沿用環境變數 ANTHROPIC_API_KEY
 const catalog = createCatalog({
   load: () => loadCatalog(db),
+  live: currentSupply,
   decrypt: (cipher, providerId) => decryptSecret(cipher, parseSecretKey(process.env.AIHUB_SECRET_KEY), providerId),
   env: { anthropic: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, baseUrl: process.env.ANTHROPIC_BASE_URL || undefined } },
 });
@@ -61,6 +88,14 @@ const locutusHub = new LocutusHub({
   // Info: (20261219 - Luphia) 只有節點與計量資料，不含請求與回應內容
   log: (e) => console.log(JSON.stringify(e)),
 });
+async function currentSupply() {
+  const [provider, nodes] = await Promise.all([getProvider(db, "locutus"), listLocutusNodes(db)]);
+  const allowed = new Set(nodes.filter((n) => n.enabled).map((n) => n.address));
+  return locutusSupply(
+    locutusHub.status().filter((n) => allowed.has(n.address)),
+    Boolean(provider?.enabled),
+  );
+}
 let internalToken: string | null = null;
 try {
   internalToken = gatewayInternalToken(process.env.AIHUB_SECRET_KEY);
@@ -69,11 +104,7 @@ try {
 }
 
 const app = createApp({
-  availableLocutus: async () => {
-    const nodes = await listLocutusNodes(db);
-    return locutusHub.availableModels(new Set(nodes.filter((n) => n.enabled).map((n) => n.address)));
-  },
-  locutusAdmin: { token: internalToken, status: () => locutusHub.status(), disconnect: (address) => locutusHub.disconnect(address, "disabled by the platform") },
+  locutusAdmin: { token: internalToken, status: () => locutusHub.status(), events: () => locutusHub.recentEvents(), disconnect: (address) => locutusHub.disconnect(address, "disabled by the platform") },
   pingDb: ping,
   enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1",
   findApiKey: (hash) => lookupGatewayKey(db, hash),
@@ -126,7 +157,11 @@ const app = createApp({
       });
     },
     fetch,
-    locutus: (r) => locutusHub.dispatch(r),
+    locutus: async (r) => {
+      const match = (await currentSupply()).find((m) => m.id === r.model && m.revision === r.revision);
+      if (!match?.allowed.length) throw new HubError(503, "Locutus model availability changed", "no_node");
+      return locutusHub.dispatch(r, match.allowed);
+    },
     begin: (r) => beginRequest(db, r),
     finish: (f) => finishRequest(db, f),
     // Info: (20261219 - Luphia) 每個請求一行 JSON；只有計量資料，不含請求與回應內容

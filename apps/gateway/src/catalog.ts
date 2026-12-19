@@ -1,9 +1,12 @@
+import { tier } from "@aihub/billing";
+import type { locutusSupply } from "@aihub/providers";
 import type { ModelRow, ProviderRow } from "@aihub/db";
 import { MODELS, toCapabilities, toPriceTiers, type ModelInfo } from "@aihub/providers";
 
 /** Info: (20261219 - Luphia) 一個可呼叫的模型與它的上游設定 */
 export interface ResolvedModel {
   model: ModelInfo;
+  revision?: string;
   /** Info: (20261219 - Luphia) 上游協定；locutus 是經集線器派給 Locutus 節點的 OpenAI 相容格式（沒有網址與金鑰） */
   kind: "anthropic" | "openai" | "locutus";
   /** Info: (20261219 - Luphia) 只有內部服務金鑰可以呼叫，不列在公開清單（Locutus 節點的模型） */
@@ -16,7 +19,7 @@ export interface ResolvedModel {
 
 export interface Catalog {
   /** Info: (20261219 - Luphia) 預設只列公開模型，內部查詢另提供即時可接單的上游代號 */
-  list(availableLocutus?: () => Promise<ReadonlySet<string>>): Promise<ModelInfo[]>;
+  list(internal?: boolean): Promise<ModelInfo[]>;
   /** Info: (20261219 - Luphia) 以對外名稱找模型；停用或不存在回傳 null。anthropicAlias 為 true 時也接受 Anthropic 的上游代號（claude-…）。 */
   resolve(id: unknown, o?: { anthropicAlias?: boolean }): Promise<ResolvedModel | null>;
 }
@@ -32,12 +35,13 @@ function listedModels(entries: ResolvedModel[], available?: ReadonlySet<string>)
 }
 
 interface Snapshot {
-  stale?: boolean;
   at: number;
   entries: ResolvedModel[];
 }
 
+const free = tier({ input: "0", output: "0", cacheRead: "0", cacheWrite5m: "0", cacheWrite1h: "0" });
 export interface CatalogOptions {
+  live?: () => Promise<ReturnType<typeof locutusSupply>>;
   load: () => Promise<{ providers: ProviderRow[]; models: ModelRow[] }>;
   /** Info: (20261219 - Luphia) 解開資料庫裡的上游金鑰；失敗時丟出例外 */
   decrypt: (cipher: string, providerId: string) => string;
@@ -62,7 +66,7 @@ export function createCatalog(o: CatalogOptions): Catalog {
     const entries: ResolvedModel[] = [];
     for (const p of providers) {
       if (!p.enabled) continue;
-      if (p.kind !== "anthropic" && p.kind !== "openai" && p.kind !== "locutus") continue;
+      if (p.kind !== "anthropic" && p.kind !== "openai") continue;
       const env = o.env?.[p.id];
       let apiKey: string | undefined;
       if (p.keyCipher) {
@@ -71,14 +75,22 @@ export function createCatalog(o: CatalogOptions): Catalog {
         } catch (e) {
           onError(`cannot decrypt the upstream key of provider ${p.id}; check AIHUB_SECRET_KEY`, e instanceof Error ? e.message : e);
         }
-      } else apiKey = p.kind === "locutus" ? LOCUTUS_NO_KEY : env?.apiKey || undefined;
+      } else apiKey = env?.apiKey || undefined;
       for (const m of models) {
         if (m.providerId !== p.id || !m.enabled) continue;
         try {
           entries.push({
-            model: { id: m.id, provider: p.id, upstreamId: m.upstreamId, name: m.name, contextWindow: m.contextWindow, maxOutputTokens: m.maxOutputTokens, prices: toPriceTiers(m.prices), capabilities: toCapabilities(m.capabilities) },
+            model: {
+              id: m.id,
+              provider: p.id,
+              upstreamId: m.upstreamId,
+              name: m.name,
+              contextWindow: m.contextWindow,
+              maxOutputTokens: m.maxOutputTokens,
+              prices: toPriceTiers(m.prices),
+              capabilities: toCapabilities(m.capabilities),
+            },
             kind: p.kind,
-            ...(p.kind === "locutus" ? { internalOnly: true } : {}),
             baseUrl: env?.baseUrl || p.baseUrl,
             apiKey,
             maxTokensParam: p.maxTokensParam,
@@ -91,15 +103,15 @@ export function createCatalog(o: CatalogOptions): Catalog {
     return { at: now(), entries };
   };
 
-  const get = async (refresh = false): Promise<Snapshot> => {
-    if (!refresh && snap && now() - snap.at < ttl) return snap;
+  const get = async (): Promise<Snapshot> => {
+    if (snap && now() - snap.at < ttl) return snap;
     loading ??= build()
       .then((s) => (snap = s))
       .catch((e) => {
         onError("catalog load failed", e);
         if (!snap) throw e;
         // Info: (20261219 - Luphia) 沿用舊資料，過一個快取週期再試
-        return (snap = { ...snap, at: now(), stale: true });
+        return (snap = { ...snap, at: now() });
       })
       .finally(() => {
         loading = null;
@@ -107,14 +119,45 @@ export function createCatalog(o: CatalogOptions): Catalog {
     return loading;
   };
 
+  // Info: (20261219 - Luphia) 節點模型不走目錄快取，讀不到授權時也不沿用上次的狀態。
+  const live = async (): Promise<ResolvedModel[]> => {
+    try {
+      const supply = (await o.live?.()) ?? [];
+      return supply
+        .filter((m) => m.allowed.length)
+        .map((m) => ({
+          kind: "locutus",
+          internalOnly: true,
+          baseUrl: "hub:",
+          apiKey: LOCUTUS_NO_KEY,
+          maxTokensParam: "max_tokens",
+          revision: m.revision,
+          model: {
+            id: "locutus/" + m.id,
+            provider: "locutus",
+            upstreamId: m.id,
+            name: m.id,
+            contextWindow: m.context,
+            maxOutputTokens: m.maxOutputTokens,
+            prices: [free],
+            capabilities: m.capabilities,
+          },
+        }));
+    } catch (e) {
+      onError("Locutus status unavailable", e);
+      return [];
+    }
+  };
   return {
-    list: async (available) => {
-      // Info: (20261219 - Luphia) 內部清單重新核對開放設定，讀取失敗時只沿用公開模型。
-      const snapshot = await get(Boolean(available));
-      return listedModels(snapshot.entries, snapshot.stale ? undefined : await available?.());
+    list: async (internal) => {
+      const snapshot = await get();
+      const models = listedModels(snapshot.entries);
+      if (internal) models.push(...(await live()).map((e) => e.model));
+      return models;
     },
     resolve: async (id, opt) => {
       if (typeof id !== "string") return null;
+      if (id.startsWith("locutus/")) return (await live()).find((e) => e.model.id === id) ?? null;
       const { entries } = await get();
       return entries.find((e) => e.model.id === id) ?? (opt?.anthropicAlias ? entries.find((e) => e.kind === "anthropic" && e.model.upstreamId === id) : undefined) ?? null;
     },
@@ -122,10 +165,14 @@ export function createCatalog(o: CatalogOptions): Catalog {
 }
 
 /** Info: (20261219 - Luphia) 測試用：固定的 Anthropic 模型目錄 */
-export function staticCatalog(upstream: { apiKey?: string; baseUrl: string }, extra: ResolvedModel[] = []): Catalog {
-  const entries: ResolvedModel[] = [...MODELS.map((model) => ({ model, kind: "anthropic" as const, baseUrl: upstream.baseUrl, apiKey: upstream.apiKey, maxTokensParam: "max_tokens" })), ...extra];
+export function staticCatalog(upstream: { apiKey?: string; baseUrl: string }, extra: ResolvedModel[] = [], available?: () => ReadonlySet<string>): Catalog {
+  const entries: ResolvedModel[] = [
+    ...MODELS.map((model) => ({ model, kind: "anthropic" as const, baseUrl: upstream.baseUrl, apiKey: upstream.apiKey, maxTokensParam: "max_tokens" })),
+    ...extra,
+  ];
   return {
-    list: async (available) => listedModels(entries, await available?.()),
-    resolve: async (id, opt) => entries.find((e) => e.model.id === id) ?? (opt?.anthropicAlias ? entries.find((e) => e.kind === "anthropic" && e.model.upstreamId === id) : undefined) ?? null,
+    list: async (internal) => listedModels(entries, internal ? available?.() : undefined),
+    resolve: async (id, opt) =>
+      entries.find((e) => e.model.id === id) ?? (opt?.anthropicAlias ? entries.find((e) => e.kind === "anthropic" && e.model.upstreamId === id) : undefined) ?? null,
   };
 }

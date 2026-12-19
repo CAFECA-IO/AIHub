@@ -34,8 +34,6 @@ export interface AppDeps {
   getBalanceMicro?: (key: ApiKeyInfo) => Promise<bigint | null>;
   /** Info: (20261219 - Luphia) 聊天端點所需的上游與計費相依；未提供時不註冊 /v1/chat/completions */
   chat?: Omit<ChatDeps, "getBalanceMicro">;
-  /** Info: (20261219 - Luphia) 目前能派單的 Locutus 上游代號，只供已驗證的內部清單使用。 */
-  availableLocutus?: () => Promise<ReadonlySet<string>>;
   /** Info: (20261219 - Luphia) 代理以自己的金鑰開帳號（/v1/auth/*、DELETE /v1/key）；未提供時不註冊 */
   agents?: AgentDeps;
   /** Info: (20261219 - Luphia) 純 API 的儲值（/v1/deposit*）；未提供時不註冊 */
@@ -44,7 +42,7 @@ export interface AppDeps {
    * Info: (20261219 - Luphia) 給後臺（web）查詢與操作 Locutus 集線器的內部端點（/internal/locutus/*）；未提供時不註冊。
    * token 為 null（主金鑰不可用）時一律回 503。
    */
-  locutusAdmin?: { token: string | null; status: () => unknown; disconnect: (address: string) => boolean };
+  locutusAdmin?: { token: string | null; status: () => unknown; events?: () => unknown; disconnect: (address: string) => boolean };
 }
 
 type Env = { Variables: { apiKey: ApiKeyInfo; pausedKeyId?: string } };
@@ -150,18 +148,13 @@ export function createApp(deps: AppDeps = {}) {
       return c.json(apiError("Invalid or missing API key.", "authentication_error", "invalid_api_key"), 401);
     }
     if (key) deps.onApiKeyUsed?.(key);
-    const availability = key?.internal && deps.chat?.locutus ? deps.availableLocutus : undefined;
-    return c.json(listModels(deps.chat ? await deps.chat.catalog.list(availability) : []));
+    const internal = Boolean(key?.internal && deps.chat?.locutus);
+    return c.json(listModels(deps.chat ? await deps.chat.catalog.list(internal) : []));
   });
 
   if (deps.chat) {
     const chat = createChatHandler({ ...deps.chat, getBalanceMicro: deps.getBalanceMicro ?? (async () => 0n) });
-    app.post(
-      "/v1/chat/completions",
-      requireApiKey,
-      bodyLimit({ maxSize: 20 * 1024 * 1024, onError: (c) => c.json(apiError("Request body is too large (limit 20 MB).", "invalid_request_error", "request_too_large"), 413) }),
-      chat,
-    );
+    app.post("/v1/chat/completions", requireApiKey, bodyLimit({ maxSize: 20 * 1024 * 1024, onError: (c) => c.json(apiError("Request body is too large (limit 20 MB).", "invalid_request_error", "request_too_large"), 413) }), chat);
 
     // Info: (20261219 - Luphia) Anthropic 原生端點：請求與回應原樣直通，可直接搭配 Anthropic SDK 使用
     const messagesLimit = bodyLimit({ maxSize: 32 * 1024 * 1024, onError: (c) => c.json(anthropicError("request_too_large", "Request body is too large (limit 32 MB)."), 413) });
@@ -205,7 +198,7 @@ export function createApp(deps: AppDeps = {}) {
       if (got.length !== want.length || !timingSafeEqual(got, want)) return c.json(apiError("Not found.", "invalid_request_error", "not_found"), 404);
       await next();
     });
-    app.get("/internal/locutus/status", guard, (c) => c.json({ nodes: admin.status() }));
+    app.get("/internal/locutus/status", guard, (c) => c.json({ nodes: admin.status(), events: admin.events?.() }));
     app.post("/internal/locutus/disconnect", guard, async (c) => {
       const body = (await c.req.json().catch(() => null)) as { address?: unknown } | null;
       if (typeof body?.address !== "string") return c.json(apiError("`address` is required.", "invalid_request_error", "invalid_request"), 400);

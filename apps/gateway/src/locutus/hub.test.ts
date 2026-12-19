@@ -60,7 +60,16 @@ function setup(o: Partial<HubDeps> = {}) {
 
 const text = async (s: ReadableStream<Uint8Array>) => new TextDecoder().decode(await new Response(s).arrayBuffer());
 const BODY = JSON.stringify({ model: MODEL.id, messages: [{ role: "user", content: "你好" }], stream: true });
-const hubError = (p: Promise<unknown>) => p.then(() => { throw new Error("expected a HubError"); }, (e) => { if (!(e instanceof HubError)) throw e; return e; });
+const hubError = (p: Promise<unknown>) =>
+  p.then(
+    () => {
+      throw new Error("expected a HubError");
+    },
+    (e) => {
+      if (!(e instanceof HubError)) throw e;
+      return e;
+    },
+  );
 
 describe("簽章文字", () => {
   it("hello 與 Borg 的固定向量相同（viem 簽、節點驗）", async () => {
@@ -78,7 +87,8 @@ describe("簽章文字", () => {
 
   it("hello 的欄位檢查", () => {
     const ok = { v: 1, address: "0x" + "1".repeat(40), ts: 1, sig: "0x" + "2".repeat(130), slots: 2, models: [{ id: "m", sha256: "s", formats: ["openai", "other"], context: 100 }] };
-    expect(parseHello(ok)).toMatchObject({ slots: 2, agent: null, models: [{ id: "m", formats: ["openai"], vision: false, context: 100 }] });
+    expect(parseHello(ok)).toMatchObject({ slots: 2, agent: null, models: [{ id: "m", formats: ["openai"], context: 100 }] });
+    expect(parseHello(ok)).not.toHaveProperty("models.0.vision");
     expect(parseHello({ ...ok, v: 2 })).toMatch(/version/);
     expect(parseHello({ ...ok, address: "0x12" })).toMatch(/address/);
     expect(parseHello({ ...ok, slots: 0 })).toMatch(/slots/);
@@ -370,4 +380,43 @@ describe("收據", () => {
     n.say({ t: "end", id: job.id, receipt: await n.node.receipt(job.id, BODY) });
     expect(await (await p).receipt).toMatchObject({ valid: true });
   });
+});
+
+it("定期回報須就緒且未過期，卸載即移除", async () => {
+  let now = Date.now();
+  const { hub } = setup({ now: () => now });
+  const client = link(hub),
+    node = testNode();
+  const enabled = new Set([node.address]);
+  client.say({ ...(await node.hello(client.sent[0] as { hub: string; nonce: string })), reports: true });
+  await client.frame("welcome");
+  expect(hub.availableModels(enabled).size).toBe(0);
+  for (const state of ["loading", "unhealthy", "unloaded", "ready"]) {
+    client.say({ t: "report", models: [{ ...MODEL, state, tools: true, maxOutputTokens: 4096 }] });
+    expect(hub.availableModels(enabled).size).toBe(state === "ready" ? 1 : 0);
+  }
+  expect(hub.status()[0]?.models[0]).toMatchObject({ tools: true, maxOutputTokens: 4096 });
+  now += 26000;
+  expect(hub.availableModels(enabled).size).toBe(0);
+  await expect(hub.dispatch({ model: MODEL.id, path: "chat/completions", body: BODY })).rejects.toMatchObject({ reason: "no_node" });
+  client.say({ t: "report", models: [] });
+  expect(hub.status()[0]?.models).toEqual([]);
+  expect(hub.recentEvents()[0]?.message).toBe("已停止接單");
+});
+
+it("派送限於授權集合，卸載不改變已派工作的收據驗證", async () => {
+  const { hub } = setup();
+  const client = link(hub),
+    node = testNode();
+  client.say({ ...(await node.hello(client.sent[0] as { hub: string; nonce: string })), reports: true });
+  await client.frame("welcome");
+  client.say({ t: "report", models: [{ ...MODEL, state: "ready" }] });
+  const req = { model: MODEL.id, path: "chat/completions" as const, body: BODY };
+  await expect(hub.dispatch(req, [])).rejects.toMatchObject({ reason: "no_node" });
+  const work = hub.dispatch(req, [node.address]);
+  const { id } = await client.frame("job");
+  client.say({ t: "report", models: [{ ...MODEL, sha256: "cd".repeat(32), state: "loading" }] });
+  client.say({ t: "head", id, status: 200, type: "application/json" });
+  client.say({ t: "end", id, receipt: await node.receipt(id, BODY) });
+  expect(await (await work).receipt).toMatchObject({ valid: true });
 });

@@ -128,7 +128,9 @@ const CAPPED_EFFORTS = new Set(["xhigh", "max"]);
 export function applyLocutusPolicy(t: CompatRequest, model: ModelInfo): string[] {
   const adjusted: string[] = [];
   const effort = t.body.reasoning_effort;
-  if (effort === undefined || effort === null) t.body.reasoning_effort = LOCUTUS_DEFAULT_EFFORT;
+  if (effort === undefined || effort === null) {
+    if (model.capabilities?.reasoning !== false) t.body.reasoning_effort = LOCUTUS_DEFAULT_EFFORT;
+  }
   // Info: (20261219 - Luphia) 節點的後端（Strata）把「不思考」寫成 none
   else if (typeof effort === "string" && effort.toLowerCase() === "off") t.body.reasoning_effort = "none";
   else if (typeof effort === "string" && CAPPED_EFFORTS.has(effort.toLowerCase())) {

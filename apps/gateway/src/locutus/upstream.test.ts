@@ -1,4 +1,5 @@
 import { newApiKey } from "@aihub/auth";
+import { locutusSupply } from "@aihub/providers";
 import { tier } from "@aihub/billing";
 import type { BeginRequest, FinishRequest, ModelRow, ProviderRow } from "@aihub/db";
 import { describe, expect, it } from "vitest";
@@ -62,11 +63,10 @@ async function harness(o: { backend?: Backend; node?: boolean; slots?: number; m
     [user.hash]: { id: "k1", account: "0xabc", name: "u", keyPrefix: user.prefix, limitMicro: null },
   };
   const app = createApp({
-    availableLocutus: async () => hub.availableModels(new Set([node.address])),
     findApiKey: async (hash) => keys[hash] ?? null,
     getBalanceMicro: async (k) => (k.internal ? null : 10_000_000n),
     chat: {
-      catalog: staticCatalog({ apiKey: "sk-ant-test", baseUrl: "https://anthropic.test" }, [QWEN]),
+      catalog: staticCatalog({ apiKey: "sk-ant-test", baseUrl: "https://anthropic.test" }, [QWEN], () => hub.availableModels(new Set([node.address]))),
       fetch: (async () => {
         throw new Error("a Locutus model must not be fetched over HTTP");
       }) as unknown as typeof fetch,
@@ -134,31 +134,28 @@ describe("只有內部金鑰可以呼叫", () => {
     expect((await res.json() as any).error.message).toMatch(/chat\/completions/);
   });
 
-  it("資料庫的目錄：locutus 供應商不需要金鑰，模型標為僅限內部、依啟用狀態列出", async () => {
-    const provider = { id: "locutus", name: "Locutus 節點", kind: "locutus", baseUrl: "hub:", maxTokensParam: "max_tokens", keyCipher: null, enabled: true } as ProviderRow;
-    const row = { id: "locutus/qwen4-35b-a3b", providerId: "locutus", upstreamId: MODEL.id, name: "Qwen4", contextWindow: 262144, maxOutputTokens: 65536, prices: [{ minPromptTokens: 0, input: "0", output: "0", cacheRead: "0", cacheWrite5m: "0", cacheWrite1h: "0" }], enabled: true, capabilities: {} } as unknown as ModelRow;
+  it("即時宣告取代資料庫模型，授權失效不沿用快取", async () => {
+    let enabled = true;
     let offline = false;
     const catalog = createCatalog({
-      load: async () => {
+      load: async () => ({ providers: [{ kind: "locutus", enabled: true, id: "locutus" } as ProviderRow], models: [{ providerId: "locutus", enabled: true, id: "locutus/mock" } as ModelRow] }),
+      live: async () => {
         if (offline) throw new Error("offline");
-        return { providers: [provider], models: [row] };
+        return locutusSupply([{ address: "a", name: "node", accepting: true, linkedAt: 1, models: [MODEL] }], enabled);
       },
-      decrypt: () => "",
       onError: () => {},
+      decrypt: () => "",
     });
     expect(await catalog.list()).toEqual([]);
-    const live = async () => new Set([MODEL.id]);
-    expect(await catalog.list(live)).toMatchObject([{ id: QWEN.model.id }]);
-    row.enabled = false;
-    expect(await catalog.list(live)).toEqual([]);
-    row.enabled = true;
-    provider.enabled = false;
-    expect(await catalog.list(live)).toEqual([]);
-    provider.enabled = true;
-    expect(await catalog.list(live)).toHaveLength(1);
+    expect(await catalog.list(true)).toMatchObject([{ id: QWEN.model.id, maxOutputTokens: null, capabilities: { tools: false } }]);
+    expect(await catalog.resolve(QWEN.model.id)).toMatchObject({ kind: "locutus", internalOnly: true });
+    enabled = false;
+    expect(await catalog.list(true)).toEqual([]);
+    expect(await catalog.resolve(QWEN.model.id)).toBeNull();
+    enabled = true;
     offline = true;
-    expect(await catalog.list(live)).toEqual([]);
-    expect(await catalog.resolve("locutus/qwen4-35b-a3b")).toMatchObject({ kind: "locutus", internalOnly: true, apiKey: "locutus", model: { upstreamId: MODEL.id } });
+    expect(await catalog.list(true)).toEqual([]);
+    expect(await catalog.resolve(QWEN.model.id)).toBeNull();
   });
 });
 

@@ -309,7 +309,7 @@ export function listModels(models: readonly ModelInfo[]) {
       owned_by: m.provider,
       name: m.name,
       context_length: m.contextWindow,
-      supported_parameters: supportedParameters(capsOf(m)),
+      supported_parameters: supportedParameters(capsOf(m)).filter((p) => m.provider !== "locutus" || p !== "response_format" || capsOf(m).responseFormat !== "none"),
       max_output_tokens: m.maxOutputTokens,
       pricing: {
         unit: "USD per 1M tokens",

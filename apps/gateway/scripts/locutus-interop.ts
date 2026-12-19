@@ -14,6 +14,10 @@ const seen: string[] = [];
 let aborted = 0;
 // Info: (20261219 - Luphia) 假後端：模型名稱是 backend-name；串流把一個中文字切在兩次寫入之間
 const backend = createServer(async (req, res) => {
+  if(req.url === "/v1/models"){
+    res.end(JSON.stringify({data:[{id:"backend-name",max_output_tokens:8192,supported_parameters:["tools"],capabilities:{reasoning:false}}]}));
+    return;
+  }
   let raw = "";
   for await (const c of req) raw += c;
   const body = JSON.parse(raw);
@@ -76,10 +80,11 @@ try {
   await new Promise((r) => setTimeout(r, 2500));
   ok("未登錄不在名單", hub.status().length === 0);
   registered = true;
-  await until("link", () => hub.status().length === 1);
+  await until("link", () => Boolean(hub.status()[0]?.reportedAt));
   const st = hub.status()[0]!;
   ok("hello 內容", st.address === address && st.slots === 2 && st.models[0]!.id === "qwen4-35b-a3b" && st.models[0]!.context === 262144 && st.models[0]!.formats.join() === "openai,anthropic", JSON.stringify(st.models));
 
+  ok("收到實際後端能力",st.models[0]?.maxOutputTokens===8192 && st.models[0]?.tools===true && st.models[0]?.reasoning===false);
   console.log("2. 串流");
   const body = JSON.stringify({ model: "qwen4-35b-a3b", stream: true, messages: [{ role: "user", content: "嗨" }] });
   let res = await hub.dispatch({ model: "qwen4-35b-a3b", path: "chat/completions", body });
@@ -124,7 +129,7 @@ try {
   detach(); await new Promise<void>((r) => server.close(() => r()));
   hub = mkHub(); server = createServer(); detach = attachLocutusLink(server, hub);
   await new Promise<void>((r) => server.listen(18082, "127.0.0.1", r));
-  await until("relink", () => hub.status().length === 1);
+  await until("relink", () => Boolean(hub.status()[0]?.reportedAt));
   res = await hub.dispatch({ model: "qwen4-35b-a3b", path: "chat/completions", body });
   await new Response(res.body).text();
   ok("重連後可派單", (await res.receipt)?.valid === true);

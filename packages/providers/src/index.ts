@@ -8,3 +8,4 @@ export * from "./capabilities";
 export * from "./interop";
 export * from "./responses";
 export * from "./finish";
+export * from "./locutus";

@@ -43,6 +43,9 @@ export async function POST(req: Request) {
   if (s instanceof Response) return s;
   const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   const action = b?.action;
+  if (b?.providerId === "locutus" || (typeof b?.id === "string" && b.id.startsWith("locutus/"))) {
+    return jsonError(403, "managed_by_node", "Locutus 模型由節點自動回報，無法手動修改。");
+  }
 
   if (action === "enable" || action === "disable") {
     if (typeof b?.id !== "string" || !(await setModelEnabled(db(), s.account, b.id, action === "enable"))) return jsonError(404, "model_not_found", "找不到這個模型");

@@ -6,9 +6,24 @@
  *
  * 這個檔案不碰網路：連線以 `LinkSocket` 表示，WebSocket 的接法在 `ws.ts`，測試可以直接餵訊框。
  */
+import { locutusSupply } from "@aihub/providers";
 import { randomBytes, randomUUID } from "node:crypto";
 import { verifyMessage } from "viem";
-import { MAX_SKEW_S, QUEUE, formatOf, helloMessage, parseHello, parseReceipt, receiptMessage, requestHash, type Hello, type LinkPath, type NodeModel, type Receipt } from "./proto";
+import {
+  MAX_SKEW_S,
+  QUEUE,
+  formatOf,
+  helloMessage,
+  parseHello,
+  parseModels,
+  parseReceipt,
+  receiptMessage,
+  requestHash,
+  type Hello,
+  type LinkPath,
+  type NodeModel,
+  type Receipt,
+} from "./proto";
 
 /** Info: (20261219 - Luphia) 一條節點連線的傳送端 */
 export interface LinkSocket {
@@ -84,6 +99,7 @@ export interface DispatchRequest {
   /** Info: (20261219 - Luphia) 節點宣告的模型 id（也必須是 body.model） */
   model: string;
   path: LinkPath;
+  revision?: string;
   /** Info: (20261219 - Luphia) 請求的 JSON 原文；收據的請求雜湊以這段文字計算 */
   body: string;
   /** Info: (20261219 - Luphia) 閘道的請求編號；寫進收據紀錄，方便和請求紀錄對照 */
@@ -114,11 +130,13 @@ export interface NodeStatus {
   accepting: boolean;
   models: NodeModel[];
   linkedAt: number;
+  reportedAt: number | null;
   /** Info: (20261219 - Luphia) 這條連線上收到的無效收據數 */
   invalidReceipts: number;
 }
 
 interface Job {
+  sha256: string;
   id: string;
   requestId: string | null;
   model: string;
@@ -138,22 +156,31 @@ interface Node {
   socket: LinkSocket;
   jobs: Map<string, Job>;
   linkedAt: number;
+  reportedAt: number | null;
   invalidReceipts: number;
 }
 
+const REPORT_TTL_MS = 25_000;
 const hasCapacity = (n: Node) => n.jobs.size < n.hello.slots + QUEUE;
 const encoder = new TextEncoder();
 const frame = (v: Record<string, unknown>) => JSON.stringify(v);
 
 export class LocutusHub {
+  private readonly events: { at: number; address: string; message: string }[] = [];
+  private record(node: Node, message: string) {
+    this.events.unshift({ at: this.now(), address: node.address, message });
+    this.events.length = Math.min(20, this.events.length);
+  }
+  recentEvents() {
+    return this.events.slice();
+  }
   private readonly nodes = new Map<string, Node>();
   private readonly verify: NonNullable<HubDeps["verify"]>;
   private readonly now: () => number;
 
   constructor(private readonly deps: HubDeps) {
     this.verify =
-      deps.verify ??
-      ((address, message, signature) => verifyMessage({ address: address as `0x${string}`, message, signature: signature as `0x${string}` }).catch(() => false));
+      deps.verify ?? ((address, message, signature) => verifyMessage({ address: address as `0x${string}`, message, signature: signature as `0x${string}` }).catch(() => false));
     this.now = deps.now ?? Date.now;
   }
 
@@ -166,7 +193,11 @@ export class LocutusHub {
       slots: n.hello.slots,
       inFlight: n.jobs.size,
       accepting: hasCapacity(n),
-      models: n.hello.models,
+      reportedAt: n.reportedAt,
+      models:
+        n.hello.reports && (n.reportedAt === null || this.now() - n.reportedAt > REPORT_TTL_MS)
+          ? n.hello.models.map((m) => ({ ...m, state: n.reportedAt !== null ? ("expired" as const) : ("loading" as const) }))
+          : n.hello.models,
       linkedAt: n.linkedAt,
       invalidReceipts: n.invalidReceipts,
     }));
@@ -174,12 +205,14 @@ export class LocutusHub {
 
   /** Info: (20261219 - Luphia) 只計入仍獲授權且能接下相容請求的節點，依上游代號去重。 */
   availableModels(enabled: ReadonlySet<string>): Set<string> {
-    const ids = new Set<string>();
-    for (const n of this.nodes.values()) {
-      if (!enabled.has(n.address) || !hasCapacity(n)) continue;
-      for (const m of n.hello.models) if (m.formats.includes(formatOf("chat/completions"))) ids.add(m.id);
-    }
-    return ids;
+    return new Set(
+      locutusSupply(
+        this.status().filter((n) => enabled.has(n.address)),
+        true,
+      )
+        .filter((m) => m.allowed.length)
+        .map((m) => m.id),
+    );
   }
 
   /** Info: (20261219 - Luphia) 已連線節點宣告的模型（同一個 id 只列一次，取第一個節點的宣告） */
@@ -216,7 +249,7 @@ export class LocutusHub {
     };
     const timer = setTimeout(() => refuse(null, "no hello"), this.deps.helloTimeoutMs ?? 15_000);
     timer.unref?.();
-    socket.send(frame({ t: "challenge", v: 1, nonce, hub: this.deps.name }));
+    socket.send(frame({ t: "challenge", v: 1, reports: true, nonce, hub: this.deps.name }));
 
     const hello = async (v: Record<string, unknown>) => {
       state = "verifying";
@@ -237,8 +270,9 @@ export class LocutusHub {
       // Info: (20261219 - Luphia) 同一個地址的新連線取代舊連線
       const old = this.nodes.get(h.address);
       if (old) this.drop(old, "replaced by a new link from the same address", true);
-      node = { address: h.address, name: registered.name, hello: h, socket, jobs: new Map(), linkedAt: this.now(), invalidReceipts: 0 };
+      node = { address: h.address, name: registered.name, hello: h, socket, jobs: new Map(), linkedAt: this.now(), reportedAt: null, invalidReceipts: 0 };
       this.nodes.set(h.address, node);
+      this.record(node, h.reports ? "已連線，等待模型回報" : "已連線，僅提供連線宣告");
       state = "linked";
       socket.send(frame({ t: "welcome", label: registered.name }));
       this.deps.log?.({ event: "locutus_linked", address: h.address, name: registered.name, agent: h.agent, slots: h.slots, models: h.models.map((m) => m.id) });
@@ -276,13 +310,15 @@ export class LocutusHub {
    * Info: (20261219 - Luphia) 把請求派給進行中最少的節點。在節點送出回應開頭（head）時完成；
    * 沒有節點、節點都滿、或節點在開頭之前失敗時丟出 HubError。
    */
-  dispatch(req: DispatchRequest): Promise<DispatchResponse> {
+  dispatch(req: DispatchRequest, allowed?: readonly string[]): Promise<DispatchResponse> {
     if (req.signal?.aborted) return Promise.reject(new HubError(499, "the request was cancelled", "aborted"));
     const format = formatOf(req.path);
     let best: Node | null = null;
     let serving = false;
     for (const n of this.nodes.values()) {
-      if (!n.hello.models.some((m) => m.id === req.model && m.formats.includes(format))) continue;
+      if (allowed && !allowed.includes(n.address)) continue;
+      if (n.hello.reports && (n.reportedAt === null || this.now() - n.reportedAt > REPORT_TTL_MS)) continue;
+      if (!n.hello.models.some((m) => m.id === req.model && (!m.state || m.state === "ready") && m.formats.includes(format))) continue;
       serving = true;
       if (!hasCapacity(n)) continue;
       if (!best || n.jobs.size < best.jobs.size) best = n;
@@ -307,6 +343,7 @@ export class LocutusHub {
       };
       const job: Job = {
         id,
+        sha256: node.hello.models.find((m) => m.id === req.model)!.sha256,
         requestId: req.requestId ?? null,
         model: req.model,
         requestHash: requestHash(req.body),
@@ -357,10 +394,28 @@ export class LocutusHub {
       }
       node.socket.close();
     }
+    this.record(node, "已中斷連線");
     this.deps.log?.({ event: "locutus_unlinked", address: node.address, reason });
   }
 
   private onFrame(node: Node, o: Record<string, unknown>): void {
+    if (o.t === "report" && node.hello.reports) {
+      const models = parseModels(o.models, true);
+      if (typeof models === "string") return this.drop(node, models, true);
+      if (node.reportedAt === null || this.now() - node.reportedAt > REPORT_TTL_MS || JSON.stringify(models) !== JSON.stringify(node.hello.models)) {
+        const states = { ready: "就緒", loading: "載入中", unloaded: "卸載", unhealthy: "健康異常", expired: "逾時" };
+        this.record(
+          node,
+          models
+            .map((m) => m.id + " · " + states[m.state!])
+            .join("、")
+            .slice(0, 500) || "已停止接單",
+        );
+      }
+      node.hello.models = models;
+      node.reportedAt = this.now();
+      return;
+    }
     const id = typeof o.id === "string" ? o.id : null;
     const job = id ? node.jobs.get(id) : undefined;
     if (!job) return; // Info: (20261219 - Luphia) 已取消或不認得的請求：忽略
@@ -421,13 +476,13 @@ export class LocutusHub {
       job.settleReceipt(null);
       return;
     }
-    const declared = node.hello.models.find((m) => m.id === job.model);
+
     let reason: string | null = null;
     if (r.id !== job.id) reason = "receipt is for another job";
     else if (r.address !== node.address) reason = "receipt names another address";
     else if (r.request !== job.requestHash) reason = "request hash does not match what was sent";
     else if (r.model !== job.model) reason = "receipt names another model";
-    else if (declared && r.model_sha256 !== declared.sha256) reason = "model sha256 differs from the one declared in hello";
+    else if (r.model_sha256 !== job.sha256) reason = "model sha256 differs from the one declared at dispatch";
     else if (!(await this.verify(node.address, receiptMessage(r), r.sig))) reason = "signature does not match the node";
     if (reason) {
       node.invalidReceipts += 1;

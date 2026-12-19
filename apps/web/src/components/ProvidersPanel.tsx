@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { useConfirm, type ConfirmOptions } from "./ConfirmDialog";
@@ -120,9 +119,6 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   const [key, setKey] = useState("");
   /** Info: (20261219 - Luphia) 正在編輯的模型 id；"new" 表示新增 */
   const [editing, setEditing] = useState<string | null>(null);
-  /** Info: (20261219 - Luphia) Locutus：沒有上游金鑰與網址，模型只給內部服務金鑰 */
-  const locutus = p.kind === "locutus";
-
   const run = async (fn: () => Promise<string | { ok: boolean; text: string }>) => {
     setBusy(true);
     setMessage(null);
@@ -178,33 +174,20 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   };
   const modelOn = (m: ModelView) => optimistic[m.id] ?? m.enabled;
   const toggleModel = async (m: ModelView, next: boolean) => {
-    const body = locutus
-      ? "Locutus 的模型只有內部服務金鑰可以呼叫，不會出現在對外的模型清單。"
-      : "請先確認價格與上游目前的牌價一致：使用者會照這裡的價格被扣款。";
+    const body = "請先確認價格與上游目前的牌價一致：使用者會照這裡的價格被扣款。";
     if (next && !(await confirm({ title: `開放 ${m.id}？`, body, confirmLabel: "開放" }))) return;
     await flip(m.id, next, () => post("/api/admin/models", { action: next ? "enable" : "disable", id: m.id }), next ? `${m.id} 已開放。` : `${m.id} 已停用。`);
   };
   const providerOn = optimistic[`provider:${p.id}`] ?? p.enabled;
   const toggleProvider = async (next: boolean) => {
     if (!next && !(await confirm({ title: `停用 ${p.name}？`, body: "它的所有模型會立刻無法呼叫。", confirmLabel: "停用", danger: true }))) return;
-    await flip(
-      `provider:${p.id}`,
-      next,
-      () => post(`/api/admin/providers/${p.id}`, { action: next ? "enable" : "disable" }),
-      next ? `${p.name} 已啟用。` : `${p.name} 已停用。`,
-    );
+    await flip(`provider:${p.id}`, next, () => post(`/api/admin/providers/${p.id}`, { action: next ? "enable" : "disable" }), next ? `${p.name} 已啟用。` : `${p.name} 已停用。`);
   };
 
-  const status = locutus ? (
-    <span className="chip chip-acc">僅限內部金鑰</span>
-  ) : p.keyBroken ? (
-    <span className="chip chip-bad">金鑰無法解開</span>
-  ) : !p.hasKey ? (
-    <span className="chip chip-mute">未設定金鑰</span>
-  ) : null;
+  const status = p.keyBroken ? <span className="chip chip-bad">金鑰無法解開</span> : !p.hasKey ? <span className="chip chip-mute">未設定金鑰</span> : null;
   const open = models.filter(modelOn).length;
   const selected = models.find((m) => m.id === editing);
-  const [onlyOpen, setOnlyOpen] = useState(locutus);
+  const [onlyOpen, setOnlyOpen] = useState(false);
   const filtered = onlyOpen ? models.filter(modelOn) : models;
   const pageSize = 7;
   const pages = Math.ceil(filtered.length / pageSize);
@@ -229,9 +212,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
             {p.name} {status}
           </h2>
           <p className="mt-1 text-xs text-mut">
-            {locutus ? (
-              <Link href="/admin/locutus">前往 Locutus 節點同步模型 →</Link>
-            ) : p.checkedAt ? (
+            {p.checkedAt ? (
               <span className={p.checkOk ? "text-ok" : "text-bad"}>
                 上次測試{p.checkOk ? "通過" : "失敗"} · {p.checkedAt}
               </span>
@@ -241,25 +222,23 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {!locutus && (
-            <button
-              className="btn btn-ghost btn-sm"
-              disabled={busy}
-              aria-expanded={connection}
-              onClick={() => {
-                setConnection(!connection);
-                setKeyOpen(false);
-                setKey("");
-              }}
-            >
-              連線設定 {connection ? "−" : "＋"}
-            </button>
-          )}
+          <button
+            className="btn btn-ghost btn-sm"
+            disabled={busy}
+            aria-expanded={connection}
+            onClick={() => {
+              setConnection(!connection);
+              setKeyOpen(false);
+              setKey("");
+            }}
+          >
+            連線設定 {connection ? "−" : "＋"}
+          </button>
           <Switch
             checked={providerOn}
             label={providerOn ? "啟用" : "停用"}
             ariaLabel={`啟用 ${p.name}`}
-            disabled={!providerOn && !p.hasKey && !locutus}
+            disabled={!providerOn && !p.hasKey}
             onChange={(next) => void toggleProvider(next)}
           />
         </div>
@@ -273,24 +252,20 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
             {p.checkMessage && <p className="break-all text-xs text-mut">{p.checkMessage}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
-            {!locutus && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  disabled={busy || !canSaveKey}
-                  onClick={() => {
-                    setKeyOpen(!keyOpen);
-                    setKey("");
-                  }}
-                >
-                  {p.keyLast4 ? "更換金鑰" : "設定金鑰"}
-                </button>
-                <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !p.hasKey} onClick={() => act("test", "")}>
-                  測試連線
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={busy || !canSaveKey}
+              onClick={() => {
+                setKeyOpen(!keyOpen);
+                setKey("");
+              }}
+            >
+              {p.keyLast4 ? "更換金鑰" : "設定金鑰"}
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !p.hasKey} onClick={() => act("test", "")}>
+              測試連線
+            </button>
           </div>
         </div>
       )}
@@ -379,7 +354,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
               />
               僅顯示已開放模型
             </label>
-            <span className="text-xs text-mut">每百萬 Token · USD{locutus ? "" : " · 多階價格顯示首階"}</span>
+            <span className="text-xs text-mut">每百萬 Token · USD · 多階價格顯示首階</span>
           </div>
           <div>
             <div className="hidden grid-cols-[minmax(0,1fr)_75px_75px_110px] gap-3 pb-2 text-right text-xs text-mut lg:grid">
@@ -389,16 +364,8 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
               <span>開放設定</span>
             </div>
             {shown.map((m) => (
-              <div
-                key={m.id}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-line py-2 lg:grid-cols-[minmax(0,1fr)_75px_75px_110px]"
-              >
-                <button
-                  className="min-h-10 break-all text-left font-medium text-acc hover:underline"
-                  disabled={busy}
-                  onClick={() => setEditing(m.id)}
-                  aria-label={"編輯 " + m.id}
-                >
+              <div key={m.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-line py-2 lg:grid-cols-[minmax(0,1fr)_75px_75px_110px]">
+                <button className="min-h-10 break-all text-left font-medium text-acc hover:underline" disabled={busy} onClick={() => setEditing(m.id)} aria-label={"編輯 " + m.id}>
                   {m.name || m.id} ›<span className="block font-mono text-xs text-mut">{m.id}</span>
                 </button>
                 {(["input", "output"] as const).map((k) => (
@@ -439,17 +406,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   );
 }
 
-function ModelForm({
-  providerId,
-  model,
-  busy,
-  onSubmit,
-}: {
-  providerId: string;
-  model: ModelView | null;
-  busy: boolean;
-  onSubmit: (body: Record<string, unknown>) => void;
-}) {
+function ModelForm({ providerId, model, busy, onSubmit }: { providerId: string; model: ModelView | null; busy: boolean; onSubmit: (body: Record<string, unknown>) => void }) {
   const [upstreamId, setUpstreamId] = useState("");
   const [name, setName] = useState(model?.name ?? "");
   const [contextWindow, setContextWindow] = useState(model?.contextWindow?.toString() ?? "");
@@ -508,23 +465,11 @@ function ModelForm({
             </Field>
             {PRICE_FIELDS.map(([f, label]) => (
               <Field key={f} id={`${f}-${uid}-${i}`} label={label} small>
-                <input
-                  id={`${f}-${uid}-${i}`}
-                  value={t[f]}
-                  onChange={(e) => setTier(i, { [f]: e.target.value })}
-                  required
-                  inputMode="decimal"
-                  className="input w-full"
-                />
+                <input id={`${f}-${uid}-${i}`} value={t[f]} onChange={(e) => setTier(i, { [f]: e.target.value })} required inputMode="decimal" className="input w-full" />
               </Field>
             ))}
             {tiers.length > 1 && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setTiers((ts) => ts.filter((_, j) => j !== i))}
-                aria-label={`移除第 ${i + 1} 列價格`}
-              >
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTiers((ts) => ts.filter((_, j) => j !== i))} aria-label={`移除第 ${i + 1} 列價格`}>
                 移除
               </button>
             )}

@@ -1,3 +1,4 @@
+import { LocutusCatalog } from "@/components/LocutusCatalog";
 import Link from "next/link";
 import type { Search } from "@/server/performance";
 import { listCatalogEvents, loadCatalog } from "@aihub/db";
@@ -82,12 +83,7 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
           id={p.id}
           options={providers.map((item) => ({
             id: item.id,
-            label:
-              item.name +
-              " · " +
-              (item.kind === "locutus" ? "內部 · " : "") +
-              (item.enabled ? "啟用" : "停用") +
-              (keyState(item) === "undecryptable" ? " · 金鑰異常" : ""),
+            label: item.name + " · " + (item.kind === "locutus" ? "內部 · " : "") + (item.enabled ? "啟用" : "停用") + (keyState(item) === "undecryptable" ? " · 金鑰異常" : ""),
           }))}
         />
         <nav aria-label="選擇供應商" className="card hidden gap-1 p-2 md:grid">
@@ -111,44 +107,48 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
         <div className="flex min-w-0 flex-col gap-3">
           {problem && p.kind !== "locutus" && (
             <p role="alert" className="note m-0 bg-warnb">
-              {problem}。設定前無法在這裡儲存上游金鑰。Caloud 上由 compose 檔的 <Mono>{"${CALOUD_GEN_JWT_SECRET}"}</Mono> 自動產生；本機開發請在{" "}
-              <Mono>.env</Mono> 設定（至少 32 個字元，例如 <Mono>openssl rand -hex 32</Mono> 的輸出）。
+              {problem}。設定前無法在這裡儲存上游金鑰。Caloud 上由 compose 檔的 <Mono>{"${CALOUD_GEN_JWT_SECRET}"}</Mono> 自動產生；本機開發請在 <Mono>.env</Mono> 設定（至少 32
+              個字元，例如 <Mono>openssl rand -hex 32</Mono> 的輸出）。
             </p>
           )}
-          <ProviderCard
-            key={p.id}
-            canSaveKey={!problem}
-            provider={{
-              id: p.id,
-              name: p.name,
-              kind: p.kind,
-              baseUrl: p.baseUrl,
-              enabled: p.enabled,
-              keyLast4: p.keyLast4,
-              hasKey: state === "ok" || state === "env",
-              envKey: state === "env",
-              keyBroken: state === "undecryptable",
-              checkedAt: p.checkedAt ? fmtTime(p.checkedAt) : null,
-              checkOk: p.checkOk,
-              checkMessage: p.checkMessage,
-            }}
-            models={models
-              .filter((m) => m.providerId === p.id)
-              .map((m) => ({
-                id: m.id,
-                upstreamId: m.upstreamId,
-                name: m.name,
-                contextWindow: m.contextWindow,
-                maxOutputTokens: m.maxOutputTokens,
-                prices: m.prices,
-                enabled: m.enabled,
-                note: m.note,
-                capabilities: toCapabilities(m.capabilities),
-              }))}
-          />
+          {p.kind === "locutus" ? (
+            <LocutusCatalog enabled={p.enabled} history={models.filter((m) => m.providerId === p.id).map((m) => m.upstreamId)} />
+          ) : (
+            <ProviderCard
+              key={p.id}
+              canSaveKey={!problem}
+              provider={{
+                id: p.id,
+                name: p.name,
+                kind: p.kind,
+                baseUrl: p.baseUrl,
+                enabled: p.enabled,
+                keyLast4: p.keyLast4,
+                hasKey: state === "ok" || state === "env",
+                envKey: state === "env",
+                keyBroken: state === "undecryptable",
+                checkedAt: p.checkedAt ? fmtTime(p.checkedAt) : null,
+                checkOk: p.checkOk,
+                checkMessage: p.checkMessage,
+              }}
+              models={models
+                .filter((m) => m.providerId === p.id)
+                .map((m) => ({
+                  id: m.id,
+                  upstreamId: m.upstreamId,
+                  name: m.name,
+                  contextWindow: m.contextWindow,
+                  maxOutputTokens: m.maxOutputTokens,
+                  prices: m.prices,
+                  enabled: m.enabled,
+                  note: m.note,
+                  capabilities: toCapabilities(m.capabilities),
+                }))}
+            />
+          )}
 
           <div className="flex flex-wrap justify-between gap-2 text-xs text-mut">
-            <span>異動最慢 15 秒後生效</span>
+            <span>{p.kind === "locutus" ? "節點規格唯讀 · 內部用量不計費" : "異動最慢 15 秒後生效"}</span>
             <Link href={"/admin/usage?provider=" + encodeURIComponent(p.id) + (p.kind === "locutus" ? "&source=internal" : "")}>查看用量 →</Link>
           </div>
         </div>

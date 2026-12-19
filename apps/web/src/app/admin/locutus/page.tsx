@@ -1,4 +1,4 @@
-import { listLocutusNodesWithStats, loadCatalog, recentLocutusReceipts } from "@aihub/db";
+import { listLocutusNodesWithStats, getProvider, recentLocutusReceipts } from "@aihub/db";
 import type { Metadata } from "next";
 import { short } from "@/components/admin";
 import { LocutusPanel } from "@/components/LocutusPanel";
@@ -7,7 +7,8 @@ import { requireAdminPage } from "@/server/admin";
 import { fmtTime } from "@/server/cluster";
 import { db } from "@/server/db";
 import { publicOrigin } from "@/server/env";
-import { hubStatus } from "@/server/locutus";
+import { SupplySummary, sourceStatus } from "@/components/LocutusCatalog";
+import { liveSupply } from "@/server/locutus";
 
 export const metadata: Metadata = { title: "Locutus 節點" };
 
@@ -22,39 +23,10 @@ function hubName(): string {
 
 export default async function AdminLocutus() {
   await requireAdminPage();
-  const [nodes, hub, catalog, receipts] = await Promise.all([listLocutusNodesWithStats(db()), hubStatus(), loadCatalog(db()), recentLocutusReceipts(db(), 20)]);
-  const online = new Map(hub.ok ? hub.nodes.map((n) => [n.address, n]) : []);
-  const registered = new Map(catalog.models.filter((m) => m.providerId === "locutus").map((m) => [m.upstreamId, m]));
-  const provider = catalog.providers.find((p) => p.id === "locutus");
-  const linked = nodes.flatMap((n) => {
-    const live = online.get(n.address);
-    return n.enabled && live ? [live] : [];
-  });
-  const models = new Map<string, { id: string; context: number | null }>();
-  let compatible = false;
-  let configured = false;
-  for (const live of linked) {
-    for (const m of live.models) {
-      if (!m.formats.includes("openai")) continue;
-      compatible = true;
-      const model = registered.get(m.id);
-      if (!model?.enabled) continue;
-      configured = true;
-      if (provider?.enabled && live.accepting) models.set(model.id, { id: model.id, context: model.contextWindow });
-    }
-  }
-
-  function emptyReason() {
-    if (!hub.ok) return `無法確認模型可用性（${hub.reason}）。仍可登錄或停用節點。`;
-    if (!provider) return "找不到 Locutus 供應商，請確認已套用 migration 0019。";
-    if (!provider.enabled) return "請先啟用 Locutus 供應商。";
-    if (!nodes.length) return "請展開「管理節點與同步模型」登錄自營節點。";
-    if (!linked.length) return "沒有連線中的節點，請檢查節點開關與服務狀態。";
-    if (!compatible) return "節點未提供 Chat Completions 所需的 OpenAI 格式。";
-    if (!configured) return "請同步模型，再到「供應商與模型」啟用模型。";
-    return "可提供模型的節點佇列已滿，請稍後重新整理。";
-  }
-
+  const registered = listLocutusNodesWithStats(db());
+  const [nodes, provider, receipts] = await Promise.all([registered, getProvider(db(), "locutus"), recentLocutusReceipts(db(), 20)]);
+  const data = await liveSupply(Boolean(provider?.enabled), registered);
+  const { hub, online } = data;
   const names = new Map(nodes.map((n) => [n.address, n.name]));
 
   return (
@@ -62,14 +34,22 @@ export default async function AdminLocutus() {
       <LocutusPanel
         providerEnabled={provider?.enabled ?? null}
         hubName={hubName()}
-        hubOk={hub.ok}
-        updatedAt={fmtTime(new Date())}
-        models={[...models.values()]}
-        emptyReason={emptyReason()}
+        updatedAt={data.updatedAt}
+        summary={<SupplySummary data={data} />}
         nodes={nodes.map((n) => {
           const live = n.enabled ? online.get(n.address) : undefined;
           return {
             address: n.address,
+            reported: live?.reportedAt
+              ? fmtTime(new Date(live.reportedAt))
+              : live?.reportedAt === null && live.models.some((m) => m.state === "loading")
+                ? "等待首次回報"
+                : "僅連線宣告",
+            models: live
+              ? data.supply
+                  .filter((g) => g.sources.some((x) => x.node.address === n.address))
+                  .map((g) => ({ id: "locutus/" + g.id, status: sourceStatus(g, n.address, Boolean(provider?.enabled)), test: g.test }))
+              : [],
             name: n.name,
             enabled: n.enabled,
             online: hub.ok ? Boolean(live) : null,
@@ -84,11 +64,30 @@ export default async function AdminLocutus() {
         })}
       />
 
+      {hub.ok && (
+        <details className="card min-w-0 px-4 sm:px-6">
+          <summary className="cursor-pointer py-4 font-semibold text-mut">節點事件 · 本次閘道啟動後最近 {hub.events.length} 筆</summary>
+          {hub.events.map((e, index) => (
+            <div key={index} className="flex flex-wrap gap-x-4 border-t border-line py-3 text-sm [overflow-wrap:anywhere]">
+              <span className="text-mut">{fmtTime(new Date(e.at))}</span>
+              <strong>{names.get(e.address) ?? short(e.address)}</strong>
+              <span>{e.message}</span>
+            </div>
+          ))}
+        </details>
+      )}
       <details className="card min-w-0 px-4 sm:px-6">
         <summary className="cursor-pointer py-4 font-semibold text-mut">最近的收據 · {num(receipts.length)} 筆</summary>
         <div className="pb-5">
           <DataTable
-            columns={[{ label: "時間" }, { label: "節點" }, { label: "模型" }, { label: "收據的輸入／輸出", align: "right" }, { label: "計費的輸入／輸出", align: "right" }, { label: "狀態" }]}
+            columns={[
+              { label: "時間" },
+              { label: "節點" },
+              { label: "模型" },
+              { label: "收據的輸入／輸出", align: "right" },
+              { label: "計費的輸入／輸出", align: "right" },
+              { label: "狀態" },
+            ]}
             rows={receipts.map((r) => {
               const differs = r.billedPromptTokens !== null && (r.billedPromptTokens !== r.promptTokens || r.billedCompletionTokens !== r.outputTokens);
               return [
