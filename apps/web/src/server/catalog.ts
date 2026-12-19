@@ -40,10 +40,10 @@ export interface CatalogModel extends ModelRow {
   providerName: string;
 }
 
-/** Info: (20261219 - Luphia) 目前可呼叫的模型：供應商與模型都啟用，且供應商有金鑰。與閘道 /v1/models 的規則相同。 */
+/** Info: (20261219 - Luphia) 目前可呼叫的模型：供應商與模型都啟用，且供應商有金鑰。與匿名查詢 /v1/models 的規則相同。 */
 export async function availableModels(): Promise<CatalogModel[]> {
   const { providers, models } = await loadCatalog(db());
-  const ok = new Map(providers.filter((p) => p.enabled && hasKey(p)).map((p) => [p.id, p.name]));
+  const ok = new Map(providers.filter((p) => p.kind !== "locutus" && p.enabled && hasKey(p)).map((p) => [p.id, p.name]));
   return models.filter((m) => m.enabled && ok.has(m.providerId)).map((m) => ({ ...m, providerName: ok.get(m.providerId)! }));
 }
 

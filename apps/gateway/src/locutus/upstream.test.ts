@@ -23,7 +23,7 @@ type Frame = Record<string, any>;
 /** Info: (20261219 - Luphia) 假節點怎麼回應一個派單；回傳 null 表示不回應（讓請求懸著） */
 type Backend = (body: any, job: Frame) => { status?: number; type?: string; chunks: string[]; usage?: [number, number] } | { fail: [number, string] } | null;
 
-async function harness(o: { backend?: Backend; node?: boolean; slots?: number; dispatch?: boolean } = {}) {
+async function harness(o: { backend?: Backend; node?: boolean; slots?: number; models?: (typeof MODEL)[]; dispatch?: boolean } = {}) {
   const receipts: ReceiptRecord[] = [];
   const hub = new LocutusHub({ name: "aihub.test", findNode: async () => ({ name: "node-a" }), saveReceipt: (r) => void receipts.push(r) });
   const jobs: Array<{ frame: Frame; body: any }> = [];
@@ -52,7 +52,7 @@ async function harness(o: { backend?: Backend; node?: boolean; slots?: number; d
       },
       close: () => {},
     });
-    session.message(JSON.stringify(await node.hello(sent[0] as never, { slots: o.slots ?? 2 })));
+    session.message(JSON.stringify(await node.hello(sent[0] as never, { slots: o.slots ?? 2, models: o.models ?? [MODEL] })));
     for (let i = 0; i < 100 && hub.status().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
   }
   const begun: BeginRequest[] = [];
@@ -62,6 +62,7 @@ async function harness(o: { backend?: Backend; node?: boolean; slots?: number; d
     [user.hash]: { id: "k1", account: "0xabc", name: "u", keyPrefix: user.prefix, limitMicro: null },
   };
   const app = createApp({
+    availableLocutus: async () => hub.availableModels(new Set([node.address])),
     findApiKey: async (hash) => keys[hash] ?? null,
     getBalanceMicro: async (k) => (k.internal ? null : 10_000_000n),
     chat: {
@@ -83,7 +84,34 @@ const settled = async (h: { finished: FinishRequest[] }, n = 1) => {
   return h.finished[n - 1]!;
 };
 
+async function listed(app: Awaited<ReturnType<typeof harness>>["app"], headers: Record<string, string> = { authorization: `Bearer ${internal.key}` }) {
+  const r = await app.request("/v1/models", { headers });
+  expect(r.status).toBe(200);
+  expect(r.headers.get("cache-control")).toContain("no-store");
+  return ((await r.json()) as { data: { id: string }[] }).data.map((m) => m.id);
+}
+
 describe("只有內部金鑰可以呼叫", () => {
+  it("內部清單保留公開模型，依連線即時更新，兩種金鑰標頭皆可用", async () => {
+    const h = await harness();
+    const publicIds = await listed(h.app, {});
+    expect(publicIds.length).toBeGreaterThan(0);
+    expect(publicIds).not.toContain(QWEN.model.id);
+    expect(await listed(h.app)).toEqual([...publicIds, QWEN.model.id]);
+    expect(await listed(h.app, { "x-api-key": internal.key })).toContain(QWEN.model.id);
+    for (const key of [user.key, newApiKey().key]) expect(await listed(h.app, { authorization: `Bearer ${key}` })).toEqual(publicIds);
+    expect(h.hub.availableModels(new Set()).size).toBe(0);
+    h.session!.closed();
+    expect(await listed(h.app)).toEqual(publicIds);
+    expect(h.jobs).toHaveLength(0);
+  });
+
+  it("缺少派單器、上游代號不同或只支援 Anthropic 時隱藏", async () => {
+    const h = await harness({ models: [{ ...MODEL, formats: ["anthropic"] }, { ...MODEL, id: "other" }] });
+    expect(await listed(h.app)).not.toContain(QWEN.model.id);
+    expect(await listed((await harness({ dispatch: false })).app)).not.toContain(QWEN.model.id);
+  });
+
   it("一般金鑰看到的是「模型不存在」，也不列在 /v1/models", async () => {
     const h = await harness();
     const res = await h.post(ask(), user.key);
@@ -106,11 +134,30 @@ describe("只有內部金鑰可以呼叫", () => {
     expect((await res.json() as any).error.message).toMatch(/chat\/completions/);
   });
 
-  it("資料庫的目錄：locutus 供應商不需要金鑰，模型標為僅限內部、不列出", async () => {
+  it("資料庫的目錄：locutus 供應商不需要金鑰，模型標為僅限內部、依啟用狀態列出", async () => {
     const provider = { id: "locutus", name: "Locutus 節點", kind: "locutus", baseUrl: "hub:", maxTokensParam: "max_tokens", keyCipher: null, enabled: true } as ProviderRow;
     const row = { id: "locutus/qwen4-35b-a3b", providerId: "locutus", upstreamId: MODEL.id, name: "Qwen4", contextWindow: 262144, maxOutputTokens: 65536, prices: [{ minPromptTokens: 0, input: "0", output: "0", cacheRead: "0", cacheWrite5m: "0", cacheWrite1h: "0" }], enabled: true, capabilities: {} } as unknown as ModelRow;
-    const catalog = createCatalog({ load: async () => ({ providers: [provider], models: [row] }), decrypt: () => "" });
+    let offline = false;
+    const catalog = createCatalog({
+      load: async () => {
+        if (offline) throw new Error("offline");
+        return { providers: [provider], models: [row] };
+      },
+      decrypt: () => "",
+      onError: () => {},
+    });
     expect(await catalog.list()).toEqual([]);
+    const live = async () => new Set([MODEL.id]);
+    expect(await catalog.list(live)).toMatchObject([{ id: QWEN.model.id }]);
+    row.enabled = false;
+    expect(await catalog.list(live)).toEqual([]);
+    row.enabled = true;
+    provider.enabled = false;
+    expect(await catalog.list(live)).toEqual([]);
+    provider.enabled = true;
+    expect(await catalog.list(live)).toHaveLength(1);
+    offline = true;
+    expect(await catalog.list(live)).toEqual([]);
     expect(await catalog.resolve("locutus/qwen4-35b-a3b")).toMatchObject({ kind: "locutus", internalOnly: true, apiKey: "locutus", model: { upstreamId: MODEL.id } });
   });
 });
@@ -285,6 +332,7 @@ describe("節點不可用", () => {
     for (let i = 0; i < 200 && h.jobs.length < 4; i++) await new Promise((r) => setTimeout(r, 5));
     const res = await h.post(ask());
     expect(res.status).toBe(503);
+    expect(await listed(h.app)).not.toContain(QWEN.model.id);
     expect(res.headers.get("retry-after")).toBe("10");
     expect((await res.json() as any).error.code).toBe("locutus_busy");
     h.session!.closed();

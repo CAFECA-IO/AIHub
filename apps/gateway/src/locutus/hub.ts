@@ -111,6 +111,7 @@ export interface NodeStatus {
   agent: string | null;
   slots: number;
   inFlight: number;
+  accepting: boolean;
   models: NodeModel[];
   linkedAt: number;
   /** Info: (20261219 - Luphia) 這條連線上收到的無效收據數 */
@@ -140,6 +141,7 @@ interface Node {
   invalidReceipts: number;
 }
 
+const hasCapacity = (n: Node) => n.jobs.size < n.hello.slots + QUEUE;
 const encoder = new TextEncoder();
 const frame = (v: Record<string, unknown>) => JSON.stringify(v);
 
@@ -163,10 +165,21 @@ export class LocutusHub {
       agent: n.hello.agent,
       slots: n.hello.slots,
       inFlight: n.jobs.size,
+      accepting: hasCapacity(n),
       models: n.hello.models,
       linkedAt: n.linkedAt,
       invalidReceipts: n.invalidReceipts,
     }));
+  }
+
+  /** Info: (20261219 - Luphia) 只計入仍獲授權且能接下相容請求的節點，依上游代號去重。 */
+  availableModels(enabled: ReadonlySet<string>): Set<string> {
+    const ids = new Set<string>();
+    for (const n of this.nodes.values()) {
+      if (!enabled.has(n.address) || !hasCapacity(n)) continue;
+      for (const m of n.hello.models) if (m.formats.includes(formatOf("chat/completions"))) ids.add(m.id);
+    }
+    return ids;
   }
 
   /** Info: (20261219 - Luphia) 已連線節點宣告的模型（同一個 id 只列一次，取第一個節點的宣告） */
@@ -271,7 +284,7 @@ export class LocutusHub {
     for (const n of this.nodes.values()) {
       if (!n.hello.models.some((m) => m.id === req.model && m.formats.includes(format))) continue;
       serving = true;
-      if (n.jobs.size >= n.hello.slots + QUEUE) continue;
+      if (!hasCapacity(n)) continue;
       if (!best || n.jobs.size < best.jobs.size) best = n;
     }
     if (!serving) return Promise.reject(new HubError(503, `no Locutus node serving ${req.model} is connected`, "no_node"));

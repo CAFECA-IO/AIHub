@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { gatewayInternalToken, decryptSecret, knowledgeKey, parseSecretKey, sealJson, signInNonceKey } from "@aihub/auth";
 import { DEFAULT_DEPOSIT_POLICY } from "@aihub/billing";
 import { DEPOSIT_SNAPSHOT_KEY, RpcDepositSource, borgchainConfig, parseSnapshot } from "@aihub/borgchain";
-import { findEnabledLocutusNode, insertLocutusReceipt, touchLocutusNode, beginRequest, createDb, expireCouponGrants, insertKnowledge, runPlanJobs, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey, createAgentApiKey, findDepositsByTx, getChainState, listRecentDeposits, revokeApiKey } from "@aihub/db";
+import { listLocutusNodes, findEnabledLocutusNode, insertLocutusReceipt, touchLocutusNode, beginRequest, createDb, expireCouponGrants, insertKnowledge, runPlanJobs, findActiveApiKey, finishRequest, getBalanceMicro, internalMonthSpentMicro, loadCatalog, reconcileOrphanRequests, runMigrations, touchApiKey, createAgentApiKey, findDepositsByTx, getChainState, listRecentDeposits, revokeApiKey } from "@aihub/db";
 import { createApp } from "./app";
 import { createCatalog } from "./catalog";
 import { UPSTREAM_TIMEOUT_MS } from "./chat";
@@ -69,6 +69,10 @@ try {
 }
 
 const app = createApp({
+  availableLocutus: async () => {
+    const nodes = await listLocutusNodes(db);
+    return locutusHub.availableModels(new Set(nodes.filter((n) => n.enabled).map((n) => n.address)));
+  },
   locutusAdmin: { token: internalToken, status: () => locutusHub.status(), disconnect: (address) => locutusHub.disconnect(address, "disabled by the platform") },
   pingDb: ping,
   enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1",

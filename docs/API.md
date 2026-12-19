@@ -87,7 +87,7 @@ Anthropic SDK 的用法見「Messages（Anthropic 原生）」。金鑰只在建
 
 模型名稱的格式是 `供應商/模型`。上游有七家：`anthropic`、`openai`、`google`（Gemini）、`xai`（Grok）、`deepseek`、`dashscope`（Qwen，QwenCloud）、`moonshot`（Kimi）。
 
-開放哪些模型由管理者決定，會隨時間調整。`GET /v1/models` 回傳目前開放的模型與價格，網站的「模型與價格」頁顯示同一份資料。價格照上游原價，單位為每百萬 token 的美元。
+開放哪些模型由管理者決定，會隨時間調整。`GET /v1/models` 回傳目前開放的模型與價格，未帶金鑰時，清單與網站的「模型與價格」頁一致。價格照上游原價，單位為每百萬 token 的美元。
 
 下表是 Anthropic 模型的價格：
 

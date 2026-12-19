@@ -24,12 +24,23 @@ export default async function AdminLocutus() {
   await requireAdminPage();
   const [nodes, hub, provider, catalog, receipts] = await Promise.all([listLocutusNodesWithStats(db()), hubStatus(), getProvider(db(), "locutus"), loadCatalog(db()), recentLocutusReceipts(db(), 20)]);
   const online = new Map(hub.ok ? hub.nodes.map((n) => [n.address, n]) : []);
-  const registered = new Set(catalog.models.filter((m) => m.providerId === "locutus").map((m) => m.upstreamId));
+  const registered = new Map(catalog.models.filter((m) => m.providerId === "locutus").map((m) => [m.upstreamId, m]));
   const linked = nodes.filter((n) => n.enabled && online.has(n.address));
   const slots = linked.reduce((a, n) => a + (online.get(n.address)?.slots ?? 0), 0);
-  const inFlight = linked.reduce((a, n) => a + (online.get(n.address)?.inFlight ?? 0), 0);
+  const inFlight = linked.reduce((a, n) => {
+    const live = online.get(n.address)!;
+    return a + Math.min(live.inFlight, live.slots);
+  }, 0);
+  const queued = linked.reduce((a, n) => a + online.get(n.address)!.inFlight, 0) - inFlight;
   const invalid = nodes.reduce((a, n) => a + n.invalidReceipts, 0);
-  const open = catalog.models.filter((m) => m.providerId === "locutus" && m.enabled).length;
+  const available = new Set<string>();
+  if (provider?.enabled) {
+    for (const node of linked) {
+      const live = online.get(node.address);
+      if (!live?.accepting) continue;
+      for (const m of live.models) if (m.formats.includes("openai") && registered.get(m.id)?.enabled) available.add(m.id);
+    }
+  }
   const names = new Map(nodes.map((n) => [n.address, n.name]));
 
   return (
@@ -38,8 +49,8 @@ export default async function AdminLocutus() {
       <div className="flex flex-col gap-[18px]">
         <div className="flex flex-wrap gap-3">
           <Kpi label="連線中的節點" value={hub.ok ? num(linked.length) : "—"} sub={`登錄 ${num(nodes.length)} 個`} />
-          <Kpi label="進行中／槽位" value={hub.ok ? `${num(inFlight)} ／ ${num(slots)}` : "—"} sub="每個節點另可排隊 3 個" />
-          <Kpi label="開放的模型" value={num(open)} sub={provider?.enabled ? "供應商已啟用" : "供應商未啟用"} />
+          <Kpi label="進行中／槽位" value={hub.ok ? `${num(inFlight)} ／ ${num(slots)}` : "—"} sub={hub.ok ? `排隊 ${num(queued)} 筆，每節點上限 3 筆` : "連線狀態不明"} />
+          <Kpi label="內部可用模型" value={hub.ok ? num(available.size) : "—"} sub={provider?.enabled ? "供應商已啟用" : "供應商未啟用"} />
           <Kpi label="無效收據" value={num(invalid)} sub="簽章或內容與派出去的請求不符" />
         </div>
         {!hub.ok && (
@@ -52,7 +63,7 @@ export default async function AdminLocutus() {
             資料庫還沒有 Locutus 供應商，請確認閘道已套用 migration 0019。
           </p>
         )}
-        <p className="note m-0 bg-accb">Locutus 的模型不對外：不列在模型清單與 API 文件，一般使用者的金鑰呼叫會得到「模型不存在」。內部服務金鑰的呼叫照常記錄用量，價格為 0。請求的內容會送到節點，所以只登錄平臺自己營運的節點。</p>
+        <p className="note m-0 bg-accb">只有內部服務金鑰能在 <code>/v1/models</code> 查到可接單的 Locutus 模型。用量照常記錄，費用為 0。請求會送到節點，請只登錄自營節點。</p>
 
         <LocutusPanel
           providerEnabled={provider?.enabled ?? false}
@@ -68,7 +79,11 @@ export default async function AdminLocutus() {
               agent: live?.agent ?? n.agent,
               slots: live?.slots ?? null,
               inFlight: live?.inFlight ?? null,
-              models: (live?.models ?? []).map((m) => ({ id: m.id, context: m.context, vision: m.vision, formats: m.formats, registered: registered.has(m.id) })),
+              models: (live?.models ?? []).flatMap((m) => {
+                const model = registered.get(m.id);
+                if (!live?.accepting || !m.formats.includes("openai") || !available.has(m.id) || !model) return [];
+                return [{ id: model.id, context: model.contextWindow, vision: m.vision }];
+              }),
               lastSeenAt: n.lastSeenAt ? fmtTime(n.lastSeenAt) : null,
               linkedSince: live ? fmtTime(new Date(live.linkedAt)) : null,
               receipts: n.receipts,

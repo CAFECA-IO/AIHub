@@ -33,6 +33,8 @@ export interface AppDeps {
   getBalanceMicro?: (key: ApiKeyInfo) => Promise<bigint | null>;
   /** Info: (20261219 - Luphia) 聊天端點所需的上游與計費相依；未提供時不註冊 /v1/chat/completions */
   chat?: Omit<ChatDeps, "getBalanceMicro">;
+  /** Info: (20261219 - Luphia) 目前能派單的 Locutus 上游代號，只供已驗證的內部清單使用。 */
+  availableLocutus?: () => Promise<ReadonlySet<string>>;
   /** Info: (20261219 - Luphia) 代理以自己的金鑰開帳號（/v1/auth/*、DELETE /v1/key）；未提供時不註冊 */
   agents?: AgentDeps;
   /** Info: (20261219 - Luphia) 純 API 的儲值（/v1/deposit*）；未提供時不註冊 */
@@ -54,16 +56,19 @@ const microToUsd = (micro: bigint): number => Number(micro) / 1_000_000;
 export function createApp(deps: AppDeps = {}) {
   const app = new Hono<Env>();
 
+  const lookupKey = async (authorization?: string, apiKey?: string) => {
+    const token = /^Bearer\s+(\S+)$/i.exec(authorization ?? "")?.[1] ?? apiKey;
+    const hash = token ? hashApiKey(token) : null;
+    return hash ? await deps.findApiKey?.(hash) : null;
+  };
+
   /**
    * Info: (20261219 - Luphia) 要求 AIHub 金鑰：`Authorization: Bearer sk-aihub-…`，或 Anthropic SDK 使用的 `x-api-key: sk-aihub-…`。
    * format 決定驗證失敗時的錯誤格式。
    */
   const requireKey = (format: "openai" | "anthropic") =>
     createMiddleware<Env>(async (c, next) => {
-      const bearer = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
-      const token = bearer ?? c.req.header("x-api-key");
-      const hash = token ? hashApiKey(token) : null;
-      const key = hash ? await deps.findApiKey?.(hash) : null;
+      const key = await lookupKey(c.req.header("authorization"), c.req.header("x-api-key"));
       if (!key) {
         if (format === "anthropic") return c.json(anthropicError("authentication_error", "Invalid or missing API key."), 401);
         c.header("WWW-Authenticate", "Bearer");
@@ -124,7 +129,14 @@ export function createApp(deps: AppDeps = {}) {
   });
 
   // Info: (20261219 - Luphia) OpenAI 相容的模型清單，附上游原價
-  app.get("/v1/models", async (c) => c.json(listModels(deps.chat ? await deps.chat.catalog.list() : [])));
+  app.get("/v1/models", async (c) => {
+    c.header("Cache-Control", "private, no-store");
+    c.header("Vary", "Authorization, X-API-Key");
+    const key = await lookupKey(c.req.header("authorization"), c.req.header("x-api-key"));
+    if (key) deps.onApiKeyUsed?.(key);
+    const availability = key?.internal && deps.chat?.locutus ? deps.availableLocutus : undefined;
+    return c.json(listModels(deps.chat ? await deps.chat.catalog.list(availability) : []));
+  });
 
   if (deps.chat) {
     const chat = createChatHandler({ ...deps.chat, getBalanceMicro: deps.getBalanceMicro ?? (async () => 0n) });

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AIHub · Locutus 節點調整設計稿</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f7fb;color:#102945;font:14px/1.6 system-ui,sans-serif;--mut:#536b86;--line:#dce6f0;--blue:#026ab3}
+header,section,details{background:white;border:1px solid var(--line)}header{border-width:0 0 1px}
+main,.wrap{width:min(1120px,93%);margin:auto}.row,.wrap,.brand,nav{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.row,.wrap{justify-content:space-between}.wrap{min-height:66px;padding:10px 0}
+.brand{font-size:21px;gap:8px}.brand small{margin-left:10px;border-left:1px solid var(--line);padding-left:16px}
+nav,small,p,summary{color:var(--mut)}nav{gap:24px;font-weight:500}nav strong{color:var(--blue);box-shadow:0 2px var(--blue)}
+small{font-size:13px}p,h2,h1{margin:0}h1{font-size:28px;letter-spacing:-.7px}h2{font-size:17px}main{padding:30px 0}
+section,details{border-radius:14px;margin-top:18px;padding:20px 24px}section{box-shadow:0 3px 8px #183a5a04}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);padding:20px 0}.metric{padding:0 24px;display:grid;gap:2px;color:var(--mut)}.metric+.metric{border-left:1px solid var(--line)}.metric b{font-size:30px;color:#102945;line-height:1.35}.metric:first-child b{color:var(--blue)}
+button,select{min-height:44px;background:white;color:var(--blue);font:inherit;font-weight:600;border:1px solid #bdd1e2;border-radius:9px;padding:0 14px;cursor:pointer}button:hover,select:hover{background:#eaf6ff}
+:focus-visible{outline:3px solid #0783d5;outline-offset:3px}
+.tag{display:inline-block;color:#106944;background:#e3f7ee;padding:3px 10px;border-radius:20px;font-size:13px;font-weight:600}.off{color:#855207;background:#fff4da}
+.model{margin:16px 0 12px;background:#f4faff;border:1px solid #cce5f7;padding:19px;border-radius:10px;display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:18px;align-items:center}
+code{font:600 15px/1.5 ui-monospace,monospace;overflow-wrap:anywhere}small{display:block}.model strong{display:block}.node{border-top:1px solid var(--line);margin-top:16px;padding-top:16px}.bar{display:flex;gap:5px;margin-top:5px}.bar i{height:7px;width:48px;border-radius:4px;background:#dde7f1}.bar.full i{background:#007ac6}
+summary{cursor:pointer;font-weight:600}details p{margin:12px 0}details+details{margin-top:10px}
+[hidden]{display:none!important}#empty{padding:28px 0 18px;color:var(--mut)}#demo{background:#102945;color:white;padding:12px 18px;border-radius:12px;margin-top:24px}#demo select{color:#102945}#demo label{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+@media(max-width:850px){nav{display:none}.grid,.model{grid-template-columns:1fr 1fr}.metric{padding:10px 16px}.metric:nth-child(3){border:0}.grid{padding:6px 0}.model div:first-child{grid-column:1/-1}.model button{grid-column:1/-1}section,details{padding:16px}.row{gap:10px}main{padding:18px 0}.metric b{font-size:25px}}
+</style>
+<header><div class="wrap"><div class="brand"><img src="../brand/aihub-mark.svg" width="26" alt=""><b>AIHub</b><small>管理後臺</small></div>
+<nav>營運總覽　 用量統計　 供應商與模型　 內部服務金鑰 <strong>Locutus 節點</strong></nav><span>@luphia</span></div></header>
+<main>
+<div class="row"><div><h1>Locutus 節點</h1><p>僅供內部服務金鑰使用 · 記錄用量，費用為 0</p></div>
+<button id="provider" aria-pressed="true">供應商已啟用　●</button></div>
+<div aria-live="polite">
+<section class="grid">
+<div class="metric">內部可用模型<b id="count">1</b><small>依模型 ID 去重</small></div>
+<div class="metric">連線節點<b id="nodes">1 / 1</b><small>連線數 / 登錄數</small></div>
+<div class="metric">執行中 / 槽位<b id="slots">0 / 2</b><small id="queue">排隊 0 / 3</small></div>
+<div class="metric">無效收據<b>0</b><small>累計收到 0 筆</small></div>
+</section>
+<section>
+<div class="row"><h2>可用模型</h2><small>GET /v1/models　·　更新於 07:32:32</small></div>
+<div id="model" class="model">
+<div><small>模型 ID</small><code>locutus/qwen4-35b-a3b</code></div>
+<div><small>上下文長度</small><strong>256K tokens</strong></div><div><small>接單狀態</small><span class="tag">● 可接單</span></div>
+<button id="copy">複製模型 ID</button></div>
+<p id="empty" hidden></p><small>使用 Chat Completions 呼叫。模型清單不會保留槽位。</small>
+</section>
+<section>
+<div class="row"><h2>節點狀態</h2><small>登錄地址與連線資訊</small></div>
+<div class="row node"><div><strong>locutus-aihub-001　</strong><span class="tag" id="link">● 連線中</span><small>0xa56f…fdbc</small></div>
+<div><small>執行槽位</small><div class="bar" id="bar"><i></i><i></i></div></div>
+<div><small>節點版本</small>locutusd/0.1.0</div><div><small>本次連線起</small><span id="time">12/19 03:44:38</span></div>
+<div><small>收據</small>0 筆</div></div>
+</section>
+</div>
+<details><summary>管理節點與同步模型</summary><p>只登錄自營節點，請求內容會送到該節點。登錄時填入節點地址及名稱，重複地址更新名稱。</p><p>同步只新增目錄項目。請到「供應商與模型」啟用模型，再回來確認可用狀態。</p></details>
+<details><summary>最近的收據　·　0 筆</summary><p>第一筆請求完成後，這裡會顯示簽章驗證結果及用量比對。</p></details>
+<div class="row" id="demo"><b>互動設計稿　·　範例資料</b><label>模擬狀態<select id="state"><option>正常</option><option>佇列已滿</option><option>節點離線</option><option>閘道無回應</option><option>模型未啟用</option><option>格式不相容</option></select></label></div>
+<details><summary>截圖檢視與調整依據</summary>
+<p>原頁的「開放的模型」和「已在模型目錄」只能證明設定存在。將可用數與可複製的完整模型 ID 放在首屏，斷線、滿載或未啟用時移除模型列並說明原因。閘道無回應用「—」表示未知，保留登錄資料。</p>
+<p>原頁的模型名稱與狀態分居卡片兩端，跨欄閱讀容易看錯。改用固定欄位，將執行、排隊、節點狀態分開。手機採雙欄指標，模型 ID 獨占一列，長字串可換行。</p>
+<p>原頁的大段提示、登錄表單與空收據區佔用查詢空間。保留權限與費用摘要，把管理說明與收據摺疊。正式版應保留同步、登錄及節點開關，停用供應商前需確認。此稿的開關只切換示例，不寫入服務。</p>
+</details>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+let enabled=true
+function render(){
+ const s=el('state').selectedIndex, unknown=s===3, down=s===2, busy=s===1, ready=enabled&&s===0
+ el('provider').textContent=enabled?'供應商已啟用　●':'供應商已停用　○'
+ el('provider').setAttribute('aria-pressed',String(enabled))
+ el('count').textContent=unknown?'—':Number(ready)
+ el('nodes').textContent=unknown?'—':down?'0 / 1':'1 / 1'
+ el('slots').textContent=unknown||down?'—':busy?'2 / 2':'0 / 2'
+ el('queue').textContent=unknown||down?'排隊 —':busy?'排隊 3 / 3':'排隊 0 / 3'
+ el('model').hidden=!ready
+ el('empty').hidden=ready
+ el('empty').textContent=!enabled?'請先啟用 Locutus 供應商。':['','所有節點的佇列都已滿，請稍後重新查詢。','沒有連線中的節點，請檢查節點服務。','無法讀取閘道狀態，暫時無法確認模型可用性。','請到「供應商與模型」啟用已同步的模型。','節點未提供 Chat Completions 所需的 OpenAI 格式。'][s]
+ el('link').textContent=unknown?'狀態不明':down?'離線':'● 連線中'
+ el('link').className=down||unknown?'tag off':'tag'
+ el('bar').className=busy?'bar full':'bar'
+ el('bar').hidden=unknown||down
+ el('time').textContent=unknown||down?'—':'12/19 03:44:38'
+}
+el('state').onchange=render
+el('provider').onclick=()=>{enabled=!enabled;render()}
+el('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText(document.querySelector('code').textContent);el('copy').textContent='已複製'}
+ catch{el('copy').textContent='請手動複製'}
+ setTimeout(()=>el('copy').textContent='複製模型 ID',1800)
+}
+</script>
+</html>

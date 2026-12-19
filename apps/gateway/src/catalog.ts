@@ -6,7 +6,7 @@ export interface ResolvedModel {
   model: ModelInfo;
   /** Info: (20261219 - Luphia) 上游協定；locutus 是經集線器派給 Locutus 節點的 OpenAI 相容格式（沒有網址與金鑰） */
   kind: "anthropic" | "openai" | "locutus";
-  /** Info: (20261219 - Luphia) 只有內部服務金鑰可以呼叫，不列在 /v1/models（Locutus 節點的模型） */
+  /** Info: (20261219 - Luphia) 只有內部服務金鑰可以呼叫，不列在公開清單（Locutus 節點的模型） */
   internalOnly?: boolean;
   baseUrl: string;
   /** Info: (20261219 - Luphia) 沒設定金鑰時為 undefined；端點回 503 */
@@ -15,8 +15,8 @@ export interface ResolvedModel {
 }
 
 export interface Catalog {
-  /** Info: (20261219 - Luphia) 目前可呼叫的模型：供應商與模型都啟用，且供應商已設定金鑰 */
-  list(): Promise<ModelInfo[]>;
+  /** Info: (20261219 - Luphia) 預設只列公開模型，內部查詢另提供即時可接單的上游代號 */
+  list(availableLocutus?: () => Promise<ReadonlySet<string>>): Promise<ModelInfo[]>;
   /** Info: (20261219 - Luphia) 以對外名稱找模型；停用或不存在回傳 null。anthropicAlias 為 true 時也接受 Anthropic 的上游代號（claude-…）。 */
   resolve(id: unknown, o?: { anthropicAlias?: boolean }): Promise<ResolvedModel | null>;
 }
@@ -27,7 +27,12 @@ export const LOCUTUS_NO_KEY = "locutus";
 /** Info: (20261219 - Luphia) 這把金鑰看不看得到這個模型：僅限內部的模型對一般金鑰等同不存在 */
 export const visibleTo = (m: ResolvedModel, key: { internal?: unknown }): boolean => !m.internalOnly || Boolean(key.internal);
 
+function listedModels(entries: ResolvedModel[], available?: ReadonlySet<string>) {
+  return entries.filter((e) => e.apiKey && (e.kind === "locutus" ? available?.has(e.model.upstreamId) : !e.internalOnly)).map((e) => e.model);
+}
+
 interface Snapshot {
+  stale?: boolean;
   at: number;
   entries: ResolvedModel[];
 }
@@ -86,15 +91,15 @@ export function createCatalog(o: CatalogOptions): Catalog {
     return { at: now(), entries };
   };
 
-  const get = async (): Promise<Snapshot> => {
-    if (snap && now() - snap.at < ttl) return snap;
+  const get = async (refresh = false): Promise<Snapshot> => {
+    if (!refresh && snap && now() - snap.at < ttl) return snap;
     loading ??= build()
       .then((s) => (snap = s))
       .catch((e) => {
         onError("catalog load failed", e);
         if (!snap) throw e;
         // Info: (20261219 - Luphia) 沿用舊資料，過一個快取週期再試
-        return (snap = { ...snap, at: now() });
+        return (snap = { ...snap, at: now(), stale: true });
       })
       .finally(() => {
         loading = null;
@@ -103,7 +108,11 @@ export function createCatalog(o: CatalogOptions): Catalog {
   };
 
   return {
-    list: async () => (await get()).entries.filter((e) => e.apiKey && !e.internalOnly).map((e) => e.model),
+    list: async (available) => {
+      // Info: (20261219 - Luphia) 內部清單重新核對開放設定，讀取失敗時只沿用公開模型。
+      const snapshot = await get(Boolean(available));
+      return listedModels(snapshot.entries, snapshot.stale ? undefined : await available?.());
+    },
     resolve: async (id, opt) => {
       if (typeof id !== "string") return null;
       const { entries } = await get();
@@ -116,7 +125,7 @@ export function createCatalog(o: CatalogOptions): Catalog {
 export function staticCatalog(upstream: { apiKey?: string; baseUrl: string }, extra: ResolvedModel[] = []): Catalog {
   const entries: ResolvedModel[] = [...MODELS.map((model) => ({ model, kind: "anthropic" as const, baseUrl: upstream.baseUrl, apiKey: upstream.apiKey, maxTokensParam: "max_tokens" })), ...extra];
   return {
-    list: async () => entries.filter((e) => e.apiKey && !e.internalOnly).map((e) => e.model),
+    list: async (available) => listedModels(entries, await available?.()),
     resolve: async (id, opt) => entries.find((e) => e.model.id === id) ?? (opt?.anthropicAlias ? entries.find((e) => e.kind === "anthropic" && e.model.upstreamId === id) : undefined) ?? null,
   };
 }

@@ -15,7 +15,7 @@ export interface LocutusNodeView {
   agent: string | null;
   slots: number | null;
   inFlight: number | null;
-  models: { id: string; context: number | null; vision: boolean; formats: string[]; registered: boolean }[];
+  models: { id: string; context: number | null; vision: boolean }[];
   lastSeenAt: string | null;
   linkedSince: string | null;
   receipts: number;
@@ -143,8 +143,8 @@ export function LocutusPanel({ nodes, providerEnabled, canSync, hubName }: { nod
                 <Switch checked={on} label="啟用" ariaLabel={`啟用節點 ${n.name}`} onChange={(next) => void toggleNode(n, next)} />
               </div>
               <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px] sm:grid-cols-[auto_1fr_auto_1fr]">
-                <dt className="text-mut">進行中／槽位</dt>
-                <dd className="m-0 tabular-nums">{n.online ? `${n.inFlight} ／ ${n.slots}` : "—"}</dd>
+                <dt className="text-mut">執行中／槽位</dt>
+                <dd className="m-0 tabular-nums">{n.online ? `${Math.min(n.inFlight ?? 0, n.slots ?? 0)} ／ ${n.slots} · 排隊 ${Math.max(0, (n.inFlight ?? 0) - (n.slots ?? 0))}` : "—"}</dd>
                 <dt className="text-mut">程式版本</dt>
                 <dd className="m-0 [overflow-wrap:anywhere]">{n.agent ?? "—"}</dd>
                 <dt className="text-mut">{n.online ? "本次連線起" : "最後連線"}</dt>
@@ -154,13 +154,14 @@ export function LocutusPanel({ nodes, providerEnabled, canSync, hubName }: { nod
               </dl>
               {n.online && (
                 <ul className="m-0 flex list-none flex-col p-0">
+                  {n.models.length === 0 && <li className="border-t border-line py-2 text-sm text-mut">目前沒有可接單的模型。請確認供應商、模型同步與啟用狀態、OpenAI 格式及佇列容量。</li>}
                   {n.models.map((m) => (
                     <li key={m.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-line py-2 text-[13px]">
-                      <span className="break-all font-mono">{m.id}</span>
-                      <span className="text-mut">
-                        上下文 {tokens(m.context)} · {m.formats.join("、")}
-                        {m.vision ? " · 可看圖" : ""} · {m.registered ? "已在模型目錄" : <span className="text-warn">尚未同步</span>}
+                      <span className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span className="chip chip-ok">可接單</span>
+                        <code className="break-all">{m.id}</code>
                       </span>
+                      <span className="text-mut">上下文 {tokens(m.context)} · Chat Completions{m.vision ? " · 可看圖" : ""}</span>
                     </li>
                   ))}
                 </ul>

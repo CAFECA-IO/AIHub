@@ -7,6 +7,7 @@ export interface HubNode {
   agent: string | null;
   slots: number;
   inFlight: number;
+  accepting: boolean;
   models: { id: string; sha256: string; vision: boolean; formats: string[]; context: number | null }[];
   linkedAt: number;
   invalidReceipts: number;

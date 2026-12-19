@@ -217,9 +217,12 @@ describe("派單", () => {
     const n = await join(HARDHAT0, { slots: 1 });
     const held = Array.from({ length: 4 }, () => hubError(hub.dispatch({ model: MODEL.id, path: "chat/completions", body: BODY })));
     await n.frame("job", 4);
+    const enabled = new Set([n.node.address]);
+    expect(hub.availableModels(enabled).size).toBe(0);
     expect(await hubError(hub.dispatch({ model: MODEL.id, path: "chat/completions", body: BODY }))).toMatchObject({ status: 503, reason: "busy" });
     // Info: (20261219 - Luphia) 一個結束後又能派
     n.say({ t: "fail", id: n.sent.find((f) => f.t === "job")!.id, status: 503, message: "node busy" });
+    expect(hub.availableModels(enabled).has(MODEL.id)).toBe(true);
     expect(await held[0]).toMatchObject({ status: 503, reason: "node", message: "node busy" });
     void hub.dispatch({ model: MODEL.id, path: "chat/completions", body: BODY }).catch(() => {});
     await n.frame("job", 5);
@@ -236,8 +239,12 @@ describe("派單", () => {
     await a.frame("job", 2);
     await b.frame("job", 2);
     expect(hub.status().map((s) => s.inFlight)).toEqual([2, 2]);
+    const enabled = new Set(registered.keys());
+    expect([...hub.availableModels(enabled)]).toEqual([MODEL.id]);
     a.session.closed();
+    expect([...hub.availableModels(enabled)]).toEqual([MODEL.id]);
     b.session.closed();
+    expect(hub.availableModels(enabled).size).toBe(0);
   });
 
   it("送出開頭之前節點回報失敗：以它的狀態拒絕", async () => {
