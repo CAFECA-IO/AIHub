@@ -83,7 +83,7 @@ export default async function AdminHome() {
               ))}
             </div>
             <p className="mb-0 mt-3.5 text-xs text-mut">
-              連線狀態是在 <Link href="/admin/providers">供應商與模型</Link> 頁最後一次測試的結果。
+              連線狀態是在 <Link href="/admin/providers?view=settings">供應商與模型</Link> 頁最後一次測試的結果。
             </p>
           </div>
           <div className="card min-w-0 flex-[2_1_480px] p-5">

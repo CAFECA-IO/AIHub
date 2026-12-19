@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
+    "test": "vitest run",
     "dev": "node scripts/gen-docs.mjs && node --env-file-if-exists=../../.env node_modules/next/dist/bin/next dev --port 3000",
     "build": "node scripts/gen-docs.mjs && next build",
     "start": "next start",

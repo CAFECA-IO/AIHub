@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, lt, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import type { Db } from "./index";
 import { apiKeys, internalKeys, requests } from "./schema";
 
@@ -10,6 +10,8 @@ export interface UsageFilter {
   account?: string;
   /** Info: (20261219 - Luphia) 只看這個時間之後的請求 */
   since: Date;
+  until?: Date;
+  provider?: string;
   apiKeyId?: string;
   modelId?: string;
   status?: "ok" | "error" | "aborted" | "pending";
@@ -26,6 +28,8 @@ const abnormal = () => sql`${requests.status} in ('ok', 'aborted') and ${request
 
 function where(f: UsageFilter): SQL {
   const c: SQL[] = [gte(requests.createdAt, f.since)];
+  if (f.until) c.push(lt(requests.createdAt, f.until));
+  if (f.provider) c.push(eq(requests.provider, f.provider));
   if (f.account) c.push(eq(requests.account, f.account));
   if (f.apiKeyId) c.push(eq(requests.apiKeyId, f.apiKeyId));
   if (f.modelId) c.push(eq(requests.modelId, f.modelId));
@@ -149,15 +153,15 @@ export async function usageByModel(db: Db, f: UsageFilter) {
   return rows.map((r) => ({ modelId: r.modelId, costMicro: BigInt(r.cost), requests: r.n, failed: r.failed, promptTokens: Number(r.prompt), completionTokens: Number(r.completion) }));
 }
 
-/** Info: (20261219 - Luphia) 用量最高的帳號（依花費） */
-export async function usageTopAccounts(db: Db, f: UsageFilter, limit = 10) {
+/** Info: (20261219 - Luphia) 用量最高的帳號（預設依花費，可改依請求數） */
+export async function usageTopAccounts(db: Db, f: UsageFilter, limit = 10, order: "cost" | "requests" = "cost") {
   const cost = sql<string>`coalesce(sum(${requests.costMicro}), 0)`;
   const rows = await db
     .select({ account: requests.account, cost: sql<string>`${cost}::text`, n: sql<number>`count(*)::int` })
     .from(requests)
     .where(and(where(f), isNotNull(requests.account)))
     .groupBy(requests.account)
-    .orderBy(desc(cost))
+    .orderBy(desc(order === "requests" ? sql`count(*)` : cost), requests.account)
     .limit(limit);
   return rows.map((r) => ({ account: r.account!, costMicro: BigInt(r.cost), requests: r.n }));
 }

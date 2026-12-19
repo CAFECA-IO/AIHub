@@ -216,7 +216,7 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, hubOk, updatedAt
         <summary className="cursor-pointer py-4 font-semibold text-mut">管理節點與同步模型</summary>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <p className="min-w-0 flex-[1_1_320px] text-mut">
-            請求會送到節點，請只登錄自營節點。同步只會新增目錄項目，請到<Link href="/admin/providers">供應商與模型</Link>啟用及設定輸出上限。
+            請求會送到節點，請只登錄自營節點。同步只會新增目錄項目，請到<Link href="/admin/providers?view=settings">供應商與模型</Link>啟用及設定輸出上限。
           </p>
           <button type="button" className="btn btn-ghost" disabled={busy || !linked.length || providerEnabled === null} onClick={sync}>同步模型</button>
         </div>

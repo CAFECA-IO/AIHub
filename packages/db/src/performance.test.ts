@@ -1,0 +1,77 @@
+import { resolve } from "node:path";
+import { it, expect } from "vitest";
+import { createDb, runMigrations, schema, usagePerformance, createInternalKey } from "./index";
+
+const url = process.env.AIHUB_PERFORMANCE_TEST_DB;
+it.skipIf(!url)("跨期去重、排除內部金鑰、按帳號分攤且篩選模型不改變貢獻", async () => {
+  await runMigrations(url!, resolve(import.meta.dirname, "../migrations"));
+  const { db, close } = createDb(url!);
+  try {
+    const account = crypto.randomUUID(),
+      provider = crypto.randomUUID();
+    const since = new Date("2026-12-12T16:00Z"),
+      until = new Date("2026-12-14T16:00Z"),
+      previous = new Date("2026-12-10T16:00Z");
+    const filter = { provider, since, until, previous, previousEnd: since, stepHours: 24, source: "user" as const };
+    await db.insert(schema.users).values({ account });
+    await db
+      .insert(schema.deposits)
+      .values({
+        account,
+        createdAt: since,
+        chain: "test",
+        contract: "test",
+        symbol: "test",
+        amountRaw: 1n,
+        rateMicro: 1n,
+        grossMicro: 10500n,
+        feeMicro: 500n,
+        creditMicro: 10000n,
+        txHash: account,
+        logIndex: 0,
+        blockNumber: 1n,
+      });
+    await db.insert(schema.planCharges).values({ account, createdAt: since, amountMicro: 1000n, pointsMicro: 200n, periodStart: since, periodEnd: until });
+    const internalKeyId = await createInternalKey(db, {
+      name: "sample",
+      keyHash: crypto.randomUUID(),
+      keyPrefix: "test",
+      createdBy: "admin",
+      budgetMicro: null,
+      note: null,
+    });
+    const r = { account, provider, modelId: "one", createdAt: since, status: "ok", costMicro: 1000n, latencyMs: 25 };
+    await db
+      .insert(schema.requests)
+      .values([
+        r,
+        { ...r, createdAt: previous, costMicro: 0n },
+        { ...r, createdAt: until, costMicro: 0n },
+        { ...r, modelId: "two", createdAt: new Date(+since + 86400000), costMicro: 3500n, pointsMicro: 500n, latencyMs: 100 },
+        { ...r, status: "error", costMicro: 0n },
+        { ...r, account: null, internalKeyId },
+      ]);
+    const { rows } = await usagePerformance(db, filter);
+    const totals = rows.filter((x) => !x.provider && x.bucket === null);
+    expect(totals.find((x) => x.current)).toMatchObject({
+      users: 1,
+      ok: 2,
+      requests: 3,
+      failed: 1,
+      cost: 4500,
+      points: 500,
+      fee: 200,
+      plan: 800,
+      fx: 22.5,
+      p95: 100,
+    });
+    expect(totals.find((x) => !x.current)?.requests).toBe(1);
+    expect(rows.filter((x) => x.current && x.bucket !== null)).toHaveLength(2);
+    const single = await usagePerformance(db, { ...filter, modelId: "one" });
+    expect(single.rows.find((x) => x.current && x.model)).toMatchObject({ fee: 50, plan: 200 });
+    const inside = await usagePerformance(db, { ...filter, source: "internal" });
+    expect(inside.rows.find((x) => x.current)).toMatchObject({ users: 0, internal: 1000, plan: 0, fee: 0 });
+  } finally {
+    await close();
+  }
+});
