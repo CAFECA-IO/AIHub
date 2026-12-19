@@ -1,13 +1,27 @@
 "use client";
 import type { PerformanceRow as Row } from "@aihub/db";
-import { fields, value, chartScale, rankRows, type Field } from "./performance-data";
+import { categories, category, profitGroups, countChange, lowBase, type Category, fields, value, chartScale, rankRows, type Field } from "./performance-data";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { DataTable, compact, num, usd } from "./ui";
 
-const money = (x: number) => usd(BigInt(Math.round(x)), Math.abs(x) < 10000 ? 6 : 2);
+const money = (x: number) => usd(BigInt(Math.round(x)), Math.abs(x) < 10000 ? 6 : Math.abs(x) < 1e6 ? 4 : 2);
 const pct = (a: number, b: number) => (b ? ((100 * a) / b).toFixed(1) + "%" : "—");
-const change = (a: number, b: number) => (b === 0 ? (a === 0 ? "持平" : "新增") : a === b ? "持平" : (a > b ? "↑ " : "↓ ") + pct(Math.abs(a - b), Math.abs(b)));
+const change = (a: number, b: number, k: Field) => {
+  if (k !== "profit" && k !== "cost") return countChange(a, b, k);
+  const delta = Math.round(a) - Math.round(b);
+  return delta === 0 ? (
+    "較前期持平"
+  ) : (
+    <>
+      較前期{" "}
+      <span className="inline-block">
+        {delta > 0 ? "+" : "−"}
+        {money(Math.abs(delta))}
+      </span>
+    </>
+  );
+};
 const show = (v: number, k: Field) => (k === "cost" || k === "profit" ? money(v) : k === "error" ? v.toFixed(1) + "%" : num(v));
 function Switch<T extends string>({ items, selected, set }: { items: [T, string][]; selected: T; set: (v: T) => void }) {
   return (
@@ -47,7 +61,7 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
   };
   const a = buckets(current),
     b = buckets(prior);
-  const { peak, max } = chartScale(a, b, metric);
+  const { peak, max, ticks } = chartScale(a, b, metric);
   const [picked, setPicked] = useState<number | null>(null);
   const idx = Math.min(picked ?? peak, dates.length - 1);
   const dense = dates.length > 10;
@@ -55,13 +69,24 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
   const [selectedId, select] = useState<string | null>(null);
 
   const [full, setFull] = useState(false);
+  const [trend, setTrend] = useState(true);
+  const [overflow, setOverflow] = useState(false);
+  const [segment, setSegment] = useState<Category>("gain");
   const plot = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = plot.current;
     if (!el) return;
-    const center = ((idx + 0.5) * el.scrollWidth) / dates.length;
-    if (center < el.scrollLeft + 28 || center > el.scrollLeft + el.clientWidth - 28) el.scrollLeft = center - el.clientWidth / 2;
-  }, [idx, dates.length, full]);
+    const update = () => {
+      if (!el.clientWidth) return;
+      setOverflow(el.scrollWidth > el.clientWidth);
+      const center = ((idx + 0.5) * el.scrollWidth) / dates.length;
+      if (center < el.scrollLeft + 28 || center > el.scrollLeft + el.clientWidth - 28) el.scrollLeft = center - el.clientWidth / 2;
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [idx, dates.length, full, trend, metric]);
   const internal = source === "internal";
   const options = (keys: Field[]): [Field, string][] => keys.filter((k) => !internal || !["users", "profit"].includes(k)).map((k) => [k, fields[k]]);
   const link = (params: Record<string, string>) => {
@@ -70,17 +95,30 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
     for (const [k, v] of Object.entries(params)) q.set(k, v);
     return "/admin/usage?" + q;
   };
-  const ranking = rankRows(current, group, sort);
+  const sorted = rankRows(current, group, sort);
+  const groups = profitGroups(sorted);
+  const byProfit = sort === "profit";
+  const ranking = byProfit ? groups[segment] : sort === "ok" ? sorted.filter((r) => r.ok > 0) : sorted;
+  const reportRows = byProfit ? Object.values(groups).flat() : sorted;
+  const noGains = byProfit && !groups.gain.length && sorted.length > 0;
+  const notice = noGains ? (
+    <p role="status" className="text-sm text-mut">
+      本期尚無產生正貢獻的{group === "model" ? "模型" : "供應商"}。
+    </p>
+  ) : null;
+  function choose(k: Field) {
+    setSort(k);
+    setSegment("gain");
+    select(null);
+  }
   const selected = ranking.find((r) => (r.model ?? r.provider) === selectedId);
   const old = new Map(prior.filter((r) => r.provider).map((r) => [JSON.stringify([r.provider, r.model]), r]));
   const maxRank = Math.max(1, ...ranking.map((r) => Math.abs(value(r, sort))));
   const title = (r: Row) => r.model ?? (Object.hasOwn(names, r.provider!) ? names[r.provider!]! : r.provider!);
-  const [view, setView] = useState<"volume" | "finance">("volume");
-  const financial = view === "finance" && !internal;
   const exportReport = () => {
     const csv = [
-      ["供應商", "模型", "完成", "請求", "活躍帳號", "輸入 Token", "輸出 Token", "成本 USD", "估算貢獻 USD"],
-      ...ranking.map((r) => [
+      ["供應商", "模型", "完成", "請求", "活躍帳號", "輸入 Token", "輸出 Token", "成本 USD", "估算貢獻 USD", "貢獻分類"],
+      ...reportRows.map((r) => [
         r.provider,
         r.model ?? "",
         r.ok,
@@ -90,6 +128,7 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
         r.output,
         r.cost / 1e6,
         internal ? "" : (value(r, "profit") / 1e6).toFixed(6),
+        internal ? "" : categories[category(r)],
       ]),
     ]
       .map((row) =>
@@ -114,10 +153,7 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
       className="input"
       value={sort}
       onChange={(e) => {
-        const k = e.target.value as Field;
-        setSort(k);
-        setView(k === "profit" ? "finance" : "volume");
-        select(null);
+        choose(e.target.value as Field);
       }}
     >
       {options(["ok", "profit", "users", "requests", "tokens", "cost"]).map(([k, label]) => (
@@ -137,6 +173,7 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
         selected={group}
         set={(k) => {
           setGroup(k);
+          setSegment("gain");
           select(null);
         }}
       />
@@ -149,7 +186,7 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
       : sort === "users"
         ? "活躍帳號在各組內去重，跨組可重複。"
         : "完成次數包含結束異常的回應。";
-  const cols = financial
+  const cols = byProfit
     ? ["用量扣款", "優惠補貼", "手續費", "月費", "換匯", "內部成本", "估算貢獻"]
     : ["完成 / 請求", "完成率", "活躍使用者", "輸入 / 輸出 Token", "P95 延遲", "上游成本"];
   if (full)
@@ -160,7 +197,7 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
             ← 返回摘要
           </button>
           {controls}
-          <button className="btn btn-sm btn-ghost" disabled={!ranking.length} onClick={exportReport}>
+          <button className="btn btn-sm btn-ghost" disabled={!reportRows.length} onClick={exportReport}>
             匯出排行 CSV
           </button>
         </div>
@@ -171,19 +208,24 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
                 ["volume", "使用表現"],
                 ["finance", "獲利明細"],
               ]}
-              selected={view}
-              set={setView}
+              selected={byProfit ? "finance" : "volume"}
+              set={(k) => {
+                if (k === "finance") choose("profit");
+                else if (byProfit) choose("ok");
+              }}
             />
           </div>
         )}
+        {notice}
         <DataTable
           minWidth={1000}
           columns={[{ label: group === "model" ? "模型" : "供應商" }, ...cols.map((label) => ({ label, align: "right" as const }))]}
-          rows={ranking.map((r) => [
+          rows={reportRows.map((r) => [
             <Link key="name" className="break-all" href={link(desc(r))}>
               {title(r)}
+              {byProfit && <span className="block text-xs text-mut">{categories[category(r)]}</span>}
             </Link>,
-            ...(financial
+            ...(byProfit
               ? [r.cost - r.internal, r.points, r.fee, r.plan, r.fx, r.internal, value(r, "profit")].map(money)
               : [
                   num(r.ok) + " / " + num(r.requests),
@@ -210,20 +252,22 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
     );
   return (
     <>
-      <div className="card grid grid-cols-3 divide-x divide-line py-4">
+      <div className="card grid grid-cols-3 divide-x divide-line py-2">
         {summary.map((k) => {
           const v = value(now, k),
             prev = value(before, k);
           const content = (
             <>
               <div className="text-xs font-medium text-mut md:text-sm">{fields[k]}</div>
-              <div className="my-1 flex flex-col items-baseline gap-x-3 md:flex-row md:flex-wrap">
-                <strong className="break-all text-base font-semibold tabular-nums md:text-[26px]">{show(v, k)}</strong>
+              <div className="my-0.5 flex flex-col items-baseline gap-0.5">
+                <strong className="break-all text-[15px] font-semibold tabular-nums md:text-2xl">{show(v, k)}</strong>
                 <span className={`text-xs font-medium ${v === prev || k === "cost" ? "text-mut" : v > prev ? "text-ok" : "text-bad"}`}>
-                  {k === "profit" ? (v > prev ? "+" : "") + money(v - prev) : change(v, prev)}
+                  {change(v, prev, k)}
                 </span>
               </div>
-              <span className="break-all text-xs text-mut">前期 {show(prev, k)}</span>
+              <span className="break-all text-xs text-mut">
+                前期{lowBase(prev, k) ? "僅" : ""} {show(prev, k)}
+              </span>
             </>
           );
           const cls = "flex min-w-0 flex-col px-2 text-left md:px-5";
@@ -232,8 +276,8 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
               className={cls + " hover:bg-accb"}
               key={k}
               onClick={() => {
-                setSort("profit");
-                setView("finance");
+                choose("profit");
+                setTrend(false);
                 setFull(true);
               }}
             >
@@ -246,9 +290,32 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
           );
         })}
       </div>
-      {concentration >= 0.5 && <div className="text-sm text-warn">單一帳號占請求 {(concentration * 100).toFixed(1)}%，請搭配活躍帳號數判讀成長。</div>}
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-        <section aria-label="用量趨勢" className="card flex min-w-0 flex-col gap-4 p-4">
+      {(concentration >= 0.5 || lowBase(before?.requests ?? 0, "requests")) && (
+        <p className="text-xs text-warn">
+          {concentration >= 0.5 && <>單一帳號占請求 {pct(concentration, 1)}。 </>}
+          {lowBase(before?.requests ?? 0, "requests") ? "前期請求不足 10 次，僅列增減量。" : "請搭配活躍帳號數判讀成長。"}
+        </p>
+      )}
+      <div className="flex gap-1 rounded-xl bg-mutb p-1 lg:hidden">
+        {(internal ? ["趨勢", "人氣"] : ["趨勢", "人氣", "獲利"]).map((label, i) => {
+          const active = i === (trend ? 0 : byProfit ? 2 : 1);
+          return (
+            <button
+              key={label}
+              aria-pressed={active}
+              className={"min-h-10 flex-1 rounded-lg text-sm font-semibold " + (active ? "bg-card text-acc shadow-sm" : "text-mut")}
+              onClick={() => {
+                setTrend(i === 0);
+                if (i) choose(i === 2 ? "profit" : "ok");
+              }}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <section aria-label="用量趨勢" className={`card min-w-0 flex-col gap-2 p-3 ${trend ? "flex" : "hidden lg:flex"}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <h2 className="font-semibold">每{step === 1 ? "小時" : step === 24 ? "日" : " 7 日"}</h2>
@@ -277,14 +344,14 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
           </div>
           <div className="flex gap-2">
             <div className="mt-4 mb-7 flex flex-col justify-between text-right text-[11px] text-mut">
-              {[1, 0.75, 0.5, 0.25, 0].map((f) => (
-                <span key={f}>{tick(max * f)}</span>
+              {ticks.map((f) => (
+                <span key={f}>{tick(f)}</span>
               ))}
             </div>
             <div ref={plot} className="min-w-0 flex-1 overflow-x-auto">
-              <div className="relative mt-6 mb-9 flex h-48" style={{ minWidth: dates.length * (dense ? 15 : 34) }}>
-                {[0, 25, 50, 75, 100].map((f) => (
-                  <div key={f} className="absolute inset-x-0 border-t border-line" style={{ bottom: f + "%" }} />
+              <div className="relative mt-6 mb-9 flex h-32 md:h-44" style={{ minWidth: dates.length * (dense ? 32 : 33) }}>
+                {ticks.map((f) => (
+                  <div key={f} className="absolute inset-x-0 border-t border-line" style={{ bottom: (100 * f) / max + "%" }} />
                 ))}
                 {dates.map((date, i) => (
                   <button
@@ -308,9 +375,18 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
                     {[b[i], a[i]].map((r, j) => (
                       <span
                         key={j}
-                        className={"w-1/4 max-w-7 rounded-t-sm " + (j ? "bg-acc" : "bg-mut opacity-50")}
-                        style={{ height: (value(r, metric) * 100) / max + "%" }}
-                      />
+                        className={"relative w-1/4 max-w-7 rounded-t-sm " + (j ? "bg-acc" : "bg-mut/50")}
+                        style={{ minHeight: value(r, metric) > 0 ? 2 : 0, height: (value(r, metric) * 100) / max + "%" }}
+                      >
+                        {value(r, metric) > 0 &&
+                          value(r, metric) < max * 0.05 &&
+                          tick(value(r, metric)).length <= 2 &&
+                          (i !== idx || (j === 0 && value(a[i], metric) > max * 0.2)) && (
+                            <span className={"absolute bottom-full left-1/2 -translate-x-1/2 text-[10px] " + (j ? "text-acc" : "text-mut")}>
+                              {tick(value(r, metric))}
+                            </span>
+                          )}
+                      </span>
                     ))}
                     <span
                       className={
@@ -325,6 +401,7 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
               </div>
             </div>
           </div>
+          {overflow && <p className="text-center text-xs text-mut">← 左右滑動查看其他時段 →</p>}
           <div className="mt-auto flex flex-wrap items-center justify-between gap-1 rounded-lg bg-accb px-3 py-2 text-xs" aria-live="polite">
             <span>
               <b>
@@ -334,12 +411,12 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
               <span className="ml-3">
                 前期 {previousDates[idx]?.slice(5).replace("-", "/")}　{at(b[idx])}
               </span>
-              　{metric === "error" ? null : change(value(a[idx], metric), value(b[idx], metric))}
+              　{metric === "error" ? null : change(value(a[idx], metric), value(b[idx], metric), metric)}
             </span>
             <Link href={link({ view: "records", slot: String(idx) })}>查看紀錄 →</Link>
           </div>
         </section>
-        <section className="card flex min-w-0 flex-col gap-3 p-4" aria-label="人氣與獲利排行">
+        <section className={`card min-w-0 flex-col gap-2 p-3 ${trend ? "hidden lg:flex" : "flex"}`} aria-label="人氣與獲利排行">
           {controls}
           {selected ? (
             <div className="flex flex-1 flex-col gap-3">
@@ -373,31 +450,49 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
             </div>
           ) : (
             <>
+              {byProfit && sorted.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {(Object.keys(categories) as Category[])
+                    .filter((k) => k === "gain" || groups[k].length)
+                    .map((k) => (
+                      <button
+                        key={k}
+                        aria-pressed={segment === k}
+                        className={"rounded-lg px-2 py-2 text-xs " + (segment === k ? "bg-accb font-semibold text-acc" : "text-mut hover:bg-mutb")}
+                        onClick={() => setSegment(k)}
+                      >
+                        {categories[k]} {groups[k].length}
+                      </button>
+                    ))}
+                </div>
+              )}
+              {segment === "gain" && notice}
               <div className="flex-1">
-                {!ranking.length && <p className="py-8 text-center text-mut">本期沒有符合條件的請求。</p>}
+                {!!sorted.length && sort === "ok" && !ranking.length && <p className="py-8 text-center text-mut">本期尚無完成請求。</p>}
+                {!sorted.length && <p className="py-8 text-center text-mut">本期沒有符合條件的請求。</p>}
                 {ranking.slice(0, 4).map((r, i) => {
                   const v = value(r, sort),
                     last = value(old.get(JSON.stringify([r.provider, r.model])), sort);
                   return (
                     <button
                       key={r.model ?? r.provider}
-                      className="block w-full cursor-pointer rounded-lg px-1 py-2.5 text-left hover:bg-accb"
+                      className="block w-full cursor-pointer rounded-lg px-1 py-1.5 text-left hover:bg-accb"
                       onClick={() => select(r.model ?? r.provider)}
                     >
                       <div className="flex items-baseline justify-between gap-2 text-sm">
                         <span className="break-all">
-                          <span className="mr-2 text-xs text-mut">{i + 1}</span>
+                          {(!byProfit || segment === "gain") && <span className="mr-2 text-xs text-mut">{i + 1}</span>}
                           {title(r)}
                         </span>
                         <span className="shrink-0 text-right">
-                          <span className="mr-2 text-xs text-mut">{sort === "profit" ? (v > last ? "+" : "") + money(v - last) : change(v, last)}</span>
                           <b>{show(v, sort)}</b>
+                          <span className="block text-xs text-mut">{change(v, last, sort)}</span>
                         </span>
                       </div>
-                      <div className="mt-1.5 h-2 rounded-full bg-mutb">
+                      <div className="mt-1 h-1 rounded-full bg-mutb">
                         <div
                           className={"h-full rounded-full " + (v < 0 ? "bg-bad" : i === 0 ? "bg-acc" : "bg-acc opacity-60")}
-                          style={{ width: (100 * Math.abs(v)) / maxRank + "%" }}
+                          style={{ minWidth: v ? 2 : 0, width: (100 * Math.abs(v)) / maxRank + "%" }}
                         />
                       </div>
                     </button>
@@ -408,9 +503,7 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
                 <span>
                   {ranking[0]
                     ? sort === "profit"
-                      ? value(ranking[0], sort) > 0
-                        ? "估算貢獻已扣除補貼與換匯"
-                        : "本期沒有正貢獻"
+                      ? categories[segment] + " · " + ranking.length + " 項"
                       : value(now, sort)
                         ? "第一名占 " + pct(value(ranking[0], sort), value(now, sort))
                         : "本期此指標為零"
@@ -419,7 +512,6 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
                 <button
                   className="btn btn-sm btn-ghost"
                   onClick={() => {
-                    setView(sort === "profit" ? "finance" : "volume");
                     setFull(true);
                   }}
                 >
@@ -431,7 +523,8 @@ export function Performance({ rows, query, dates, step, names, previousDates, co
         </section>
       </div>
       <p className="text-xs text-mut">
-        {caption}　完成率 {pct(now?.ok ?? 0, now?.requests ?? 0)} · 失敗 {num(now?.failed ?? 0)} 筆 · 上游成本 {money(now?.cost ?? 0)}
+        <span className={trend ? "hidden lg:inline" : ""}>{caption}　</span>完成率 {pct(now?.ok ?? 0, now?.requests ?? 0)} · 失敗 {num(now?.failed ?? 0)} 筆 ·
+        上游成本 {money(now?.cost ?? 0)}
       </p>
     </>
   );

@@ -90,13 +90,31 @@ const PRICE_FIELDS: [keyof Omit<Tier, "minPromptTokens">, string][] = [
   ["cacheWrite1h", "快取寫入（長）"],
 ];
 
+export function ProviderPicker({ id, options }: { id: string; options: { id: string; label: string }[] }) {
+  const router = useRouter();
+  return (
+    <select
+      aria-label="選擇供應商"
+      className="input min-h-11 w-full min-w-0 md:hidden"
+      value={id}
+      onChange={(e) => router.push("/admin/providers?provider=" + encodeURIComponent(e.target.value))}
+    >
+      {options.map((o) => (
+        <option key={o.id} value={o.id}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** Info: (20261219 - Luphia) 一家供應商：金鑰、啟用狀態與它的模型 */
 export function ProviderCard({ provider: p, models, canSaveKey }: { provider: ProviderView; models: ModelView[]; canSaveKey: boolean }) {
   const router = useRouter();
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [page, setPage] = useState(0);
+  const [requestedPage, setPage] = useState(0);
   const [connection, setConnection] = useState(false);
   const [keyOpen, setKeyOpen] = useState(false);
   const [key, setKey] = useState("");
@@ -186,8 +204,12 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   ) : null;
   const open = models.filter(modelOn).length;
   const selected = models.find((m) => m.id === editing);
+  const [onlyOpen, setOnlyOpen] = useState(locutus);
+  const filtered = onlyOpen ? models.filter(modelOn) : models;
   const pageSize = 7;
-  const shown = models.slice(page * pageSize, (page + 1) * pageSize);
+  const pages = Math.ceil(filtered.length / pageSize);
+  const page = Math.min(requestedPage, Math.max(0, pages - 1));
+  const shown = filtered.slice(page * pageSize, (page + 1) * pageSize);
   const saveModel = (body: Record<string, unknown>) =>
     run(async () => {
       if (selected) {
@@ -345,6 +367,18 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
                 已開放 {open} / {models.length}
               </span>
             </h3>
+            <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4"
+                checked={onlyOpen}
+                onChange={(e) => {
+                  setOnlyOpen(e.target.checked);
+                  setPage(0);
+                }}
+              />
+              僅顯示已開放模型
+            </label>
             <span className="text-xs text-mut">每百萬 Token · USD{locutus ? "" : " · 多階價格顯示首階"}</span>
           </div>
           <div>
@@ -381,19 +415,19 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
                 </span>
               </div>
             ))}
-            {!models.length && <p className="text-mut">尚無模型。</p>}
+            {!filtered.length && <p className="text-mut">{models.length ? "尚無開放模型，取消篩選可查看全部。" : "尚無模型。"}</p>}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditing("new")}>
               ＋ 新增模型
             </button>
-            {models.length > pageSize && (
+            {pages > 1 && (
               <div className="flex items-center gap-2">
                 <button className="btn btn-ghost btn-sm" disabled={!page} onClick={() => setPage(page - 1)}>
                   上一頁
                 </button>
-                {page + 1} / {Math.ceil(models.length / pageSize)}
-                <button className="btn btn-ghost btn-sm" disabled={(page + 1) * pageSize >= models.length} onClick={() => setPage(page + 1)}>
+                {page + 1} / {pages}
+                <button className="btn btn-ghost btn-sm" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>
                   下一頁
                 </button>
               </div>

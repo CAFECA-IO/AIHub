@@ -4,7 +4,7 @@ import { listCatalogEvents, loadCatalog } from "@aihub/db";
 import { toCapabilities } from "@aihub/providers";
 import type { Metadata } from "next";
 import { AccountLink } from "@/components/admin";
-import { ProviderCard } from "@/components/ProvidersPanel";
+import { ProviderCard, ProviderPicker } from "@/components/ProvidersPanel";
 import { DataTable, Mono, PageHeader, Section } from "@/components/ui";
 import { requireAdminPage } from "@/server/admin";
 import { keyState, secretKeyProblem } from "@/server/catalog";
@@ -66,17 +66,31 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
     state = keyState(p);
   return (
     <>
-      <PageHeader
-        title="供應商與模型"
-        sub={`外部供應商 · ${enabled} 家啟用，${external.length - enabled} 家停用`}
-        actions={
-          <Link className="btn btn-ghost btn-sm" href={path(p.id) + "&view=history"}>
-            異動紀錄
-          </Link>
-        }
-      />
-      <div className="grid items-start gap-4 md:grid-cols-[minmax(185px,23%)_minmax(0,1fr)]">
-        <nav aria-label="選擇供應商" className="card grid grid-cols-2 gap-1 p-2 sm:grid-cols-3 md:grid-cols-1">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-1">
+        <div>
+          <h1 className="text-xl font-bold md:text-[22px]">供應商與模型</h1>
+          <p className="text-xs text-mut md:text-sm">
+            外部供應商 · {enabled} 家啟用，{external.length - enabled} 家停用
+          </p>
+        </div>
+        <Link className="btn btn-ghost btn-sm" href={path(p.id) + "&view=history"}>
+          異動紀錄
+        </Link>
+      </div>
+      <div className="grid grid-cols-1 items-start gap-2 md:gap-4 md:grid-cols-[minmax(185px,23%)_minmax(0,1fr)]">
+        <ProviderPicker
+          id={p.id}
+          options={providers.map((item) => ({
+            id: item.id,
+            label:
+              item.name +
+              " · " +
+              (item.kind === "locutus" ? "內部 · " : "") +
+              (item.enabled ? "啟用" : "停用") +
+              (keyState(item) === "undecryptable" ? " · 金鑰異常" : ""),
+          }))}
+        />
+        <nav aria-label="選擇供應商" className="card hidden gap-1 p-2 md:grid">
           {providers.map((item) => {
             const active = item.id === p.id,
               broken = keyState(item) === "undecryptable";

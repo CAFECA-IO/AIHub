@@ -24,15 +24,16 @@ export function Shell({
 }) {
   return (
     <div className="min-h-dvh">
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-2.5 md:px-6">
+      <header className={`flex flex-wrap items-center justify-between gap-y-2 border-b border-line py-2.5 md:px-6 ${admin ? "gap-x-1 px-3" : "gap-x-4 px-4"}`}>
         <div className="flex items-center gap-2.5">
           <Brand cluster={admin ? null : cluster} href={admin ? "/admin" : session ? "/dashboard" : "/"} />
           {admin && <span className="rounded-full border border-line2 px-2 py-px text-[11px] font-semibold tracking-[.04em] text-warn">管理後臺</span>}
         </div>
-        <div className="flex items-center gap-3">
+        <div className={admin ? "flex items-center gap-2 sm:gap-3" : "flex items-center gap-3"}>
           {admin && (
             <Link href="/dashboard" className="text-[13px]">
-              使用者介面
+              <span className="sm:hidden">前臺</span>
+              <span className="hidden sm:inline">使用者介面</span>
             </Link>
           )}
           <ThemeToggle />
@@ -53,7 +54,9 @@ export function Shell({
           )}
         </div>
       </header>
-      <main className="mx-auto max-w-[1280px] px-4 pb-28 pt-4 md:px-6 md:pb-12 md:pt-5">
+      <main
+        className={`mx-auto max-w-[1280px] px-4 md:px-6 md:pb-12 md:pt-5 ${admin ? "pb-[calc(6rem+env(safe-area-inset-bottom))] pt-3 max-md:[_:is(button,a,input,select)]:scroll-mb-24" : "pb-28 pt-4"}`}
+      >
         <NavTabs items={items} label={navLabel} />
         {children}
       </main>

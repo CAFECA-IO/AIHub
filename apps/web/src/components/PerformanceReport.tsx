@@ -135,21 +135,21 @@ export async function PerformanceReport({ sp }: { sp: Search }) {
   const names = Object.fromEntries(providers.map((p) => [p.id, p.name]));
   return (
     <>
-      <PageHeader
-        title="用量統計"
-        sub={period.label}
-        actions={
-          <Link className="btn btn-ghost btn-sm" href={"/admin/usage?view=records&" + query}>
-            請求紀錄 ↗
-          </Link>
-        }
-      />
-      <div className="flex min-w-0 flex-col gap-3">
-        <details className="card px-4 py-3" key={query.toString()}>
-          <summary className="cursor-pointer text-sm text-mut">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+        <h1 className="text-xl font-bold md:text-[22px]">用量統計</h1>
+        <p className="order-last w-full text-xs text-mut md:order-none md:w-auto md:flex-1 md:px-3 md:text-sm">
+          {dateKey(previous).slice(0, 4) === dateKey(until).slice(0, 4) ? period.label.replaceAll(/\d{4}-(\d{2})-(\d{2})/g, "$1/$2") : period.label}
+        </p>
+        <Link className="btn btn-ghost btn-sm" href={"/admin/usage?view=records&" + query}>
+          請求紀錄 ↗
+        </Link>
+      </div>
+      <div className="flex min-w-0 flex-col gap-2">
+        <details className="card px-3 py-2" key={query.toString()}>
+          <summary className="cursor-pointer break-all text-xs text-mut md:text-sm">
             <span className="font-semibold text-acc">調整篩選</span>　{SOURCES[source]} · {modelId ?? names[provider ?? ""] ?? "全部供應商"} · 台北時間 · USD
           </summary>
-          <form key={query.toString()} method="get" className="mt-3 flex flex-wrap items-end gap-3 p-4 [&>div]:max-w-full">
+          <form key={query.toString()} method="get" className="mt-3 flex flex-wrap items-end gap-3 pb-2 [&>div]:max-w-full [&_select]:max-w-full">
             <PeriodPicker range={period.range} options={Object.entries(periods)} from={dateKey(since)} to={dateKey(new Date(+until - 1))} />
             <Select name="source" label="來源" value={source} options={Object.entries(SOURCES)} />
             <Select
