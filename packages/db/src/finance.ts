@@ -147,6 +147,7 @@ export async function setFinanceParams(db: Db, actor: string, p: { fxRatePercent
         .values({ key, value, updatedBy: actor })
         .onConflictDoUpdate({ target: settings.key, set: { value, updatedBy: actor, updatedAt: sql`now()` } });
     }
+    await recordRevision(tx,actor,"manual");
   });
 }
 
@@ -180,7 +181,58 @@ export async function decideEstimate(db: Db, actor: string, id: string, apply: b
       for (const [key, value] of [["fx_rate_percent", e.fxRatePercent], ["hw_monthly_usd", e.hwMonthlyUsd]] as const) {
         await tx.insert(settings).values({ key, value, updatedBy: actor }).onConflictDoUpdate({ target: settings.key, set: { value, updatedBy: actor, updatedAt: sql`now()` } });
       }
+      await recordRevision(tx,actor,"ai");
     }
     return true;
   });
+}
+
+/** Info: (20261219 - Luphia) 每個帳號與模型只計一次，專屬使用者須在本月未完成其他模型的請求。 */
+export async function modelImpact(db: Db, since: Date, until: Date) {
+  const rows = await db.execute<{ provider: string; model: string; paid: number; exclusive: number; settled: number }>(sql`
+    with by_account as (
+      select provider, model_id, account, count(*)::int as settled,
+        bool_or(status='ok') as completed,
+        bool_or(status='ok' and cost_micro > points_micro) as paid
+      from requests
+      where account is not null and status <> 'pending'
+        and created_at >= ${since.toISOString()}::timestamptz and created_at < ${until.toISOString()}::timestamptz
+      group by provider, model_id, account
+    ), counted as (
+      select *, count(*) filter(where completed) over(partition by account) as used from by_account
+    )
+    select provider, model_id as model, count(*) filter(where paid)::int as paid,
+      count(*) filter(where completed and used=1)::int as "exclusive", sum(settled)::int as settled
+    from counted group by provider, model_id
+  `);
+  return Array.from(rows);
+}
+
+type FinanceRevision = Pick<FinanceParams, "fxBase" | "fxRatePercent" | "hwMonthlyUsd"> & { at: string; source: "manual" | "ai" };
+const revisionKey = "finance_recent_versions";
+
+export async function financeVersions(db: Db): Promise<FinanceRevision[]> {
+  const [row] = await db.select().from(settings).where(eq(settings.key, revisionKey));
+  return row ? JSON.parse(row.value) : [];
+}
+
+/** Info: (20261219 - Luphia) 參數與最近十次變更在同一交易內保存，歷史報表仍以現行參數重算。 */
+async function recordRevision(tx: Parameters<Parameters<Db["transaction"]>[0]>[0], actor: string, source: FinanceRevision["source"]) {
+  const entries = await tx
+    .select()
+    .from(settings)
+    .where(sql`${settings.key} in ('fx_rate_percent','fx_base','hw_monthly_usd',${revisionKey})`);
+  const read = (key: string) => entries.find((r) => r.key === key)?.value;
+  const latest: FinanceRevision = {
+    at: new Date().toISOString(),
+    source,
+    fxBase: read("fx_base") === "deposits" ? "deposits" : "upstream",
+    fxRatePercent: read("fx_rate_percent") ?? DEFAULTS.fx_rate_percent,
+    hwMonthlyUsd: read("hw_monthly_usd") ?? DEFAULTS.hw_monthly_usd,
+  };
+  const value = JSON.stringify([latest, ...JSON.parse(read(revisionKey) ?? "[]")].slice(0, 10));
+  await tx
+    .insert(settings)
+    .values({ key: revisionKey, value, updatedBy: actor })
+    .onConflictDoUpdate({ target: settings.key, set: { value, updatedBy: actor, updatedAt: sql`now()` } });
 }

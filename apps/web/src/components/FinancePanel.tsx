@@ -1,5 +1,7 @@
 "use client";
 
+import type { FinanceRow } from "../server/finance";
+import { dollars, money } from "./finance-data";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 
@@ -34,17 +36,30 @@ function useRun() {
   return { busy, run, note };
 }
 
-export function ParamsForm(p: { fxRatePercent: string; fxBase: "upstream" | "deposits"; hwMonthlyUsd: string; updated: string }) {
+export function ParamsForm(p: { month: FinanceRow; fxRatePercent: string; fxBase: "upstream" | "deposits"; hwMonthlyUsd: string; updated: string }) {
+  const r = p.month;
   const [fx, setFx] = useState(p.fxRatePercent);
   const [base, setBase] = useState(p.fxBase);
   const [hw, setHw] = useState(p.hwMonthlyUsd);
+  const valid = [fx, hw].every((v) => /^\d{1,7}(\.\d{1,4})?$/.test(v.trim())) && Number(fx) <= 20 && Number(hw) <= 100000;
+  const estimate =
+    dollars(r.feeMicro + r.planCashMicro - r.internalMicro - r.pointsMicro) -
+    Number(Number(hw).toFixed(2)) -
+    (dollars(base === "deposits" ? r.grossMicro : r.upstreamMicro) * Number(Number(fx).toFixed(2))) / 100;
+  const [confirming, setConfirming] = useState(false);
   const { busy, run, note } = useRun();
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (!valid) return;
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    setConfirming(false);
     void run(async () => (await post("/api/admin/finance/params", { fxRatePercent: fx, fxBase: base, hwMonthlyUsd: hw }), "參數已儲存，所有月份已重新計算。"));
   };
   return (
-    <form onSubmit={submit} className="card flex flex-col gap-3.5 p-4">
+    <form onChange={() => setConfirming(false)} onSubmit={submit} className="card flex flex-col gap-3.5 p-4">
       <div className="flex flex-wrap items-end gap-3.5">
         <Field id="fx-rate" label="換匯成本率（%，估算值）">
           <input id="fx-rate" value={fx} onChange={(e) => setFx(e.target.value)} required inputMode="decimal" className="input w-full" />
@@ -58,11 +73,37 @@ export function ParamsForm(p: { fxRatePercent: string; fxBase: "upstream" | "dep
         <Field id="hw-cost" label="每月硬體成本（USD，估算值）">
           <input id="hw-cost" value={hw} onChange={(e) => setHw(e.target.value)} required inputMode="decimal" className="input w-full" />
         </Field>
-        <button type="submit" className="btn" disabled={busy}>
-          儲存參數
+      </div>
+      <div className="rounded-lg bg-accb p-3 text-sm" aria-live="polite">
+        {valid ? "整月硬體費試算 · 本月至今損益 " + money(estimate) : "請輸入 0–20% 換匯率及 0–100,000 美元硬體費。"}
+      </div>
+      {confirming && <p className="text-sm text-warn">儲存會更新正式估算參數並重算所有月份。確定要繼續嗎？</p>}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={busy}
+          onClick={() => {
+            setConfirming(false);
+            setHw("120.00");
+            setFx("0.50");
+            setBase("upstream");
+          }}
+        >
+          帶入預設值
+        </button>
+        {confirming && (
+          <button type="button" className="btn btn-ghost" onClick={() => setConfirming(false)}>
+            取消
+          </button>
+        )}
+        <button type="submit" className="btn" disabled={busy || !valid}>
+          {confirming ? "確認儲存" : "儲存參數"}
         </button>
       </div>
-      <p className="m-0 text-xs text-mut">兩項都是估算值，不是實際帳單。換匯成本率包含交易所手續費、價差與出金費用。硬體成本包含主機、資料庫、備份儲存與 RPC 節點。{p.updated}。</p>
+      <p className="m-0 text-xs text-mut">
+        兩項都是估算值，不是實際帳單。換匯成本率包含交易所手續費、價差與出金費用。硬體成本包含主機、資料庫、備份儲存與 RPC 節點。{p.updated}。
+      </p>
       {note}
     </form>
   );

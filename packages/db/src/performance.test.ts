@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { it, expect } from "vitest";
-import { createDb, runMigrations, schema, usagePerformance, createInternalKey } from "./index";
+import { createDb, runMigrations, schema, usagePerformance, createInternalKey, modelImpact, financeVersions, setFinanceParams, getFinanceParams } from "./index";
 
 const url = process.env.AIHUB_PERFORMANCE_TEST_DB;
 it.skipIf(!url)("跨期去重、排除內部金鑰、按帳號分攤且篩選模型不改變貢獻", async () => {
@@ -69,8 +69,16 @@ it.skipIf(!url)("跨期去重、排除內部金鑰、按帳號分攤且篩選模
     expect(rows.filter((x) => x.current && x.bucket !== null)).toHaveLength(2);
     const single = await usagePerformance(db, { ...filter, modelId: "one" });
     expect(single.rows.find((x) => x.current && x.model)).toMatchObject({ fee: 50, plan: 200 });
+    const impact = (await modelImpact(db, since, until)).filter((x) => x.provider === provider);
+    expect(impact.find((x) => x.model === "one")).toMatchObject({ paid: 1, exclusive: 0, settled: 2 });
+    expect(impact.find((x) => x.model === "two")).toMatchObject({ paid: 1, exclusive: 0, settled: 1 });
+    const early = await modelImpact(db, since, new Date(+since + 86400000));
+    expect(early.find((x) => x.provider === provider)).toMatchObject({ paid: 1, exclusive: 1 });
     const inside = await usagePerformance(db, { ...filter, source: "internal" });
     expect(inside.rows.find((x) => x.current)).toMatchObject({ users: 0, internal: 1000, plan: 0, fee: 0 });
+    const params = await getFinanceParams(db);
+    await setFinanceParams(db, account, params);
+    expect((await financeVersions(db))[0]).toMatchObject({ source: "manual", fxRatePercent: params.fxRatePercent, fxBase: params.fxBase });
   } finally {
     await close();
   }
