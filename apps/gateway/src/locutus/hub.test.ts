@@ -1,7 +1,7 @@
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { HubError, LocutusHub, type HubDeps, type HubEvent, type LinkSession, type ReceiptRecord } from "./hub";
-import { helloMessage, parseHello, receiptMessage } from "./proto";
+import { helloMessage, parseHello, parseModels, receiptMessage } from "./proto";
 import { HARDHAT0, HARDHAT1, MODEL, testNode } from "./testnode";
 
 type Frame = Record<string, any>;
@@ -435,4 +435,11 @@ it("錯誤代號不當成模型卸載，也不接受引擎異常的派單", asyn
  expect(hub.availableModels(new Set([node.address])).has(MODEL.id)).toBe(true);
  client.say({t:"report",models:[{...MODEL,state:"ready",issue:"toString"}]});
  expect(client.isClosed()).toBe(true);
+});
+
+it("僅保留節點回報的白名單能力，不以保留歷史推定推理輸出", () => {
+  const row = { id: "qwen", formats: ["openai"], sha256: "a".repeat(64), state: "ready", context: 8192, preserveReasoning: true };
+  expect(parseModels([{ ...row, chat_template: "private", reasoning: "true" }], true)).toEqual([row]);
+  const full = { ...row, reasoning: true, tools: true, parallelToolCalls: true, toolChoice: "any", responseFormat: "json_object" };
+  expect(parseModels([full], true)).toEqual([full]);
 });

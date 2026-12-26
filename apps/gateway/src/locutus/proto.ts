@@ -102,7 +102,7 @@ export function parseModels(raw: unknown, report = false): NodeModel[] | string 
         model.issue = o.issue as keyof typeof locutusIssues;
       }
     }
-    for (const key of ["tools", "parallelToolCalls", "reasoning", "vision"] as const) {
+    for (const key of ["tools", "parallelToolCalls", "reasoning", "preserveReasoning", "vision"] as const) {
       if (typeof o[key] === "boolean") model[key] = o[key];
     }
     if (o.toolChoice === "any" || o.toolChoice === "required" || o.toolChoice === "auto") model.toolChoice = o.toolChoice;

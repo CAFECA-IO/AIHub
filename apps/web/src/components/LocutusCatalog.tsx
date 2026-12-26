@@ -2,7 +2,7 @@ import { locutusDiagnostics, locutusReady } from "@aihub/providers";
 import Link from "next/link";
 import { liveSupply, type LiveSupply } from "@/server/locutus";
 import { fmtTime } from "@/server/cluster";
-import { CopyModel, LiveRefresh } from "./LocutusPanel";
+import { CopyModel, LiveRefresh, NodeVersion } from "./LocutusPanel";
 import { Chip, num } from "./ui";
 
 type Group = LiveSupply["supply"][number];
@@ -119,18 +119,22 @@ export async function LocutusCatalog({ enabled, history }: { enabled: boolean; h
                         ["圖片輸入", value(m.vision)],
                         ["工具呼叫", value(m.tools)],
                         ["平行工具", value(m.parallelToolCalls)],
-                        ["工具選擇", value(m.toolChoice)],
-                        ["結構化輸出", value(m.responseFormat)],
+                        ["工具選擇", m.toolChoice === "any" ? "自動、強制或指定工具" : m.toolChoice === "required" ? "自動或強制" : m.toolChoice === "auto" ? "僅自動" : "未回報"],
+                        ["結構化輸出", m.responseFormat === "json_schema" ? "JSON 物件與 Schema 驗證" : m.responseFormat === "json_object" ? "僅 JSON 物件" : value(m.responseFormat)],
                         ["推理輸出", value(m.reasoning)],
-                        ["節點版本", live.agent ?? "未回報"],
+                        ["保留推理歷史", value(m.preserveReasoning)],
                       ].map(([k, v]) => (
                         <div key={k} className="flex flex-wrap justify-between gap-1">
                           <dt className="text-mut">{k}</dt>
                           <dd>{v}</dd>
                         </div>
                       ))}
+                      <div className="flex flex-wrap justify-between gap-1">
+                        <dt className="text-mut">節點版本</dt>
+                        <dd><NodeVersion agent={live.agent} /></dd>
+                      </div>
                     </dl>
-                    <code className="select-all text-xs text-mut">SHA-256 · {m.sha256 || "未回報"}</code>
+                    <code className="select-all text-xs text-mut">模型 SHA-256 · {m.sha256 || "未回報"}</code>
                   </section>
                 );
               })}

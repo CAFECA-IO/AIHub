@@ -7,6 +7,20 @@ import { useConfirm } from "./ConfirmDialog";
 import { short } from "./admin";
 import { num } from "./ui";
 
+export function NodeVersion({ agent }: { agent?: string | null }) {
+  const build = agent?.match(/^(locutusd\/[\w.+-]+) ([\w.-]{1,36})@([a-f0-9]{40})$/i);
+  if (!build) return <span className="break-all">{agent || "未回報"}</span>;
+  const [, daemon, tag, revision] = build;
+  return (
+    <span className="break-words">
+      {daemon} · 映像 <code>{tag}</code> ·{" "}
+      <a className="text-acc underline" href={`https://github.com/CAFECA-IO/Borg/commit/${revision}`} title={revision} target="_blank" rel="noreferrer">
+        {revision!.slice(0, 12)}
+      </a>
+    </span>
+  );
+}
+
 export interface LocutusNodeView {
   address: string;
   models: { id: string; status: string; test: boolean; engine: string; load: string; mismatch: boolean }[];
@@ -235,7 +249,7 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summa
                 <code className="select-all">{n.address}</code>
               </details>
               <span>
-                {n.agent ?? "版本未知"} · {n.online ? "連線起 " : "最後連線 "}
+                <NodeVersion agent={n.agent} /> · {n.online ? "連線起 " : "最後連線 "}
                 {(n.online ? n.linkedSince : n.lastSeenAt) ?? "—"}
               </span>
             </div>

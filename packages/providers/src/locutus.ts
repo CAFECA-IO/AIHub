@@ -5,6 +5,8 @@ export interface LocutusReport extends Partial<ModelCapabilities> {
   sha256: string;
   formats: string[];
   vision?: boolean;
+  /** Info: (20261226 - Luphia) 模板可保留前輪推理內容，與產生新推理內容分開判定。 */
+  preserveReasoning?: boolean;
   context: number | null;
   maxOutputTokens?: number;
   engine?: "healthy" | "unhealthy";

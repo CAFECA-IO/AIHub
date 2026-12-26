@@ -22,3 +22,9 @@ it("分開呈現引擎、識別失敗與卸載，逾時撤回健康狀態", () =
   expect(locutusDiagnostics({ ...mismatch, state: "expired" })).toEqual({ engine: "回報逾時", load: "未知" });
   for (const m of [mismatch, { ...model, engine: "unhealthy" as const, state: "ready" as const }]) expect(locutusSupply([{ ...a, models: [m] }], true)[0]?.allowed).toEqual([]);
 });
+
+it("Strata 與舊節點共存時只公布共同支援的能力", () => {
+  const current = { ...a, models: [{ ...model, parallelToolCalls: true, toolChoice: "any", reasoning: true, responseFormat: "json_object" } as const] };
+  expect(locutusSupply([current], true)[0]?.capabilities).toEqual({ tools: true, parallelToolCalls: true, toolChoice: "any", reasoning: true, responseFormat: "json_object" });
+  expect(locutusSupply([current, b], true)[0]?.capabilities).toMatchObject({ parallelToolCalls: false, reasoning: false, responseFormat: "none" });
+});
