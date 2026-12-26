@@ -1,0 +1,1 @@
+ALTER TABLE "auth_nonces" ADD COLUMN "qr_result" jsonb;

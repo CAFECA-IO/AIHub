@@ -55,6 +55,7 @@ Monorepo 結構（pnpm workspace）。工具版本對齊 `CAFECA-IO/cafeca`：No
 
 1. 後端產生一次性 nonce（綁定瀏覽器 session、5 分鐘有效、用過即作廢）。
 2. 前端以 `cafeca-connect.js` 開啟錢包。桌機用 popup，行動裝置用 redirect，跨裝置用 QR code（post 模式）。
+   - 跨裝置 QR（2026-12-26 實作）：首頁「用手機掃描登入」以 `authLink({ mode: "post", responseUri: "/api/auth/qr" })` 產生連結並畫成 QR code（`uqr`，白底、ECC L）。手機上的錢包以 no-cors 把回應 POST 到 `/api/auth/qr`（沒有 cookie、不做同源檢查），後端驗證後把結果寫在 `auth_nonces.qr_result`（migration `0022_auth_nonce_qr`），不在這裡建立 session。電腦頁面每 1.5 秒輪詢 `/api/auth/qr/status`（同源、需持有 nonce cookie），有結果時以 DELETE … RETURNING 取走並建立 session，所以結果只會落在顯示 QR code 的那個瀏覽器。拒絕、驗證失敗、逾時都會顯示在電腦畫面上並可重新產生。
 3. 使用者以 Passkey 簽署 EIP-712 `SignIn` 訊息，內容綁定 AIHub 的網域與 nonce。
 4. 後端以 `cafeca-verify.ts`（僅依賴 viem）檢查網域、nonce、chainId、到期時間，再以公開 RPC 呼叫 `account.isValidSignature`，回傳 `0x1626ba7e` 即通過，建立 AIHub 自己的 session。
 

@@ -49,7 +49,16 @@ export const sessions = pgTable(
 export const authNonces = pgTable("auth_nonces", {
   nonce: text("nonce").primaryKey(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  /**
+   * Info: (20261226 - Luphia) 跨裝置 QR 登入：手機上的錢包把簽章送到 /api/auth/qr，驗證後的結果先存在這裡，
+   * 等持有這個 nonce cookie 的電腦瀏覽器來取走並建立 session。null 表示還在等手機。
+   */
+  qrResult: jsonb("qr_result").$type<QrSignInResult>(),
 });
+
+export type QrSignInResult =
+  | { ok: true; account: string; handle: string | null; recoveryPending: boolean }
+  | { ok: false; code: string; message: string };
 
 /**
  * Info: (20261219 - Luphia) 代理以自己的金鑰登入（SIWE）時已使用過的 nonce，防止同一則簽好的訊息被重送。

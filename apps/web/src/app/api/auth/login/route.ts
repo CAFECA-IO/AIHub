@@ -1,14 +1,13 @@
-import { SignInError, type SignInResponse } from "@aihub/auth";
+import type { SignInResponse } from "@aihub/auth";
 import { schema } from "@aihub/db";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { cookies } from "next/headers";
-import { cafeca } from "@/server/cafeca";
 import { db } from "@/server/db";
-import { publicOrigin } from "@/server/env";
 import { jsonError, requireSameOrigin } from "@/server/http";
-import { NONCE_COOKIE, createSession } from "@/server/session";
+import { NONCE_COOKIE } from "@/server/session";
+import { startSession, verifySignIn } from "@/server/signin";
 
-const { authNonces, users } = schema;
+const { authNonces } = schema;
 
 export async function POST(req: Request) {
   const bad = requireSameOrigin(req);
@@ -32,22 +31,10 @@ export async function POST(req: Request) {
     return jsonError(400, "invalid_response", "登入回應格式錯誤");
   }
 
-  let verified;
-  try {
-    verified = await cafeca().verify(body, { domain: publicOrigin(), nonce });
-  } catch (e) {
-    if (e instanceof SignInError) return jsonError(401, e.code, e.message);
-    console.error("cafeca verify failed", e);
-    return jsonError(502, "cafeca_unavailable", "暫時無法連線到 CAFECA 驗證登入，請稍後再試");
-  }
+  const v = await verifySignIn(body, nonce);
+  if (!v.ok) return jsonError(v.status, v.code, v.message);
 
-  const [user] = await db()
-    .insert(users)
-    .values({ account: verified.account, handle: verified.handle, lastLoginAt: sql`now()` })
-    .onConflictDoUpdate({ target: users.account, set: { handle: verified.handle, lastLoginAt: sql`now()` } })
-    .returning({ account: users.account, handle: users.handle, disabledAt: users.disabledAt });
-  if (!user || user.disabledAt) return jsonError(403, "account_disabled", "這個帳號已被停用");
-
-  await createSession(user.account, verified.recoveryPending);
-  return Response.json({ account: user.account, handle: user.handle, recoveryPending: verified.recoveryPending });
+  const user = await startSession(v.verified);
+  if (!user) return jsonError(403, "account_disabled", "這個帳號已被停用");
+  return Response.json(user);
 }
