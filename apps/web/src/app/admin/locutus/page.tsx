@@ -52,7 +52,7 @@ export default async function AdminLocutus() {
                   .map((g) => {
                     const report = g.sources.find((x) => x.node.address === n.address)!.model;
                     const status = sourceStatus(g, n.address, Boolean(provider?.enabled));
-                    return { id: "locutus/" + g.id, status, test: g.test, ...locutusDiagnostics(report), mismatch: report.state !== "expired" && report.issue === "id_mismatch" };
+                    return { id: "locutus/" + g.id, status, starting: report.state === "loading" && !!report.startup, engineVersion: report.engineVersion, test: g.test, ...locutusDiagnostics(report), mismatch: report.state !== "expired" && report.issue === "id_mismatch" };
                   })
               : [],
             name: n.name,

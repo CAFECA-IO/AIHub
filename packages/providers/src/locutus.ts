@@ -1,10 +1,21 @@
 import type { ModelCapabilities } from "./capabilities";
 
+/** Info: (20261226 - Luphia) 啟動階段只用於顯示，不可視為就緒。 */
+export const locutusStages = {
+  weights_download: "下載模型權重",
+  weights_verify: "校驗模型權重",
+  engine_check: "檢查引擎",
+  engine_download: "下載引擎",
+  model_loading: "載入模型",
+} as const;
+
 export interface LocutusReport extends Partial<ModelCapabilities> {
   id: string;
   sha256: string;
   formats: string[];
   vision?: boolean;
+  startup?: keyof typeof locutusStages;
+  engineVersion?: string;
   /** Info: (20261226 - Luphia) 模板可保留前輪推理內容，與產生新推理內容分開判定。 */
   preserveReasoning?: boolean;
   context: number | null;
@@ -26,6 +37,7 @@ export const locutusIssues = {
 /** Info: (20261220 - Luphia) 舊版沒有獨立引擎狀態。失效後不沿用最後一次健康結果。 */
 export function locutusDiagnostics(m: LocutusReport) {
   const stale = m.state === "expired";
+  if (m.state === "loading" && m.startup && !m.issue) return { engine: "啟動中", load: locutusStages[m.startup] };
   const engine = stale ? "回報逾時" : m.engine === "healthy" ? "正常" : m.engine === "unhealthy" ? "異常" : "未回報";
   const load = stale
     ? "未知"
@@ -46,7 +58,7 @@ export function locutusDiagnostics(m: LocutusReport) {
 }
 
 export function locutusReady(m: LocutusReport) {
-  return !m.issue && m.engine !== "unhealthy" && (!m.state || m.state === "ready");
+  return !m.startup && !m.issue && m.engine !== "unhealthy" && (!m.state || m.state === "ready");
 }
 
 interface Source {

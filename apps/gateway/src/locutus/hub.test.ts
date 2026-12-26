@@ -391,6 +391,10 @@ it("定期回報須就緒且未過期，卸載即移除", async () => {
   client.say({ ...(await node.hello(client.sent[0] as { hub: string; nonce: string })), reports: true });
   await client.frame("welcome");
   expect(hub.availableModels(enabled).size).toBe(0);
+  client.say({ t: "report", models: [{ ...MODEL, state: "loading", startup: "weights_verify" }] });
+  expect(hub.recentEvents()[0]?.message).toContain("校驗模型權重");
+  expect(hub.availableModels(enabled).size).toBe(0);
+  await expect(hub.dispatch({ model: MODEL.id, path: "chat/completions", body: BODY })).rejects.toMatchObject({ reason: "no_node" });
   for (const state of ["loading", "unhealthy", "unloaded", "ready"]) {
     client.say({ t: "report", models: [{ ...MODEL, state, tools: true, maxOutputTokens: 4096 }] });
     expect(hub.availableModels(enabled).size).toBe(state === "ready" ? 1 : 0);
@@ -442,4 +446,11 @@ it("僅保留節點回報的白名單能力，不以保留歷史推定推理輸�
   expect(parseModels([{ ...row, chat_template: "private", reasoning: "true" }], true)).toEqual([row]);
   const full = { ...row, reasoning: true, tools: true, parallelToolCalls: true, toolChoice: "any", responseFormat: "json_object" };
   expect(parseModels([full], true)).toEqual([full]);
+});
+
+it("啟動回報僅接受載入中的已知階段與數字版本", () => {
+  const row = { ...MODEL, state: "loading", startup: "engine_check", engineVersion: "0.1.94" };
+  expect(parseModels([row], true)).toMatchObject([{ startup: "engine_check", engineVersion: "0.1.94" }]);
+  expect(parseModels([{ ...row, state: "ready" }], true)).toBe("invalid startup phase");
+  expect(parseModels([{ ...row, startup: "toString" }], true)).toBe("invalid startup phase");
 });

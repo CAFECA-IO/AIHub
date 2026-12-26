@@ -887,6 +887,8 @@ Borg 在 2026-12-15 決定測試網的 drone 改用 AIHub 推論、不自架 Loc
 - 只有已授權、符合 OpenAI 格式、雜湊有效且可接單的正式模型會出現在內部金鑰的 `/v1/models`，不列入公開清單。保留 mock、test、fake 及其以分隔符號延伸的代號供測試。費用固定為 0。以 `/v1/chat/completions` 呼叫。
 - 同名模型選取最早連線且就緒的版本，雜湊不同時隔離，其餘取共同能力與保守上限。提交前再查授權、版本及容量。未回報的能力不保證支援。後臺每 8 秒更新，節點事件只保留本次閘道啟動後最近 20 筆。
 
+**l008 啟動回報**。連線成功後以 `state=loading` 搭配 `startup` 呈現權重下載、校驗、引擎檢查、引擎下載或模型載入。載入中仍拒絕派送。回報過期時隱藏舊進度。已就緒的模型可回報已驗證的 `engineVersion`。保留舊節點相容性。內部目錄只在所有同版就緒來源皆回報 `json_schema` 時列出 `structured_outputs`。
+
 ### 18.7 Borg 的回覆與 Caloud 的確認（2026-12-17）
 
 Borg 的回覆全文：`docs/reference/REF-borg-locutus-reply-2026-12-17.md`。映像 `ghcr.io/cafeca-io/borg-locutus:l001`（Strata `0.2.33-cuda13` 為基底），`mock` 預設檔在 Docker 裡跑過，`qwen4-35b-a3b` 還沒有在 GPU 上執行過。

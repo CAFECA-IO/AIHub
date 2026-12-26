@@ -2,7 +2,7 @@
  * Info: (20261219 - Luphia) Locutus 平台連線 `borg-locutus-link/1` 的訊框與簽章文字（Borg `docs/spec/locutus-platform-link.md`）。
  * 節點端的實作在 Borg 的 `crates/borg-locutus/src/link.rs`；這裡的文字格式必須與它逐字相同。
  */
-import { locutusIssues, type LocutusReport } from "@aihub/providers";
+import { locutusIssues, locutusStages, type LocutusReport } from "@aihub/providers";
 import { createHash } from "node:crypto";
 
 export const LINK_DOMAIN = "borg-locutus-link/1";
@@ -93,6 +93,11 @@ export function parseModels(raw: unknown, report = false): NodeModel[] | string 
     if (report || o.state !== undefined) {
       if (o.state !== "ready" && o.state !== "loading" && o.state !== "unhealthy" && o.state !== "unloaded") return "invalid model state";
       model.state = o.state;
+      if (o.startup !== undefined) {
+        if (o.state !== "loading" || typeof o.startup !== "string" || !Object.hasOwn(locutusStages, o.startup)) return "invalid startup phase";
+        model.startup = o.startup as keyof typeof locutusStages;
+      }
+      if (typeof o.engineVersion === "string" && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(o.engineVersion)) model.engineVersion = o.engineVersion;
       if (o.engine !== undefined) {
         if (o.engine !== "healthy" && o.engine !== "unhealthy") return "invalid engine state";
         model.engine = o.engine;

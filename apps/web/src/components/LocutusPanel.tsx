@@ -23,7 +23,7 @@ export function NodeVersion({ agent }: { agent?: string | null }) {
 
 export interface LocutusNodeView {
   address: string;
-  models: { id: string; status: string; test: boolean; engine: string; load: string; mismatch: boolean }[];
+  models: { id: string; status: string; test: boolean; engine: string; engineVersion?: string; starting?: boolean; load: string; mismatch: boolean }[];
   reported: string;
   name: string;
   enabled: boolean;
@@ -231,13 +231,14 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summa
       {nodes.map((n) => {
         const active = Math.min(n.inFlight ?? 0, n.slots ?? 0);
         const queued = (n.inFlight ?? 0) - active;
-        const status = !n.enabled ? "已停用" : n.online === null ? "連線不明" : n.online ? "已連線" : n.lastSeenAt ? "離線" : "等待連線";
+        const starting = n.models.length > 0 && n.models.every((m) => m.starting);
+        const status = !n.enabled ? "已停用" : n.online === null ? "連線不明" : n.online ? (starting ? "已連線 · 啟動中" : "已連線") : n.lastSeenAt ? "離線" : "等待連線";
         return (
           <article key={n.address} className="card grid min-w-0 gap-3 p-4 [overflow-wrap:anywhere] sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex flex-wrap items-center gap-2 font-semibold">
                 {n.name}
-                <span className={`chip ${n.online ? "chip-ok" : !n.enabled ? "chip-mute" : "chip-warn"}`}>{status}</span>
+                <span className={`chip ${n.online && !starting ? "chip-ok" : !n.enabled ? "chip-mute" : "chip-warn"}`}>{status}</span>
               </h3>
               <button type="button" className={`btn btn-sm btn-ghost ${n.enabled ? "text-bad" : ""}`} disabled={busy} onClick={() => void toggleNode(n, !n.enabled)}>
                 {n.enabled ? "停用節點" : "恢復授權"}
@@ -291,7 +292,7 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summa
                       </div>
                       <dl className="grid gap-2 rounded-lg bg-accb/50 p-3 sm:grid-cols-3">
                         {[
-                          ["引擎健康", m.engine],
+                          ["引擎健康", m.engineVersion ? m.engine + " · v" + m.engineVersion : m.engine],
                           ["模型載入", m.load],
                           ["派送狀態", dispatch],
                         ].map(([key, v]) => (

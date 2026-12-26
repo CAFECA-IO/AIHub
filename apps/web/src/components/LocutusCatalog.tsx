@@ -112,6 +112,7 @@ export async function LocutusCatalog({ enabled, history }: { enabled: boolean; h
                     <dl className="grid gap-x-6 gap-y-2 lg:grid-cols-2">
                       {[
                         ["引擎健康", locutusDiagnostics(m).engine],
+                        ["引擎版本", m.engineVersion ?? "未回報"],
                         ["模型載入", locutusDiagnostics(m).load],
                         ["支援協定", m.formats.join(" · ")],
                         ["上下文", tokens(m.context)],

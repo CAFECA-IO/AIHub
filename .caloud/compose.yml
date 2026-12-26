@@ -65,10 +65,10 @@ services:
 
   # Info: (20261219 - Luphia) Locutus 節點：Borg 的 locutusd 加推論後端。它主動連到 gateway 的集線器（/locutus/link），不對外、不開任何 port。
   # Info: (20261219 - Luphia) 第一次啟動在 volume 產生節點金鑰，log 有一行「locutus: node 0x…」，把這個地址登錄到後臺的「Locutus 節點」。
-  # Info: (20261219 - Luphia) 目前是 mock 預設檔：映像內的假後端，不需要 GPU、不下載權重，用來確認連線、登錄、派單與收據。
+  # Info: (20261226 - Luphia) Qwen4 Ultra 使用 GPU。就緒以節點健康、模型已載入及可接單為準。
   locutus:
     # Info: (20261219 - Luphia) l002 起映像的健康檢查是存活檢查：下載權重與載入模型期間也算健康，部署不會等到逾時；
-    # Info: (20261219 - Luphia) 是否就緒看 log 的「locutus: backend ready」與後臺「Locutus 節點」的連線狀態。
+    # Info: (20261226 - Luphia) l008 起可在載入完成前連線回報進度，啟動中的節點不接單。
     image: ghcr.io/cafeca-io/borg-locutus:l007
     environment:
       LOCUTUS_HUB: ws://gateway:8080/locutus/link
