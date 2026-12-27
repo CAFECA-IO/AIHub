@@ -113,6 +113,10 @@ export function mapUpstreamError(status: number, body: unknown): { status: Conte
   if (status === 404) return { status: 502, type: "upstream_error", code: "upstream_model_not_found", message: `The upstream provider could not find this model: ${message.slice(0, 300)}` };
   if (status === 429) return { status: 429, type: "rate_limit_error", code: upstreamType, message: "The upstream provider is rate limiting requests. Please retry shortly." };
   if (status === 529 || status === 503) return { status: 503, type: "overloaded_error", code: upstreamType, message: "The upstream provider is overloaded. Please retry shortly." };
+  // Info: (20261227 - Luphia) 僅回傳固定指引，避免洩漏上游回傳的生成內容。
+  if (status >= 500 && (upstreamType === "structured_output_failed" || e?.code === "structured_output_failed")) {
+    return { status: 502, type: "upstream_error", code: "structured_output_failed", message: "The generated output failed JSON Schema validation. Check response_format.json_schema for conflicting constraints, required properties and allowed values." };
+  }
   return { status: 502, type: "upstream_error", code: upstreamType, message: "The upstream provider returned an error." };
 }
 

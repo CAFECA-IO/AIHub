@@ -30,7 +30,7 @@ it("Strata 與舊節點共存時只公布共同支援的能力", () => {
 });
 
 it("啟動期間不公開或派送，逾時不再顯示啟動階段", () => {
-  for (const startup of ["weights_download", "weights_verify", "engine_check", "engine_download", "model_loading"] as const) {
+  for (const startup of ["weights_download", "weights_verify", "engine_check", "engine_download", "model_prepare", "model_loading"] as const) {
     const report = { ...model, state: "loading" as const, startup };
     expect(locutusDiagnostics(report).engine).toBe("啟動中");
     expect(locutusSupply([{ ...a, models: [report] }], true)[0]?.allowed).toEqual([]);

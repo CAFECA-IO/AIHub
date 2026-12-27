@@ -27,6 +27,13 @@ services:
       context: .
       target: web
     expose: ["3000"]
+    # Info: (20261227 - Luphia) 新入口必須能透過 gateway 完成就緒檢查，才可交接正式流量。
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/readyz',{signal:AbortSignal.timeout(3000)}).then(async r=>process.exit(r.ok && (await r.json()).status==='ready'?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 15s
     environment:
       GATEWAY_URL: http://gateway:8080
       DATABASE_URL: postgres://aihub:${CALOUD_DB_PASSWORD}@postgres:5432/aihub
@@ -93,6 +100,8 @@ services:
           devices:
             - capabilities: [gpu]
     x-caloud:
+      # Info: (20261227 - Luphia) 驗證不啟動第二份推論服務，正式環境只交接單一節點。
+      gpu_singleton: true
       gpu_memory: 40g       # 注入 CALOUD_GPU_MEMORY_MB=40960
 
   postgres:

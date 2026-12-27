@@ -312,6 +312,15 @@ describe("上游錯誤的對應", () => {
     expect(mapUpstreamError(429, { error: { type: "insufficient_quota", code: "insufficient_quota", message: "You exceeded your current quota" } })).toMatchObject({ status: 503, code: "upstream_quota_exhausted" });
     expect(mapUpstreamError(429, { error: { type: "rate_limit_exceeded", message: "slow down" } })).toMatchObject({ status: 429, type: "rate_limit_error" });
   });
+  it("Schema 驗證失敗保留錯誤碼與排查指引，不外洩生成內容", async () => {
+    const { mapUpstreamError } = await import("./chat");
+    for (const field of ["type", "code"]) {
+      const m = mapUpstreamError(502, { error: { [field]: "structured_output_failed", message: "private output" } });
+      expect(m).toMatchObject({ status: 502, code: "structured_output_failed" });
+      expect(m.message).toContain("response_format.json_schema");
+      expect(m.message).not.toContain("private output");
+    }
+  });
   it("上游 404 附上原文", async () => {
     const { mapUpstreamError } = await import("./chat");
     const m = mapUpstreamError(404, { error: { message: "models/gemini-x is not found" } });

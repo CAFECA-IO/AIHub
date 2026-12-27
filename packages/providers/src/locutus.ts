@@ -6,6 +6,7 @@ export const locutusStages = {
   weights_verify: "校驗模型權重",
   engine_check: "檢查引擎",
   engine_download: "下載引擎",
+  model_prepare: "準備模型檔案",
   model_loading: "載入模型",
 } as const;
 
