@@ -1,7 +1,7 @@
 import { newApiKey } from "@aihub/auth";
 import { tier } from "@aihub/billing";
 import type { BeginRequest, FinishRequest, ModelRow, ProviderRow } from "@aihub/db";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp, type ApiKeyInfo } from "./app";
 import { createCatalog, staticCatalog, type ResolvedModel } from "./catalog";
 import type { KnowledgeEntry } from "./knowledge";
@@ -251,6 +251,82 @@ describe("createCatalog", () => {
       onError: () => {},
     });
 
+  it("隔離同時阻擋清單與直接派送，定期重測只處理已開放模型", async () => {
+    const p = providers[1]!, m = models[1]!;
+    const { revisionOf } = await import("@aihub/db");
+    const state = { target: m.id, revision: revisionOf(p, m), failures: 3, isolated: true, reason: "503", latencyMs: 110, checkedAt: new Date(0), successAt: null, leaseUntil: null };
+    let now = 299999;
+    const catalog = createCatalog({
+      now: () => now, decrypt: () => "test", claim: async () => true,
+      load: async () => ({ providers: [p], models: [m, models[2]!], health: [state] }),
+      observe: async (_, __, result) => {
+        state.isolated = Boolean(result.reason);
+        return true;
+      },
+    });
+    const send = vi.fn(async () => Response.json(COMPLETION));
+    vi.stubGlobal("fetch", send);
+    try {
+      expect(await catalog.list(true)).toEqual([]);
+      expect(await catalog.resolve(m.id)).toBeNull();
+      await catalog.scan();
+      expect(send).not.toHaveBeenCalled();
+      now++;
+      await catalog.scan();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect((await catalog.resolve(m.id))?.model.id).toBe(m.id);
+      expect((await catalog.list()).map(v => v.id)).toEqual([m.id]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("供應商復原時輪替驗證模型，不因第一個模型持續故障而封鎖其他模型", async () => {
+    const p = providers[1]!, first = models[1]!, second = mrow("openai/gpt-b", p.id);
+    const { revisionOf } = await import("@aihub/db");
+    const auth = { target: p.id, revision: revisionOf(p), failures: 1, isolated: true, reason: "401", checkedAt: new Date(0), successAt: null, leaseUntil: null, latencyMs: 10 };
+    const health = [auth];
+    const catalog = createCatalog({
+      decrypt: () => "test", claim: async () => true,
+      load: async () => ({ providers: [p], models: [first, second], health }),
+      observe: async (_, m, result) => {
+        if (result.reason) health.push({ ...auth, target: m.id, revision: revisionOf(p, m), reason: result.reason, checkedAt: new Date(), isolated: false });
+        else auth.isolated = false;
+        return true;
+      },
+    });
+    const send = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 503 })).mockResolvedValueOnce(Response.json(COMPLETION));
+    vi.stubGlobal("fetch", send);
+    try {
+      await catalog.scan();
+      expect(await catalog.list()).toEqual([]);
+      await catalog.scan();
+      expect(send.mock.calls.map(args => JSON.parse(args[1].body).model)).toEqual(["gpt-a", "gpt-b"]);
+      expect(await catalog.list()).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["/v1/messages", "/v1/messages/count_tokens", "/v1/chat/completions"])("供應商認證失敗同時隱藏所有模型與別名 %s", async path => {
+    const p = providers[0]!;
+    const { revisionOf } = await import("@aihub/db");
+    let isolated = false;
+    const catalog = createCatalog({
+      load: async () => ({ providers: [p], models: [models[0]!, mrow("anthropic/claude-y", p.id)],
+        health: [{ target: p.id, revision: revisionOf(p), isolated, reason: null, checkedAt: null, successAt: null, leaseUntil: null, failures: 0, latencyMs: null }] }),
+      env: { anthropic: { apiKey: "test" } }, decrypt: () => "test",
+      observe: async (_, __, result) => isolated = result.providerAuth,
+    });
+    const h = harness({ catalog, upstream: () => Response.json({ error: { type: "authentication_error" } }, { status: 401 }) });
+    expect(await catalog.list()).toHaveLength(2);
+    await h.post(ask({ model: "anthropic/claude-x" }), path);
+    expect(h.calls).toHaveLength(1);
+    expect(await catalog.list()).toEqual([]);
+    expect(await catalog.list(true)).toEqual([]);
+    expect(await catalog.resolve("claude-y", { anthropicAlias: true })).toBeNull();
+  });
+
   it("上游明確拒絕 Argon 後公開及內部清單同步移除，並保留其他 Gemini 模型", async () => {
     const id = "google/gemini-4-argon";
     const disabled: string[] = [];
@@ -323,6 +399,15 @@ describe("OpenAI 的模型帶工具：改走 Responses API", () => {
     ],
     usage: { input_tokens: 1000, input_tokens_details: { cached_tokens: 400 }, output_tokens: 500 },
   };
+
+  it("Responses 也回報上游模型不存在", async () => {
+    const checkAvailability = vi.fn(async () => {});
+    const error = { error: { code: "model_not_found" } };
+    const h = harness({ entry: { ...GPT, checkAvailability }, upstream: () => Response.json(error, { status: 404 }) });
+    await h.post(ask({ tools }));
+    expect(h.calls[0]?.url).toContain("/responses");
+    expect(checkAvailability).toHaveBeenCalledWith(404, error, expect.any(Number));
+  });
 
   it("非串流：送到 /responses，回應轉成 Chat Completions，依用量結算", async () => {
     const h = harness({ upstream: () => Response.json(RESULT) });

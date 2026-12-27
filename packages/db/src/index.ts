@@ -43,3 +43,4 @@ export * from "./knowledge";
 export * from "./agents";
 export * from "./locutus";
 export * from "./performance";
+export * from "./health";

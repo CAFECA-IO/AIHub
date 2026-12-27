@@ -20,7 +20,7 @@ import {
   finishRequest,
   getBalanceMicro,
   internalMonthSpentMicro,
-  loadCatalog,
+  loadCatalog, loadHealth, claimProbe, observeHealth,
   disableUnavailableModel,
   reconcileOrphanRequests,
   runMigrations,
@@ -53,7 +53,9 @@ const { db, ping, close } = createDb(databaseUrl);
 
 // Info: (20261219 - Luphia) 上游金鑰：後臺設定的存在資料庫（以 AIHUB_SECRET_KEY 加密）；Anthropic 另可沿用環境變數 ANTHROPIC_API_KEY
 const catalog = createCatalog({
-  load: () => loadCatalog(db),
+  load: async () => ({ ...await loadCatalog(db), health: await loadHealth(db) }),
+  observe: (p, m, result) => observeHealth(db, p, m, result),
+  claim: (p, m, target, revision, checkedAt) => claimProbe(db, p, m, target, revision, checkedAt),
   disableUnavailable: (m, p) => disableUnavailableModel(db, m, p),
   live: currentSupply,
   decrypt: (cipher, providerId) => decryptSecret(cipher, parseSecretKey(process.env.AIHUB_SECRET_KEY), providerId),
@@ -196,6 +198,21 @@ const plans = () =>
   runPlanJobs(db)
     .then((r) => (r.renewed || r.pastDue || r.lapsed || r.purged) && console.log(JSON.stringify({ event: "plan_jobs", ...r })))
     .catch((e) => console.error("plan jobs failed", e));
+let scanning = false;
+const scan = async () => {
+  if (scanning || process.env.AIHUB_HEALTH_PROBES === "off") return;
+  scanning = true;
+  try {
+    await catalog.scan();
+  } catch {
+    console.error("catalog health scan failed");
+  } finally {
+    scanning = false;
+  }
+};
+const healthTimer = setInterval(scan, 60_000);
+healthTimer.unref();
+void scan();
 void reconcile();
 void expire();
 void plans();
@@ -212,6 +229,7 @@ console.log(`locutus hub "${process.env.LOCUTUS_HUB_NAME || publicOrigin.hostnam
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
+    clearInterval(healthTimer);
     closeLocutusLink();
     server.close(() => void close().finally(() => process.exit(0)));
   });

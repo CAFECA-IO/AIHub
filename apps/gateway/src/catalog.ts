@@ -1,13 +1,14 @@
 import { tier } from "@aihub/billing";
 import type { locutusSupply } from "@aihub/providers";
-import type { ModelRow, ProviderRow } from "@aihub/db";
+import { classifyHealth, probeModel } from "./health";
+import { healthLookup, revisionOf, type Health, type Observation, type ModelRow, type ProviderRow } from "@aihub/db";
 import { MODELS, toCapabilities, toPriceTiers, type ModelInfo } from "@aihub/providers";
 
 /** Info: (20261219 - Luphia) 一個可呼叫的模型與它的上游設定 */
 export interface ResolvedModel {
   model: ModelInfo;
   revision?: string;
-  checkAvailability?: (status: number, body: unknown) => Promise<void>;
+  checkAvailability?: (status: number, body: unknown, latencyMs?: number, probe?: boolean) => Promise<void>;
   /** Info: (20261219 - Luphia) 上游協定；locutus 是經集線器派給 Locutus 節點的 OpenAI 相容格式（沒有網址與金鑰） */
   kind: "anthropic" | "openai" | "locutus";
   /** Info: (20261219 - Luphia) 只有內部服務金鑰可以呼叫，不列在公開清單（Locutus 節點的模型） */
@@ -38,6 +39,7 @@ function listedModels(entries: ResolvedModel[], available?: ReadonlySet<string>)
 interface Snapshot {
   at: number;
   entries: ResolvedModel[];
+  pending: Array<{ p: ProviderRow; m: ModelRow; entry: ResolvedModel; health?: Health; providerDown: boolean; lastAttempt: number }>;
 }
 
 const free = tier({ input: "0", output: "0", cacheRead: "0", cacheWrite5m: "0", cacheWrite1h: "0" });
@@ -55,9 +57,11 @@ export function modelUnavailable(status: number, body: unknown, id: string): boo
 }
 
 export interface CatalogOptions {
+  observe?: (p: ProviderRow, m: ModelRow, result: Observation) => Promise<boolean>;
+  claim?: (p: ProviderRow, m: ModelRow, target: string, revision: string, checkedAt: Date | null) => Promise<boolean>;
   disableUnavailable?: (model: ModelRow, provider: ProviderRow) => Promise<boolean>;
   live?: () => Promise<ReturnType<typeof locutusSupply>>;
-  load: () => Promise<{ providers: ProviderRow[]; models: ModelRow[] }>;
+  load: () => Promise<{ providers: ProviderRow[]; models: ModelRow[]; health?: Health[] }>;
   /** Info: (20261219 - Luphia) 解開資料庫裡的上游金鑰；失敗時丟出例外 */
   decrypt: (cipher: string, providerId: string) => string;
   /** Info: (20261219 - Luphia) 環境變數提供的金鑰與網址（資料庫沒設定金鑰時使用），以供應商 id 為鍵 */
@@ -69,7 +73,7 @@ export interface CatalogOptions {
 }
 
 /** Info: (20261219 - Luphia) 資料庫的模型目錄，帶短時間快取；讀取失敗時沿用上一份 */
-export function createCatalog(o: CatalogOptions): Catalog {
+export function createCatalog(o: CatalogOptions): Catalog & { scan: () => Promise<void> } {
   const ttl = o.ttlMs ?? 15_000;
   const now = o.now ?? Date.now;
   const onError = o.onError ?? ((m, e) => console.error(m, e));
@@ -77,7 +81,9 @@ export function createCatalog(o: CatalogOptions): Catalog {
   let loading: Promise<Snapshot> | null = null;
 
   const build = async (): Promise<Snapshot> => {
-    const { providers, models } = await o.load();
+    const { providers, models, health = [] } = await o.load();
+    const pending: Snapshot["pending"] = [];
+    const healthOf = healthLookup(health);
     const entries: ResolvedModel[] = [];
     for (const p of providers) {
       if (!p.enabled) continue;
@@ -94,7 +100,7 @@ export function createCatalog(o: CatalogOptions): Catalog {
       for (const m of models) {
         if (m.providerId !== p.id || !m.enabled) continue;
         try {
-          entries.push({
+          const entry: ResolvedModel = {
             model: {
               id: m.id,
               provider: p.id,
@@ -105,10 +111,17 @@ export function createCatalog(o: CatalogOptions): Catalog {
               prices: toPriceTiers(m.prices),
               capabilities: toCapabilities(m.capabilities),
             },
-            checkAvailability: async (status, body) => {
-              if (!o.disableUnavailable || !modelUnavailable(status, body, m.upstreamId)) return;
+            checkAvailability: async (status, body, latency = 0, probe = false) => {
               try {
-                if (await o.disableUnavailable(m, p)) {
+                if (!modelUnavailable(status, body, m.upstreamId)) {
+                  const result = classifyHealth(status, body, latency, probe);
+                  if (result && await o.observe?.(p, m, result)) {
+                    if (loading) await loading;
+                    snap = null;
+                  }
+                  return;
+                }
+                if (await o.disableUnavailable?.(m, p)) {
                   if (loading) await loading;
                   if (snap) snap.entries = snap.entries.filter((entry) => entry.model.id !== m.id);
                 }
@@ -120,13 +133,18 @@ export function createCatalog(o: CatalogOptions): Catalog {
             baseUrl: env?.baseUrl || p.baseUrl,
             apiKey,
             maxTokensParam: p.maxTokensParam,
-          });
+          };
+          const provider = healthOf(p);
+          const model = healthOf(p, m);
+          const providerDown = Boolean(provider?.isolated);
+          if (!providerDown && !model?.isolated) entries.push(entry);
+          if (apiKey) pending.push({ p, m, entry, health: providerDown ? provider : model, providerDown, lastAttempt: model?.checkedAt?.getTime() ?? 0 });
         } catch (e) {
           onError(`model ${m.id} has invalid prices and is unavailable`, e instanceof Error ? e.message : e);
         }
       }
     }
-    return { at: now(), entries };
+    return { at: now(), entries, pending };
   };
 
   const get = async (): Promise<Snapshot> => {
@@ -175,6 +193,20 @@ export function createCatalog(o: CatalogOptions): Catalog {
     }
   };
   return {
+    scan: async () => {
+      if (!o.claim) return;
+      const blocked = new Set<string>();
+      // Info: (20261227 - Luphia) 恢復供應商時優先試最久未檢查的模型，避免單一故障模型阻斷其他模型恢復。
+      const { pending } = await build();
+      for (const { p, m, entry, health, providerDown } of pending.sort((a, b) => a.lastAttempt - b.lastAttempt)) {
+        if (blocked.has(p.id)) continue;
+        const delay = health?.reason ? 5 * 60_000 : 6 * 3600_000;
+        if (health?.checkedAt && now() - health.checkedAt.getTime() < delay) continue;
+        if (providerDown) blocked.add(p.id);
+        if (!await o.claim(p, m, providerDown ? p.id : m.id, revisionOf(p, providerDown ? undefined : m), health?.checkedAt ?? null)) continue;
+        if (await probeModel(entry)) blocked.add(p.id);
+      }
+    },
     list: async (internal) => {
       const snapshot = await get();
       const models = listedModels(snapshot.entries);

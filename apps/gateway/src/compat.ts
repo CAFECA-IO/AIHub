@@ -2,6 +2,7 @@
  * Info: (20261219 - Luphia) OpenAI 相容上游的 /v1/chat/completions：請求原樣轉給上游，回應原樣轉回（只把模型代號換回對外名稱）。
  * 計費流程與 Anthropic 相同：預扣 → 依上游回報的用量結算。
  */
+import { reportCompletion, reportStreamError } from "./health";
 import { computeCostMicro, selectTier, ZERO_USAGE, type Usage } from "@aihub/billing";
 import type { FinishRequest } from "@aihub/db";
 import {
@@ -87,6 +88,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
 
   const settle = async (f: Omit<FinishRequest, "requestId" | "latencyMs">) => {
     const latencyMs = Date.now() - started;
+    await reportCompletion(upstream.checkAvailability, f, latencyMs);
     try {
       await deps.finish({ ...f, requestId, latencyMs });
     } catch (e) {
@@ -127,7 +129,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", model.provider, res.status);
     else if (m.code === "upstream_quota_exhausted" || m.code === "upstream_model_not_found") console.error(`upstream ${m.code}`, model.id, res.status, JSON.stringify(body)?.slice(0, 500));
     await fail(m.code);
-    if (!viaResponses) await upstream.checkAvailability?.(res.status, body);
+    await upstream.checkAvailability?.(res.status, body, Date.now() - started);
     forwardRetryAfter(c, res, m.status);
     return c.json(err(m.message, m.type, m.code), m.status);
   }
@@ -225,6 +227,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
         return;
       }
       const code = rs.error?.type ?? "upstream_stream_interrupted";
+      await reportStreamError(upstream.checkAvailability, code, Date.now() - started, clientGone);
       await settle({ status: "error", ...charge(usage), upstreamId: rs.upstreamId, errorCode: code });
       await send(`data: ${JSON.stringify(err("The upstream provider ended the stream unexpectedly.", "upstream_error", code))}\n\n`);
       return;
@@ -262,6 +265,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     const usage = state.usage ?? estimateCompatUsage(state, t.estimatedInputTokens);
     const code = state.error?.type ?? "upstream_stream_interrupted";
     if (locutus && clientGone) return void (await settle({ status: "aborted", ...charge(usage), upstreamId, errorCode: state.usage ? undefined : "usage_estimated" }));
+    await reportStreamError(upstream.checkAvailability, code, Date.now() - started, clientGone);
     await settle({ status: "error", ...charge(usage), upstreamId, errorCode: code });
     await send(`data: ${JSON.stringify(err("The upstream provider ended the stream unexpectedly.", "upstream_error", code))}\n\n`);
   });

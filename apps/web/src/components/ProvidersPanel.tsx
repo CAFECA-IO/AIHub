@@ -13,7 +13,28 @@ interface Tier {
   cacheWrite5m: string;
   cacheWrite1h: string;
 }
+type Verification = {
+  checked: string; success: string | null; latency: number | null;
+  reason: string | null; failures: number; isolated: boolean;
+};
+
+function HealthLine({ state, provider = false }: { state: Verification | null; provider?: boolean }) {
+  if (!state) return <span className="text-xs text-mut">待驗證</span>;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-mut">
+      <span className={state.isolated ? "text-bad font-semibold" : state.reason ? "text-warn" : "text-ok"}>
+        {state.isolated ? "自動隔離中" : state.reason ? "異常" : provider ? "最近一次認證通過" : "驗證通過"}
+      </span>
+      <span>{state.reason ? "最近驗證" : "最近成功"} {state.checked} · {state.latency} ms</span>
+      {state.reason && <span className="text-bad">{state.reason} · 連續 {state.failures} 次</span>}
+      {state.reason && <span>上次成功 {state.success ?? "尚無紀錄"}</span>}
+      {state.isolated && <span>{provider ? "這家供應商的模型已暫停派送" : "已從清單隱藏"}，重測通過後自動恢復</span>}
+    </div>
+  );
+}
+
 interface ProviderView {
+  health: Verification | null;
   id: string;
   name: string;
   kind: string;
@@ -60,6 +81,7 @@ const capsSummary = (c: Capabilities) =>
     .join(" · ");
 
 interface ModelView {
+  health: Verification | null;
   id: string;
   upstreamId: string;
   name: string;
@@ -185,10 +207,11 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   };
 
   const status = p.keyBroken ? <span className="chip chip-bad">金鑰無法解開</span> : !p.hasKey ? <span className="chip chip-mute">未設定金鑰</span> : null;
-  const open = models.filter(modelOn).length;
+  const routable = (m: ModelView) => providerOn && p.hasKey && !p.health?.isolated && modelOn(m) && !m.health?.isolated;
+  const open = models.filter(routable).length;
   const selected = models.find((m) => m.id === editing);
   const [onlyOpen, setOnlyOpen] = useState(false);
-  const filtered = onlyOpen ? models.filter(modelOn) : models;
+  const filtered = onlyOpen ? models.filter(routable) : models;
   const pageSize = 7;
   const pages = Math.ceil(filtered.length / pageSize);
   const page = Math.min(requestedPage, Math.max(0, pages - 1));
@@ -211,13 +234,19 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
           <h2 className="m-0 flex flex-wrap items-center gap-2 text-[16px] font-[650]">
             {p.name} {status}
           </h2>
+          {providerOn && p.hasKey && (
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <HealthLine provider state={p.health} />
+              <button className="text-xs text-acc hover:underline" type="button" onClick={() => router.refresh()}>更新狀態</button>
+            </div>
+          )}
           <p className="mt-1 text-xs text-mut">
             {p.checkedAt ? (
               <span className={p.checkOk ? "text-ok" : "text-bad"}>
-                上次測試{p.checkOk ? "通過" : "失敗"} · {p.checkedAt}
+                手動連線測試{p.checkOk ? "通過" : "失敗"} · {p.checkedAt}
               </span>
             ) : (
-              "尚未測試連線"
+              "尚未手動測試連線"
             )}
           </p>
         </div>
@@ -339,7 +368,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
             <h3 className="font-semibold">
               模型管理
               <span className="ml-3 text-xs font-normal text-mut">
-                已開放 {open} / {models.length}
+                可派送 {open} / {models.length}
               </span>
             </h3>
             <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
@@ -352,7 +381,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
                   setPage(0);
                 }}
               />
-              僅顯示已開放模型
+              僅顯示可派送模型
             </label>
             <span className="text-xs text-mut">每百萬 Token · USD · 多階價格顯示首階</span>
           </div>
@@ -365,7 +394,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
             </div>
             {shown.map((m) => (
               <div key={m.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-line py-2 lg:grid-cols-[minmax(0,1fr)_75px_75px_110px]">
-                <button className="min-h-10 break-all text-left font-medium text-acc hover:underline" disabled={busy} onClick={() => setEditing(m.id)} aria-label={"編輯 " + m.id}>
+                <button className="min-h-10 min-w-0 break-all text-left font-medium text-acc hover:underline" disabled={busy} onClick={() => setEditing(m.id)} aria-label={"編輯 " + m.id}>
                   {m.name || m.id} ›<span className="block font-mono text-xs text-mut">{m.id}</span>
                 </button>
                 {(["input", "output"] as const).map((k) => (
@@ -377,12 +406,17 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
                 <div className="justify-self-end">
                   <Switch checked={modelOn(m)} label={modelOn(m) ? "開放" : "停用"} ariaLabel={"開放 " + m.id} onChange={(next) => void toggleModel(m, next)} />
                 </div>
+                {modelOn(m) && <div className="col-span-full min-w-0">
+                  {!providerOn || !p.hasKey || p.health?.isolated
+                    ? <span className="text-xs text-mut">供應商不可用，暫停派送</span>
+                    : <HealthLine state={m.health} />}
+                </div>}
                 <span className="col-span-2 text-xs text-mut lg:hidden">
                   {m.prices[0] ? "輸入 " + price(m.prices[0].input) + " · 輸出 " + price(m.prices[0].output) : "尚無價格"}
                 </span>
               </div>
             ))}
-            {!filtered.length && <p className="text-mut">{models.length ? "尚無開放模型，取消篩選可查看全部。" : "尚無模型。"}</p>}
+            {!filtered.length && <p className="text-mut">{models.length ? "尚無可派送模型，取消篩選可查看全部。" : "尚無模型。"}</p>}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditing("new")}>

@@ -2,6 +2,7 @@
  * Info: (20261219 - Luphia) Anthropic 原生端點：POST /v1/messages 與 /v1/messages/count_tokens。
  * 請求與回應原樣直通，計費流程（預扣 → 依上游用量結算）與 /v1/chat/completions 相同。
  */
+import { reportCompletion, reportStreamError } from "./health";
 import { computeCostMicro, promptTokens, selectTier, type Usage } from "@aihub/billing";
 import type { FinishRequest } from "@aihub/db";
 import { anthropicContentFlags, ANTHROPIC_VERSION, BadRequestError, classifyFinish, estimateOutputTokens, mergeUsage, messagesRecord, NativeCollector, newStreamState, prepareNativeRequest, previewOf, sseData, trackNativeStream, webSearchRequests, type ModelInfo } from "@aihub/providers";
@@ -55,7 +56,7 @@ function mapUpstreamError(status: number, body: unknown): { status: ContentfulSt
   return { status: 502, type: "api_error", message: "The upstream provider returned an error." };
 }
 
-type Parsed = { checkAvailability?: (status: number, body: unknown) => Promise<void>; model: ModelInfo; apiKey: string; baseUrl: string; prepared: ReturnType<typeof prepareNativeRequest> };
+type Parsed = { checkAvailability?: (status: number, body: unknown, latencyMs?: number) => Promise<void>; model: ModelInfo; apiKey: string; baseUrl: string; prepared: ReturnType<typeof prepareNativeRequest> };
 
 /** Info: (20261219 - Luphia) 這個端點只服務 Anthropic 的模型；其他供應商的模型請用 /v1/chat/completions */
 async function parse(c: Ctx, deps: Pick<ChatDeps, "catalog">, raw: unknown, o?: { requireMaxTokens?: boolean }): Promise<Parsed | Response> {
@@ -106,6 +107,7 @@ export function createMessagesHandler(deps: ChatDeps) {
 
     const settle = async (f: Omit<FinishRequest, "requestId" | "latencyMs">) => {
       const latencyMs = Date.now() - started;
+      await reportCompletion(parsed.checkAvailability, f, latencyMs);
       try {
         await deps.finish({ ...f, requestId, latencyMs });
       } catch (e) {
@@ -131,7 +133,7 @@ export function createMessagesHandler(deps: ChatDeps) {
       clearTimeout(timeout);
       const body = await res.json().catch(() => null);
       const m = mapUpstreamError(res.status, body);
-      await parsed.checkAvailability?.(res.status, body);
+      await parsed.checkAvailability?.(res.status, body, Date.now() - started);
       if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", res.status);
       const quota = m.status === 503 && res.status !== 503;
       if (quota) console.error("upstream upstream_quota_exhausted", model.id, res.status);
@@ -204,6 +206,7 @@ export function createMessagesHandler(deps: ChatDeps) {
       }
       // Info: (20261219 - Luphia) 上游沒有正常送完（錯誤事件已原樣轉給呼叫端）：輸出 token 以已送出的內容估算
       const usage = { ...state.usage, outputTokens: estimateOutputTokens(state) };
+      await reportStreamError(parsed.checkAvailability, state.error?.type ?? "upstream_stream_interrupted", Date.now() - started, clientGone);
       await settle({ status: "error", costMicro: costOf(usage, state.webSearches ?? 0), ...usageFields(usage), upstreamId: state.upstreamId, errorCode: state.error?.type ?? "upstream_stream_interrupted" });
     });
   };
@@ -222,6 +225,7 @@ export function createCountTokensHandler(deps: Pick<ChatDeps, "catalog" | "fetch
     if (parsed instanceof Response) return parsed;
     const { apiKey, baseUrl } = parsed;
 
+    const started = Date.now();
     // Info: (20261219 - Luphia) count_tokens 只接受與提示內容有關的欄位
     const { model, messages, system, tools, tool_choice, thinking } = parsed.prepared.body;
     const body = Object.fromEntries(Object.entries({ model, messages, system, tools, tool_choice, thinking }).filter(([, v]) => v !== undefined));
@@ -229,10 +233,13 @@ export function createCountTokensHandler(deps: Pick<ChatDeps, "catalog" | "fetch
     try {
       res = await deps.fetch(new URL("/v1/messages/count_tokens", baseUrl), { method: "POST", headers: upstreamHeaders(c, apiKey), body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
     } catch {
+      await parsed.checkAvailability?.(0, null, Date.now() - started);
       return c.json(anthropicError("api_error", "Could not reach the upstream provider."), 502);
     }
     if (!res.ok) {
-      const m = mapUpstreamError(res.status, await res.json().catch(() => null));
+      const error = await res.json().catch(() => null);
+      await parsed.checkAvailability?.(res.status, error, Date.now() - started);
+      const m = mapUpstreamError(res.status, error);
       return c.json(anthropicError(m.type, m.message), m.status);
     }
     return c.body(await res.text(), 200, { "content-type": "application/json" });

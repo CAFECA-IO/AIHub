@@ -291,7 +291,10 @@ curl https://<專案網域>/v1/chat/completions \
 ```
 
 - 上游有七家：Anthropic、OpenAI、Google Gemini、xAI Grok、DeepSeek、Qwen（QwenCloud，API 沿用 DashScope 的端點）、Moonshot Kimi。不接 OpenRouter 這類聚合服務。供應商由 migration 建立，後臺不能新增供應商或改上游網址。
-- 供應商、模型與價格存在資料庫（`providers`、`models`），由後臺「供應商與模型」頁管理；閘道每 15 秒重讀一次，異動不必重新部署。`GET /v1/models` 只列出可呼叫的模型：供應商與模型都啟用，且供應商有金鑰。
+- 供應商、模型與價格存在資料庫（`providers`、`models`），由後臺「供應商與模型」頁管理；閘道每 15 秒重讀一次，異動不必重新部署。`GET /v1/models` 只列出可呼叫的模型：供應商與模型都啟用、供應商有可解密的金鑰，且雙方均未隔離。網站目錄、內部清單和直接呼叫採同一規則。Locutus 另依節點即時回報決定可用性。
+- **外部模型健康檢查**。閘道啟動及每分鐘檢查排程，已成功推理的模型在 6 小時內免測。其餘已開放模型用固定短提示呼叫上游，輸出上限 128 tokens，逾時 30 秒。排程透過 PostgreSQL 租約去重。探測可能產生上游費用，不走使用者計費或知識保存。設定 gateway 環境變數 `AIHUB_HEALTH_PROBES=off` 可關閉主動探測，此時隔離項目無法靠排程恢復。
+- **隔離與恢復**。金鑰驗證明確失敗時隔離整家供應商。模型連續 3 次連線失敗、限流、上游服務異常或探測失敗時暫停派送。異常項目 5 分鐘後排入重測，成功即清零並解除隔離。明確的模型下架 404 仍永久停用，確認上游恢復後需由管理者重新開放。管理者停用項目不參與探測。更換金鑰或修改設定會使舊驗證失效。
+- **管理頁**。在「供應商與模型」點「更新狀態」讀取最新結果。連線測試只查上游目錄，推理驗證另列最近成功、延遲、失敗原因與連續次數。「異動紀錄」可查隔離和恢復。
 - **Anthropic 的模型**：`/v1/chat/completions` 會把請求轉成 Messages 格式（`packages/providers/src/anthropic.ts`）。支援文字與圖片輸入、system 訊息、`stop`、`max_tokens`、串流、工具呼叫（含平行呼叫與舊版 functions）、`response_format`（`json_schema` 轉成 `output_config.format`）；思考內容以 `reasoning`／`reasoning_details` 對外提供，帶回後還原成帶簽章的 thinking 區塊。`temperature` 等取樣參數不轉發，因為 Claude 5.5 系列不接受。
 - **其他六家**都提供 OpenAI 相容端點，請求大致原樣轉發（`packages/providers/src/compat.ts`、`apps/gateway/src/compat.ts`），換模型代號、補上輸出上限，串流時一律向上游要用量。
 - **OpenAI 的工具呼叫**走 Responses API（`packages/providers/src/responses.ts`）：GPT-6 系列在 Chat Completions 不接受工具呼叫。無狀態（`store: false`），加密的思考內容放在 `reasoning_details` 往返。

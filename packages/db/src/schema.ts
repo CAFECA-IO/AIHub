@@ -521,3 +521,16 @@ export const locutusReceipts = pgTable(
   },
   (t) => [uniqueIndex("locutus_receipts_job_uq").on(t.jobId), index("locutus_receipts_node_created_idx").on(t.nodeAddress, t.createdAt)],
 );
+
+/** Info: (20261227 - Luphia) 執行狀態與管理者開關分離，租約供多個閘道共同排程。 */
+export const catalogHealth = pgTable("catalog_health", {
+  target: text("target").primaryKey(),
+  revision: text("revision").notNull(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
+  successAt: timestamp("success_at", { withTimezone: true }),
+  latencyMs: integer("latency_ms"),
+  reason: text("reason"),
+  failures: integer("failures").notNull().default(0),
+  isolated: boolean("isolated").notNull().default(false),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }),
+});

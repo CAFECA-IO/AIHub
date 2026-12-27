@@ -1,5 +1,5 @@
 import { decryptSecret, encryptSecret, parseSecretKey, SecretKeyError } from "@aihub/auth";
-import { getProvider, setProviderCheck, setProviderEnabled, setProviderKey, type ProviderRow } from "@aihub/db";
+import { observeHealth, getProvider, setProviderCheck, setProviderEnabled, setProviderKey, type ProviderRow } from "@aihub/db";
 import { logAdminAction, requireAdminApi } from "@/server/admin";
 import { hasKey } from "@/server/catalog";
 import { db } from "@/server/db";
@@ -12,7 +12,7 @@ function currentKey(p: ProviderRow): string | null {
 }
 
 /** Info: (20261219 - Luphia) 以「列出模型」測試金鑰；只記錄狀態碼，不記錄上游的回應內容 */
-async function check(p: ProviderRow, key: string): Promise<{ ok: boolean; message: string }> {
+async function check(p: ProviderRow, key: string): Promise<{ ok: boolean; message: string; invalidKey?: boolean }> {
   const base = p.baseUrl.replace(/\/+$/, "");
   const url = p.kind === "anthropic" ? `${base}/v1/models?limit=1` : `${base}/models`;
   const headers: Record<string, string> = p.kind === "anthropic" ? { "x-api-key": key, "anthropic-version": "2023-06-01" } : { authorization: `Bearer ${key}` };
@@ -20,7 +20,7 @@ async function check(p: ProviderRow, key: string): Promise<{ ok: boolean; messag
     const r = await fetch(url, { headers, signal: AbortSignal.timeout(10_000), redirect: "error" });
     await r.body?.cancel().catch(() => {});
     if (r.ok) return { ok: true, message: `連線正常（HTTP ${r.status}）` };
-    if (r.status === 401 || r.status === 403) return { ok: false, message: `金鑰被上游拒絕（HTTP ${r.status}）` };
+    if (r.status === 401 || r.status === 403) return { ok: false, invalidKey: r.status === 401, message: `金鑰被上游拒絕（HTTP ${r.status}）` };
     return { ok: false, message: `上游回應 HTTP ${r.status}` };
   } catch (e) {
     return { ok: false, message: (e as Error).name === "TimeoutError" ? "連線逾時（10 秒）" : "無法連線到上游" };
@@ -68,8 +68,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       case "test": {
         const key = currentKey(p);
         if (!key) return jsonError(400, "no_key", "尚未設定金鑰");
+        const start = Date.now();
         const result = await check(p, key);
-        await setProviderCheck(db(), p.id, result.ok, result.message);
+        if (result.invalidKey) await observeHealth(db(), p, null, {
+          reason: "供應商金鑰驗證失敗 401", providerAuth: true, latencyMs: Date.now() - start, probe: false,
+        });
+        await setProviderCheck(db(), p, result.ok, result.message);
         return Response.json(result);
       }
       default:

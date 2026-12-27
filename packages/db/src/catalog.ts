@@ -45,8 +45,9 @@ export async function setProviderEnabled(db: Db, actor: string, id: string, enab
   return true;
 }
 
-export async function setProviderCheck(db: Db, id: string, ok: boolean, message: string): Promise<void> {
-  await db.update(providers).set({ checkedAt: sql`now()`, checkOk: ok, checkMessage: message.slice(0, 300) }).where(eq(providers.id, id));
+export async function setProviderCheck(db: Db, p: ProviderRow, ok: boolean, message: string): Promise<void> {
+  await db.update(providers).set({ checkedAt: sql`now()`, checkOk: ok, checkMessage: message.slice(0, 300) })
+    .where(sql`${providers.id} = ${p.id} and date_trunc('milliseconds', ${providers.updatedAt}) = ${p.updatedAt.toISOString()}::timestamptz`);
 }
 
 export async function setModelEnabled(db: Db, actor: string, id: string, enabled: boolean): Promise<boolean> {

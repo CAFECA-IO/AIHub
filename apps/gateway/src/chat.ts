@@ -1,3 +1,4 @@
+import { reportCompletion, reportStreamError } from "./health";
 import { computeCostMicro, promptTokens, selectTier, type Usage } from "@aihub/billing";
 import { DEPOSIT_HINT } from "./accounts";
 import type { BeginRequest, BeginResult, FinishRequest } from "@aihub/db";
@@ -187,6 +188,7 @@ export function createChatHandler(deps: ChatDeps) {
 
     const settle = async (f: Omit<FinishRequest, "requestId" | "latencyMs">) => {
       const latencyMs = Date.now() - started;
+      await reportCompletion(resolved.checkAvailability, f, latencyMs);
       try {
         await deps.finish({ ...f, requestId, latencyMs });
       } catch (e) {
@@ -218,7 +220,7 @@ export function createChatHandler(deps: ChatDeps) {
       clearTimeout(timeout);
       const body = await res.json().catch(() => null);
       const m = mapUpstreamError(res.status, body);
-      await resolved.checkAvailability?.(res.status, body);
+      await resolved.checkAvailability?.(res.status, body, Date.now() - started);
       if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", res.status);
       else if (m.code === "upstream_quota_exhausted" || m.code === "upstream_model_not_found") console.error(`upstream ${m.code}`, model.id, res.status);
       await fail(m.code);
@@ -297,6 +299,7 @@ export function createChatHandler(deps: ChatDeps) {
       // Info: (20261219 - Luphia) 上游沒有正常送完：輸入 token 已知，輸出 token 以已送出的文字估算
       const usage = { ...state.usage, outputTokens: estimateOutputTokens(state) };
       const code = state.error?.type ?? "upstream_stream_interrupted";
+      await reportStreamError(resolved.checkAvailability, code, Date.now() - started, clientGone);
       await settle({ status: "error", costMicro: computeCostMicro(model.prices, usage), ...usageFields(usage), upstreamId: state.upstreamId, errorCode: code });
       await send(`data: ${JSON.stringify(err("The upstream provider ended the stream unexpectedly.", "upstream_error", code))}\n\n`);
     });

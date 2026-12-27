@@ -1,7 +1,7 @@
 import { LocutusCatalog } from "@/components/LocutusCatalog";
 import Link from "next/link";
 import type { Search } from "@/server/performance";
-import { listCatalogEvents, loadCatalog } from "@aihub/db";
+import { healthLookup, loadHealth, type Health, type ProviderRow, listCatalogEvents, loadCatalog } from "@aihub/db";
 import { toCapabilities } from "@aihub/providers";
 import type { Metadata } from "next";
 import { AccountLink } from "@/components/admin";
@@ -15,6 +15,8 @@ import { db } from "@/server/db";
 export const metadata: Metadata = { title: "供應商與模型" };
 
 const ACTION: Record<string, string> = {
+  isolate: "自動隔離",
+  recover: "自動恢復",
   set_key: "設定金鑰",
   clear_key: "清除金鑰",
   enable_provider: "啟用供應商",
@@ -50,7 +52,7 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
             columns={[{ label: "時間" }, { label: "操作者" }, { label: "對象" }, { label: "動作" }, { label: "說明" }]}
             rows={events.map((e) => [
               fmtTime(e.createdAt),
-              <AccountLink key="a" account={e.actor} />,
+              e.actor === "gateway" ? "系統自動檢查" : <AccountLink key="a" account={e.actor} />,
               <Mono key="t">{e.target}</Mono>,
               ACTION[e.action] ?? e.action,
               e.detail ?? "",
@@ -61,7 +63,26 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
       </>
     );
   }
+  const health = healthLookup(await loadHealth(db()));
+  const summary = (row?: Health) => row?.checkedAt ? {
+    checked: fmtTime(row.checkedAt), success: row.successAt ? fmtTime(row.successAt) : null,
+    latency: row.latencyMs, reason: row.reason, failures: row.failures, isolated: row.isolated,
+  } : null;
   const external = providers.filter((item) => item.kind !== "locutus");
+  function badge(item: ProviderRow) {
+    if (!item.enabled) return "停用";
+    if (item.kind === "locutus") return "內部";
+    const key = keyState(item);
+    if (key === "undecryptable") return "金鑰異常";
+    if (key === "none") return "未設金鑰";
+    if (health(item)?.isolated) return "供應商隔離";
+    const active = models.filter(m => m.providerId === item.id && m.enabled);
+    if (!active.length) return "無開放模型";
+    const isolated = active.filter(m => health(item, m)?.isolated).length;
+    if (isolated) return isolated === active.length ? "全部隔離" : isolated + " 個隔離";
+    if (active.some(m => health(item, m)?.reason)) return "模型異常";
+    return active.every(m => health(item, m)?.successAt) ? "正常" : "待驗證";
+  }
   const enabled = external.filter((item) => item.enabled).length;
   const problem = secretKeyProblem(),
     state = keyState(p);
@@ -83,13 +104,14 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
           id={p.id}
           options={providers.map((item) => ({
             id: item.id,
-            label: item.name + " · " + (item.kind === "locutus" ? "內部 · " : "") + (item.enabled ? "啟用" : "停用") + (keyState(item) === "undecryptable" ? " · 金鑰異常" : ""),
+            label: item.name + " · " + badge(item),
           }))}
         />
         <nav aria-label="選擇供應商" className="card hidden gap-1 p-2 md:grid">
           {providers.map((item) => {
             const active = item.id === p.id,
-              broken = keyState(item) === "undecryptable";
+              label = badge(item),
+              broken = /異常|隔離|未設金鑰/.test(label);
             return (
               <Link
                 key={item.id}
@@ -97,9 +119,9 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
                 aria-current={active ? "page" : undefined}
                 className={`flex min-h-11 items-center gap-1 rounded-lg px-1.5 md:gap-2 md:px-3 py-2 hover:bg-accb ${active ? "bg-accb font-semibold" : "text-ink2"}`}
               >
-                <span aria-hidden className={`size-2 shrink-0 rounded-full ${broken ? "bg-bad" : item.enabled ? "bg-ok" : "bg-mut"}`} />
+                <span aria-hidden className={`size-2 shrink-0 rounded-full ${broken ? "bg-bad" : label === "正常" ? "bg-ok" : "bg-mut"}`} />
                 {item.name}
-                <span className="ml-auto text-xs text-mut">{broken ? "金鑰異常" : item.kind === "locutus" ? "內部" : item.enabled ? "啟用" : "停用"}</span>
+                <span className="ml-auto text-xs text-mut">{label}</span>
               </Link>
             );
           })}
@@ -123,6 +145,7 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
                 kind: p.kind,
                 baseUrl: p.baseUrl,
                 enabled: p.enabled,
+                health: summary(health(p)),
                 keyLast4: p.keyLast4,
                 hasKey: state === "ok" || state === "env",
                 envKey: state === "env",
@@ -141,6 +164,7 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
                   maxOutputTokens: m.maxOutputTokens,
                   prices: m.prices,
                   enabled: m.enabled,
+                  health: summary(health(p, m)),
                   note: m.note,
                   capabilities: toCapabilities(m.capabilities),
                 }))}
