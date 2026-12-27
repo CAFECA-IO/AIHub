@@ -21,6 +21,7 @@ import {
   getBalanceMicro,
   internalMonthSpentMicro,
   loadCatalog,
+  disableUnavailableModel,
   reconcileOrphanRequests,
   runMigrations,
   touchApiKey,
@@ -53,6 +54,7 @@ const { db, ping, close } = createDb(databaseUrl);
 // Info: (20261219 - Luphia) 上游金鑰：後臺設定的存在資料庫（以 AIHUB_SECRET_KEY 加密）；Anthropic 另可沿用環境變數 ANTHROPIC_API_KEY
 const catalog = createCatalog({
   load: () => loadCatalog(db),
+  disableUnavailable: (m, p) => disableUnavailableModel(db, m, p),
   live: currentSupply,
   decrypt: (cipher, providerId) => decryptSecret(cipher, parseSecretKey(process.env.AIHUB_SECRET_KEY), providerId),
   env: { anthropic: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, baseUrl: process.env.ANTHROPIC_BASE_URL || undefined } },

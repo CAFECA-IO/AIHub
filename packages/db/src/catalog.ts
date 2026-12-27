@@ -56,6 +56,22 @@ export async function setModelEnabled(db: Db, actor: string, id: string, enabled
   return true;
 }
 
+/** Info: (20261227 - Luphia) 上游明確拒絕此模型時才停用。舊請求不得覆蓋管理者剛換的金鑰或重新啟用的設定。 */
+export async function disableUnavailableModel(db: Db, m: ModelRow, p: ProviderRow): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const rows = await tx.update(models).set({ enabled: false, updatedAt: sql`now()` })
+      .where(sql`${models.id} = ${m.id} AND ${models.enabled}
+        AND ${models.providerId} = ${p.id} AND ${models.upstreamId} = ${m.upstreamId}
+        AND date_trunc('milliseconds', ${models.updatedAt}) = ${m.updatedAt.toISOString()}::timestamptz
+        AND EXISTS (SELECT 1 FROM ${providers} WHERE ${providers.id} = ${p.id}
+          AND date_trunc('milliseconds', ${providers.updatedAt}) = ${p.updatedAt.toISOString()}::timestamptz)`)
+      .returning({ id: models.id });
+    if (!rows.length) return false;
+    await tx.insert(catalogEvents).values({ actor: "gateway", target: m.id, action: "disable_model", detail: "上游明確回報模型已下架或目前帳戶無法使用。確認可用後可重新啟用。" });
+    return true;
+  });
+}
+
 export interface ModelInput {
   providerId: string;
   upstreamId: string;

@@ -19,7 +19,7 @@ const GPT: ResolvedModel = {
 const GROK: ResolvedModel = { ...GPT, model: { ...GPT.model, id: "xai/grok-test", provider: "xai", upstreamId: "grok-test" }, baseUrl: "https://x.test/v1" };
 const COMPLETION = { id: "chatcmpl-up", object: "chat.completion", model: "gpt-test-2026", choices: [{ index: 0, message: { role: "assistant", content: "hello" }, finish_reason: "stop" }], usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500, prompt_tokens_details: { cached_tokens: 400 } } };
 
-function harness(o: { balanceMicro?: bigint; upstream?: (req: Request) => Response | Promise<Response>; entry?: ResolvedModel; capture?: boolean } = {}) {
+function harness(o: { catalog?: ReturnType<typeof createCatalog>; balanceMicro?: bigint; upstream?: (req: Request) => Response | Promise<Response>; entry?: ResolvedModel; capture?: boolean } = {}) {
   const saved: KnowledgeEntry[] = [];
   let balance = o.balanceMicro ?? 10_000_000n;
   const begun: BeginRequest[] = [];
@@ -30,7 +30,7 @@ function harness(o: { balanceMicro?: bigint; upstream?: (req: Request) => Respon
     findApiKey: async (hash) => (hash === issued.hash ? record : null),
     getBalanceMicro: async () => balance,
     chat: {
-      catalog: staticCatalog({ apiKey: "sk-ant-test", baseUrl: "https://anthropic.test" }, [o.entry ?? GPT]),
+      catalog: o.catalog ?? staticCatalog({ apiKey: "sk-ant-test", baseUrl: "https://anthropic.test" }, [o.entry ?? GPT]),
       fetch: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         const req = new Request(input, init);
         calls.push({ url: req.url, headers: req.headers, body: await req.clone().json() });
@@ -251,6 +251,28 @@ describe("createCatalog", () => {
       onError: () => {},
     });
 
+  it("上游明確拒絕 Argon 後公開及內部清單同步移除，並保留其他 Gemini 模型", async () => {
+    const id = "google/gemini-4-argon";
+    const disabled: string[] = [];
+    const catalog = createCatalog({
+      load: async () => ({ providers: providers.filter((p) => p.id === "google"), models: [mrow(id, "google"), mrow("google/gemini-3.8-flash", "google")] }),
+      env: { google: { apiKey: "test" } },
+      decrypt: () => "test",
+      disableUnavailable: async (m) => { disabled.push(m.id); return true; },
+    });
+    const error = { message: "This model models/gemini-4-argon is no longer available to new users." };
+    const h = harness({ catalog, upstream: () => Response.json([{ error }], { status: 404 }) });
+    const e = (await catalog.resolve(id))!;
+    for (const status of [401, 403, 429, 503]) await e.checkAvailability!(status, { error });
+    await e.checkAvailability!(404, { error: { message: "Unknown path" } });
+    await e.checkAvailability!(404, { error: { message: "Model another has been retired" } });
+    expect(disabled).toEqual([]);
+    expect((await h.post(ask({ model: id }))).status).toBe(502);
+    expect(disabled).toEqual([id]);
+    expect((await h.post(ask({ model: id }))).status).toBe(404);
+    expect(h.calls).toHaveLength(1);
+    for (const internal of [false, true]) expect((await catalog.list(internal)).map((m) => m.id)).toEqual(["google/gemini-3.8-flash"]);
+  });
   it("只列出可呼叫的模型：供應商與模型都啟用且有金鑰", async () => {
     const ids = (await make().list()).map((m) => m.id);
     expect(ids).toEqual(["anthropic/claude-x", "openai/gpt-a"]);

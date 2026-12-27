@@ -7,6 +7,7 @@ import { MODELS, toCapabilities, toPriceTiers, type ModelInfo } from "@aihub/pro
 export interface ResolvedModel {
   model: ModelInfo;
   revision?: string;
+  checkAvailability?: (status: number, body: unknown) => Promise<void>;
   /** Info: (20261219 - Luphia) 上游協定；locutus 是經集線器派給 Locutus 節點的 OpenAI 相容格式（沒有網址與金鑰） */
   kind: "anthropic" | "openai" | "locutus";
   /** Info: (20261219 - Luphia) 只有內部服務金鑰可以呼叫，不列在公開清單（Locutus 節點的模型） */
@@ -40,7 +41,21 @@ interface Snapshot {
 }
 
 const free = tier({ input: "0", output: "0", cacheRead: "0", cacheWrite5m: "0", cacheWrite1h: "0" });
+/** Info: (20261227 - Luphia) 不因路徑錯誤、限流、帳戶額度或工具不支援而停用模型。 */
+export function modelUnavailable(status: number, body: unknown, id: string): boolean {
+  if (status !== 404 || !id) return false;
+  const error = ((Array.isArray(body) ? body[0] : body) as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+  if (error?.code === "model_not_found") return true;
+  if (typeof error?.message !== "string") return false;
+  const message = error.message.toLowerCase();
+  const model = id.toLowerCase();
+  return [model, "models/" + model].some((name) =>
+    ["is no longer available", "has been retired", "has been discontinued", "does not exist"].some((reason) =>
+      ["model ", "this model "].some((prefix) => message.startsWith(prefix + name + " " + reason))));
+}
+
 export interface CatalogOptions {
+  disableUnavailable?: (model: ModelRow, provider: ProviderRow) => Promise<boolean>;
   live?: () => Promise<ReturnType<typeof locutusSupply>>;
   load: () => Promise<{ providers: ProviderRow[]; models: ModelRow[] }>;
   /** Info: (20261219 - Luphia) 解開資料庫裡的上游金鑰；失敗時丟出例外 */
@@ -89,6 +104,17 @@ export function createCatalog(o: CatalogOptions): Catalog {
               maxOutputTokens: m.maxOutputTokens,
               prices: toPriceTiers(m.prices),
               capabilities: toCapabilities(m.capabilities),
+            },
+            checkAvailability: async (status, body) => {
+              if (!o.disableUnavailable || !modelUnavailable(status, body, m.upstreamId)) return;
+              try {
+                if (await o.disableUnavailable(m, p)) {
+                  if (loading) await loading;
+                  if (snap) snap.entries = snap.entries.filter((entry) => entry.model.id !== m.id);
+                }
+              } catch (e) {
+                onError("Failed to update unavailable model " + m.id, e instanceof Error ? e.name : "error");
+              }
             },
             kind: p.kind,
             baseUrl: env?.baseUrl || p.baseUrl,

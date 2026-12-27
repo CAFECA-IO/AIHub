@@ -216,7 +216,9 @@ export function createChatHandler(deps: ChatDeps) {
 
     if (!res.ok) {
       clearTimeout(timeout);
-      const m = mapUpstreamError(res.status, await res.json().catch(() => null));
+      const body = await res.json().catch(() => null);
+      const m = mapUpstreamError(res.status, body);
+      await resolved.checkAvailability?.(res.status, body);
       if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", res.status);
       else if (m.code === "upstream_quota_exhausted" || m.code === "upstream_model_not_found") console.error(`upstream ${m.code}`, model.id, res.status);
       await fail(m.code);

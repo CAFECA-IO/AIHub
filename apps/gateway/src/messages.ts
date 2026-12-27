@@ -55,7 +55,7 @@ function mapUpstreamError(status: number, body: unknown): { status: ContentfulSt
   return { status: 502, type: "api_error", message: "The upstream provider returned an error." };
 }
 
-type Parsed = { model: ModelInfo; apiKey: string; baseUrl: string; prepared: ReturnType<typeof prepareNativeRequest> };
+type Parsed = { checkAvailability?: (status: number, body: unknown) => Promise<void>; model: ModelInfo; apiKey: string; baseUrl: string; prepared: ReturnType<typeof prepareNativeRequest> };
 
 /** Info: (20261219 - Luphia) 這個端點只服務 Anthropic 的模型；其他供應商的模型請用 /v1/chat/completions */
 async function parse(c: Ctx, deps: Pick<ChatDeps, "catalog">, raw: unknown, o?: { requireMaxTokens?: boolean }): Promise<Parsed | Response> {
@@ -66,7 +66,7 @@ async function parse(c: Ctx, deps: Pick<ChatDeps, "catalog">, raw: unknown, o?: 
   if (!r.apiKey) return c.json(anthropicError("api_error", "This provider is not configured."), 503);
   const { model } = r;
   try {
-    return { model, apiKey: r.apiKey, baseUrl: r.baseUrl, prepared: prepareNativeRequest(raw, model, o) };
+    return { model, checkAvailability: r.checkAvailability, apiKey: r.apiKey, baseUrl: r.baseUrl, prepared: prepareNativeRequest(raw, model, o) };
   } catch (e) {
     if (e instanceof BadRequestError) return c.json(anthropicError("invalid_request_error", e.message), 400);
     throw e;
@@ -131,6 +131,7 @@ export function createMessagesHandler(deps: ChatDeps) {
       clearTimeout(timeout);
       const body = await res.json().catch(() => null);
       const m = mapUpstreamError(res.status, body);
+      await parsed.checkAvailability?.(res.status, body);
       if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", res.status);
       const quota = m.status === 503 && res.status !== 503;
       if (quota) console.error("upstream upstream_quota_exhausted", model.id, res.status);

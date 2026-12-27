@@ -127,6 +127,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     if (res.status === 401 || res.status === 403) console.error("upstream rejected AIHub credentials", model.provider, res.status);
     else if (m.code === "upstream_quota_exhausted" || m.code === "upstream_model_not_found") console.error(`upstream ${m.code}`, model.id, res.status, JSON.stringify(body)?.slice(0, 500));
     await fail(m.code);
+    if (!viaResponses) await upstream.checkAvailability?.(res.status, body);
     forwardRetryAfter(c, res, m.status);
     return c.json(err(m.message, m.type, m.code), m.status);
   }
