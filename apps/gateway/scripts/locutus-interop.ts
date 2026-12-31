@@ -23,6 +23,18 @@ const backend = createServer(async (req, res) => {
     res.end(JSON.stringify({data:[{id:actualId,owned_by:"strata",status:{value:"loaded"},limit:{context:32768,output:32760},architecture:{input_modalities:["text"]}}]}));
     return;
   }
+  // Info: (20270101 - Luphia) 探測與推理分流。測試模板未經驗證，不能因為能呼叫工具就宣告可強制選擇。
+  if (req.url === "/props") {
+    res.end(JSON.stringify({
+      model_alias: actualId, is_sleeping: false, chat_template: "fixture",
+      chat_template_caps: { supports_tools: true, supports_tool_calls: true, supports_parallel_tool_calls: true },
+    }));
+    return;
+  }
+  if (req.method !== "POST") {
+    res.writeHead(404).end();
+    return;
+  }
   let raw = "";
   for await (const c of req) raw += c;
   const body = JSON.parse(raw);
@@ -90,6 +102,7 @@ try {
   ok("Strata 回報與平台代號", st.address === address && st.slots === 2 && st.models[0]!.id === "qwen4-35b-a3b" && st.models[0]!.context === 32768 && st.models[0]!.formats.join() === "openai,anthropic", JSON.stringify(st.models));
 
   ok("收到實際後端能力",st.models[0]?.maxOutputTokens===32760 && st.models[0]?.engine==="healthy" && st.models[0]?.state==="ready");
+  ok("未驗證的模板只回報明列的工具能力", st.models[0]?.tools === true && st.models[0].parallelToolCalls === true && !st.models[0].toolChoice && !st.models[0].responseFormat);
   console.log("2. 串流");
   const body = JSON.stringify({ model: "qwen4-35b-a3b", stream: true, messages: [{ role: "user", content: "嗨" }] });
   let res = await hub.dispatch({ model: "qwen4-35b-a3b", path: "chat/completions", body });

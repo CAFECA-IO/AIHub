@@ -9,7 +9,7 @@
 import { ZERO_USAGE, type Usage } from "@aihub/billing";
 import { DEFAULT_MAX_TOKENS } from "./anthropic";
 import { capsOf, type ModelInfo } from "./catalog";
-import { dropOpenRouterFields, inlineSchemaRefs, legacyFunctionsToTools, normalizeCompatMessages, openaiStrictSchema, planResponseFormat, planToolChoice } from "./interop";
+import { dropOpenRouterFields, inlineSchemaRefs, legacyFunctionsToTools, normalizeCompatMessages, normalizeToolChoice, openaiStrictSchema, planResponseFormat, planToolChoice } from "./interop";
 import { BadRequestError, type ChatCompletionRequest } from "./openai";
 
 /** Info: (20261219 - Luphia) 一張圖片的保守估計；實際依解析度而定 */
@@ -43,6 +43,36 @@ export interface CompatRequest {
   estimatedInputTokens: number;
 }
 
+// Info: (20270101 - Luphia) Strata 對未宣告的工具會退回自動選擇。派送前拒絕無法保證的要求，避免浪費槽位。
+function locutusToolChoice(body: Record<string, unknown>, caps: ReturnType<typeof capsOf>) {
+  const raw = body.tool_choice;
+  if (raw && typeof raw === "object" && "type" in raw && raw.type !== "function") {
+    throw new BadRequestError("Only function tool_choice is supported on Locutus.", "tool_choice.type");
+  }
+  if (body.parallel_tool_calls != null && typeof body.parallel_tool_calls !== "boolean") {
+    throw new BadRequestError("parallel_tool_calls must be a boolean.", "parallel_tool_calls");
+  }
+  const choice = normalizeToolChoice(body.tool_choice);
+  const tools: unknown[] = Array.isArray(body.tools) ? body.tools : [];
+  const names = tools.map((tool, i) => {
+    const name = (tool as { function?: { name?: unknown } } | null)?.function?.name;
+    if (typeof name !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(name)) {
+      throw new BadRequestError("A function name must contain 1–64 letters, digits, underscores or hyphens.", `tools[${i}].function.name`);
+    }
+    return name;
+  });
+  if (new Set(names).size !== names.length) throw new BadRequestError("Function names in tools must be unique.", "tools");
+  if (typeof choice === "object" && !names.includes(choice.function.name)) throw new BadRequestError("The selected function must be declared in tools.", "tool_choice");
+  if (choice === "required" && !names.length) throw new BadRequestError("Required tool_choice needs at least one function in tools.", "tool_choice");
+  if ((choice === "required" && caps.toolChoice === "auto") || (typeof choice === "object" && caps.toolChoice !== "any")) {
+    throw new BadRequestError("This Locutus model cannot enforce the requested tool_choice. Use auto or a model with verified tool selection.", "tool_choice");
+  }
+  if (body.parallel_tool_calls === true && names.length && !caps.parallelToolCalls) {
+    throw new BadRequestError("This Locutus model has not reported support for parallel tool calls.", "parallel_tool_calls");
+  }
+  return choice;
+}
+
 export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInfo, maxTokensParam: string): CompatRequest {
   if (!req || typeof req !== "object" || !Array.isArray(req.messages)) throw new BadRequestError("`messages` must be an array.", "messages");
   if (req.messages.length === 0) throw new BadRequestError("At least one message is required.", "messages");
@@ -67,13 +97,18 @@ export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInf
   const caps = capsOf(model);
   const google = model.provider === "google";
   const openai = model.provider === "openai";
+  const locutus = model.provider === "locutus";
   const body: Record<string, unknown> = { ...req, model: model.upstreamId };
   legacyFunctionsToTools(body);
   dropOpenRouterFields(body);
+  if (locutus && caps.reasoning && body.reasoning_effort == null) {
+    const enabled = (req.reasoning as { enabled?: unknown } | undefined)?.enabled ?? req.include_reasoning;
+    if (typeof enabled === "boolean") body.reasoning_effort = enabled ? "low" : "none";
+  }
   const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
   if (hasTools && !caps.tools) throw new BadRequestError(`The model \`${model.id}\` does not support tool calling.`, "tools");
+  const choice = locutus ? locutusToolChoice(body, caps) : hasTools ? planToolChoice(body.tool_choice, caps) : undefined;
   if (hasTools) {
-    const choice = planToolChoice(body.tool_choice, caps);
     if (choice === undefined) delete body.tool_choice;
     else body.tool_choice = choice;
     if (!caps.parallelToolCalls) delete body.parallel_tool_calls;
@@ -93,6 +128,18 @@ export function prepareCompatRequest(req: ChatCompletionRequest, model: ModelInf
     delete body.parallel_tool_calls;
   }
   const messages = normalizeCompatMessages(body.messages as ChatCompletionRequest["messages"], model.provider);
+  // Info: (20270101 - Luphia) strict 是硬性要求。驗證器不可用時不允許降級為提示或 json_object。
+  const requestedFormat = body.response_format as { type?: string; json_schema?: { strict?: unknown; name?: unknown } } | undefined;
+  if (locutus && requestedFormat?.type === "json_schema") {
+    const js = requestedFormat.json_schema;
+    if (js?.strict !== undefined && typeof js.strict !== "boolean") throw new BadRequestError("strict must be a boolean.", "response_format.json_schema.strict");
+    if (js?.strict && caps.responseFormat !== "json_schema") {
+      throw new BadRequestError("Strict JSON Schema validation is unavailable on this Locutus model. Choose a model with structured_outputs.", "response_format.json_schema.strict");
+    }
+    if (caps.responseFormat === "json_schema" && (typeof js?.name !== "string" || !js.name.trim())) {
+      throw new BadRequestError("A non-empty JSON Schema name is required.", "response_format.json_schema.name");
+    }
+  }
   const format = planResponseFormat(body.response_format, caps, true);
   if (format.send) {
     const send = format.send as { type: string; json_schema?: Record<string, unknown> };
@@ -204,7 +251,8 @@ export function relayCompatEvent(data: string, state: CompatStreamState, o: { mo
   if (!ev || typeof ev !== "object") return null;
   if (ev.error) {
     const e = ev.error as { type?: unknown; code?: unknown; message?: unknown };
-    state.error = { type: String(e.type ?? e.code ?? "upstream_error"), message: typeof e.message === "string" ? e.message : "Upstream provider error." };
+    const type = e.code === "structured_output_failed" ? e.code : String(e.type ?? e.code ?? "upstream_error");
+    state.error = { type, message: typeof e.message === "string" ? e.message : "Upstream provider error." };
     return null;
   }
   if (typeof ev.id === "string" && !state.upstreamId) state.upstreamId = ev.id;

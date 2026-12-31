@@ -1,4 +1,4 @@
-import { locutusSupply, type LocutusReport } from "@aihub/providers";
+import { locutusCapacity, locutusSupply, type LocutusReport } from "@aihub/providers";
 import { listLocutusNodes } from "@aihub/db";
 import { db } from "./db";
 import { fmtTime } from "./cluster";
@@ -63,12 +63,12 @@ export async function liveSupply(enabled: boolean, registered = listLocutusNodes
   });
   const supply = locutusSupply(linked, enabled);
   const available = supply.filter((m) => m.allowed.length);
-  const total = (fn: (n: HubNode) => number) => linked.reduce((sum, n) => sum + fn(n), 0);
+  const load = locutusCapacity(linked);
   const metrics = [
     ["可接單模型", String(available.length), "僅限內部金鑰"],
     ["連線節點", linked.length + " / " + nodes.length, "已連線 / 已登錄"],
-    ["執行中 / 槽位", total((n) => Math.min(n.inFlight, n.slots)) + " / " + total((n) => n.slots), "執行中請求"],
-    ["排隊 / 上限", total((n) => Math.max(0, n.inFlight - n.slots)) + " / " + linked.length * 3, "新請求依序派送"],
+    ["執行中 / 槽位", load.active + " / " + load.slots, "執行中請求"],
+    ["排隊 / 上限", load.queued + " / " + load.limit, "等待空槽的請求"],
   ] as const;
   const reason = !hub.ok
     ? hub.reason + "，無法確認即時供應。"

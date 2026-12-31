@@ -30,8 +30,7 @@ export interface LocutusNodeView {
   /** Info: (20261219 - Luphia) 目前連在集線器上；讀不到閘道時為 null */
   online: boolean | null;
   agent: string | null;
-  slots: number | null;
-  inFlight: number | null;
+  capacity: { active: number; slots: number; queued: number; limit: number } | null;
   lastSeenAt: string | null;
   linkedSince: string | null;
   receipts: number;
@@ -229,8 +228,7 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summa
         節點狀態 <span className="text-sm text-mut">· 累計無效收據 {num(invalid)} 筆</span>
       </h2>
       {nodes.map((n) => {
-        const active = Math.min(n.inFlight ?? 0, n.slots ?? 0);
-        const queued = (n.inFlight ?? 0) - active;
+        const { active, slots, queued, limit } = n.capacity ?? { active: 0, slots: 0, queued: 0, limit: 0 };
         const starting = n.models.length > 0 && n.models.every((m) => m.starting);
         const status = !n.enabled ? "已停用" : n.online === null ? "連線不明" : n.online ? (starting ? "已連線 · 啟動中" : "已連線") : n.lastSeenAt ? "離線" : "等待連線";
         return (
@@ -256,8 +254,8 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summa
             </div>
             <dl className="grid grid-cols-2 gap-3 border-y border-line py-3 md:grid-cols-4">
               {[
-                ["執行 / 槽位", n.online ? active + " / " + n.slots : "—"],
-                ["排隊 / 上限", n.online ? queued + " / 3" : "—"],
+                ["執行 / 槽位", n.capacity ? active + " / " + slots : "—"],
+                ["排隊 / 上限", n.capacity ? queued + " / " + limit : "—"],
                 ["宣告模型", n.online ? n.models.length : "—"],
                 ["有效收據", num(n.receipts - n.invalidReceipts) + " 筆"],
               ].map(([k, v], i) => (
@@ -266,7 +264,7 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summa
                   <dd className="mt-1 font-semibold">{v}</dd>
                   {i < 2 && n.online && (
                     <div className="mt-2 h-1.5 max-w-32 overflow-hidden rounded bg-line" aria-hidden>
-                      <div className="h-full bg-acc" style={{ width: 100 * (i ? queued / 3 : active / (n.slots || 1)) + "%" }} />
+                      <div className="h-full bg-acc" style={{ width: Math.min(100, 100 * (i ? queued / (limit || 1) : active / (slots || 1))) + "%" }} />
                     </div>
                   )}
                 </div>
@@ -278,8 +276,7 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summa
                 <span className="text-xs text-mut">模型回報 · {n.reported}</span>
                 {!n.models.length && <span className="text-mut">目前未宣告模型 · 不派送</span>}
                 {n.models.map((m) => {
-                  const ready = m.status === "可接單";
-                  const dispatch = !providerEnabled ? "全域暫停" : ready ? (active === n.slots ? "排隊中" : "可接單") : m.status === m.load ? "不派送" : m.status;
+                  const dispatch = !providerEnabled ? "全域暫停" : m.status === m.load ? "不派送" : m.status;
                   return (
                     <section key={m.id} className="grid gap-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">

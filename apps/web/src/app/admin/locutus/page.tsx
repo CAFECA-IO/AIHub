@@ -1,4 +1,4 @@
-import { locutusDiagnostics } from "@aihub/providers";
+import { locutusCapacity, locutusDiagnostics } from "@aihub/providers";
 import { listLocutusNodesWithStats, getProvider, recentLocutusReceipts } from "@aihub/db";
 import type { Metadata } from "next";
 import { short } from "@/components/admin";
@@ -59,8 +59,7 @@ export default async function AdminLocutus() {
             enabled: n.enabled,
             online: hub.ok ? Boolean(live) : null,
             agent: live?.agent ?? n.agent,
-            slots: live?.slots ?? null,
-            inFlight: live?.inFlight ?? null,
+            capacity: live ? locutusCapacity([live]) : null,
             lastSeenAt: n.lastSeenAt ? fmtTime(n.lastSeenAt) : null,
             linkedSince: live ? fmtTime(new Date(live.linkedAt)) : null,
             receipts: n.receipts,

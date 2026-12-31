@@ -240,6 +240,21 @@ describe("派單", () => {
     expect((await held[1]!).reason).toBe("unlinked");
   });
 
+  it("槽位不同時先用空槽，全部滿載才排入較短的佇列", async () => {
+    const { hub, join, registered } = setup();
+    registered.set(testNode(HARDHAT1).address, "node-b");
+    const a = await join(HARDHAT0, { slots: 1 });
+    const b = await join(HARDHAT1, { slots: 3 });
+    const send = () => void hub.dispatch({ model: MODEL.id, path: "chat/completions", body: BODY }).catch(() => {});
+    for (let i = 0; i < 4; i++) send();
+    expect(hub.status().map((s) => s.inFlight)).toEqual([1, 3]);
+    send();
+    send();
+    expect(hub.status().map((s) => s.inFlight)).toEqual([2, 4]);
+    a.session.closed();
+    b.session.closed();
+  });
+
   it("派給進行中最少的節點", async () => {
     const { hub, join, registered } = setup();
     registered.set(testNode(HARDHAT1).address, "node-b");

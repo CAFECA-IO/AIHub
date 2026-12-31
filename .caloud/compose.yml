@@ -95,16 +95,17 @@ services:
     depends_on:
       gateway:
         condition: service_started
-    mem_limit: 64g          # Caloud 沒宣告的服務只有 1 GB；要先請管理者提高專案的記憶體上限，數值與 Borg 確認
+    # Info: (20270101 - Luphia) DeepSeek 在 CPU 與 GPU 間分攤推論，其餘五個服務各保留 1 核與 1 GiB。
+    cpus: 8
+    mem_limit: 96g
     deploy:
       resources:
         reservations:
           devices:
             - capabilities: [gpu]
     x-caloud:
-      # Info: (20261227 - Luphia) 驗證不啟動第二份推論服務，正式環境只交接單一節點。
+      # Info: (20270101 - Luphia) 單例避免換版時同時載入兩份權重。省略 gpu_memory 才會在排程時預留整張卡。
       gpu_singleton: true
-      gpu_memory: 40g       # 注入 CALOUD_GPU_MEMORY_MB=40960
 
   postgres:
     image: postgres:17-alpine

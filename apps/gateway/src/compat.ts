@@ -33,7 +33,7 @@ import type { ApiKeyInfo } from "./app";
 import type { ResolvedModel } from "./catalog";
 import { DEPOSIT_HINT } from "./accounts";
 import { captureKnowledge } from "./knowledge";
-import { applyLocutusPolicy, locutusFetch } from "./locutus/upstream";
+import { applyLocutusPolicy, forcedToolCheck, locutusFetch, TOOL_CHOICE_ERROR, validToolEvent } from "./locutus/upstream";
 import { err, forwardRetryAfter, knowledgeMessage, limitMessage, mapUpstreamError, NO_USAGE, UPSTREAM_TIMEOUT_MS, usageFields, usd, type ChatDeps } from "./chat";
 
 const MIN_AUTO_MAX_TOKENS = 1024;
@@ -48,18 +48,27 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   const viaResponses = wantsResponsesApi(req, model);
   // Info: (20261219 - Luphia) Locutus 節點的模型：請求格式相同，只是經集線器派給節點，另有思考等級與輸出上限的限制
   const locutus = upstream.kind === "locutus";
+  // Info: (20270101 - Luphia) 量測閘道收到節點第一段內容的耗時，包含排隊。空角色、心跳及單純的用量回報不列入。
+  let firstOutputMs: number | null = null;
+  const markOutput = () => { firstOutputMs ??= Math.max(0, Date.now() - started); };
   if (locutus && !deps.locutus) return c.json(err("This provider is not configured.", "upstream_error", "provider_unavailable"), 503);
   let t;
   let adjusted: string[] = [];
   try {
     t = viaResponses ? prepareResponsesRequest(req, model, estimateInput(req)) : prepareCompatRequest(req, model, upstream.maxTokensParam);
-    if (locutus) adjusted = applyLocutusPolicy(t as ReturnType<typeof prepareCompatRequest>, model);
+    if (locutus) {
+      const prepared = t as ReturnType<typeof prepareCompatRequest>;
+      adjusted = applyLocutusPolicy(prepared, model);
+      const asked = (req.response_format as { type?: string } | undefined)?.type;
+      if (asked && asked !== "text" && asked !== (prepared.body.response_format as { type?: string } | undefined)?.type) adjusted.push("response_format");
+    }
   } catch (e) {
     if (e instanceof BadRequestError) return c.json(err(e.message, "invalid_request_error", "invalid_request", e.param), 400);
     throw e;
   }
 
   // Info: (20261219 - Luphia) ── 預扣：估計輸入 + 輸出上限全部用完 ──
+  const checkTools = locutus ? forcedToolCheck(t.body) : null;
   const reserveFor = (maxTokens: number) => computeCostMicro(model.prices, { inputTokens: t.estimatedInputTokens, outputTokens: maxTokens, cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 });
   let reserve = reserveFor(t.maxTokens);
   if (!t.maxTokensExplicit) {
@@ -94,7 +103,15 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     } catch (e) {
       console.error("settle failed", requestId, e);
     }
-    log({ requestId, account: key.account, model: model.id, stream: t.stream, status: f.status, costMicro: f.costMicro.toString(), promptTokens: f.promptTokens, completionTokens: f.completionTokens, latencyMs, errorCode: f.errorCode ?? null });
+    log({
+      requestId, account: key.account, model: model.id, stream: t.stream, status: f.status, costMicro: f.costMicro.toString(),
+      promptTokens: f.promptTokens, completionTokens: f.completionTokens, latencyMs, errorCode: f.errorCode ?? null,
+      ...(locutus ? {
+        locutusFirstOutputMs: firstOutputMs,
+        locutusEndToEndTokensPerSecond: f.status === "ok" && !f.errorCode && latencyMs > 0
+          ? Math.round(f.completionTokens * 100_000 / latencyMs) / 100 : null,
+      } : {}),
+    });
   };
   const fail = (errorCode: string) => settle({ status: "error", costMicro: 0n, ...NO_USAGE, errorCode });
   const charge = (u: Usage) => ({ costMicro: computeCostMicro(model.prices, u), ...usageFields(u) });
@@ -105,7 +122,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   let res: Response;
   try {
     res = locutus
-      ? await locutusFetch(deps.locutus!, { revision: upstream.revision, model: model.upstreamId, path: "chat/completions", body: JSON.stringify(t.body), requestId, signal: upstreamAbort.signal }, { aggregate: !t.stream })
+      ? await locutusFetch(deps.locutus!, { revision: upstream.revision, model: model.upstreamId, path: "chat/completions", body: JSON.stringify(t.body), requestId, signal: upstreamAbort.signal }, { aggregate: !t.stream, onFirstOutput: markOutput })
       : await deps.fetch(`${upstream.baseUrl.replace(/\/+$/, "")}/${viaResponses ? "responses" : "chat/completions"}`, {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${upstream.apiKey}` },
@@ -160,6 +177,10 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
       body.model = model.id;
       fixCompatFinishReason(body);
       const first = (body.choices as { message?: Record<string, unknown>; finish_reason?: string }[])[0];
+      if (checkTools && (body.choices.length !== 1 || !checkTools(first?.message, first?.finish_reason))) {
+        await settle({ status: "error", ...charge(usage), errorCode: "tool_choice_failed" });
+        return c.json(err(TOOL_CHOICE_ERROR, "upstream_error", "tool_choice_failed", "tool_choice"), 502);
+      }
       await settle({ status: "ok", ...charge(usage), upstreamId: typeof body.id === "string" ? body.id : null, finishReason: classifyFinish(first?.finish_reason, chatMessageFlags(first?.message)) });
       const msg = (body.choices as { message?: Record<string, unknown> }[])[0]?.message;
       if (msg) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, msg) });
@@ -203,7 +224,10 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     };
     const keepalive = setInterval(() => void send(": keepalive\n\n"), KEEPALIVE_MS);
     let interrupted = false;
-    const collector = key.captureKnowledge ? new CompatCollector() : null;
+    const collector = key.captureKnowledge || checkTools ? new CompatCollector() : null;
+    // Info: (20270101 - Luphia) 強制工具先合併分段名稱和參數，驗完才交給用戶端執行。一般串流仍即時傳送。
+    const pending: string[] = [];
+    let pendingBytes = 0;
 
     if (viaResponses) {
       const rs = newResponsesStreamState();
@@ -234,15 +258,23 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     }
     try {
       for await (const data of sseData(upstreamBody)) {
-        if (collector && data !== "[DONE]") {
-          try {
-            collector.feed(JSON.parse(data));
-          } catch {
-            // Info: (20261219 - Luphia) 無法解析的事件不轉發，也不收集
-          }
-        }
         const relayed = relayCompatEvent(data, state, { model: model.id, includeUsage: t.includeUsage });
-        if (relayed !== null) await send(`data: ${relayed}\n\n`);
+        if (locutus && firstOutputMs === null && state.emittedBytes > 0) markOutput();
+        if (relayed !== null) {
+          if (collector) {
+            const event: unknown = JSON.parse(relayed);
+            if (checkTools && !validToolEvent(event)) {
+              state.error = { type: "tool_choice_failed", message: TOOL_CHOICE_ERROR };
+              break;
+            }
+            collector.feed(event);
+          }
+          if (checkTools) {
+            pendingBytes += Buffer.byteLength(relayed);
+            if (pendingBytes > 8 * 1024 * 1024 || pending.length >= 65536) throw new Error("tool stream too large");
+            pending.push(relayed);
+          } else await send(`data: ${relayed}\n\n`);
+        }
         if (state.error) break;
       }
     } catch {
@@ -253,11 +285,15 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     }
 
     const upstreamId = state.upstreamId;
+    if (checkTools && !state.error && !interrupted && state.finished && !checkTools(collector?.message(), state.finishReason)) {
+      state.error = { type: "tool_choice_failed", message: TOOL_CHOICE_ERROR };
+    }
     if (!state.error && !interrupted && state.finished) {
+      for (const event of pending) await send(`data: ${event}\n\n`);
       // Info: (20261219 - Luphia) 正常結束。上游沒回報用量時（不支援 include_usage）以估算值入帳
       const usage = state.usage ?? estimateCompatUsage(state, t.estimatedInputTokens);
       await settle({ status: clientGone ? "aborted" : "ok", ...charge(usage), upstreamId, errorCode: state.usage ? undefined : "usage_estimated", finishReason: classifyFinish(state.finishReason, { text: state.sawText, tools: state.sawToolCalls }) });
-      if (collector && !clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, collector.message()) });
+      if (key.captureKnowledge && collector && !clientGone) captureKnowledge(deps.saveKnowledge, { key, requestId, modelId: model.id, format: "chat", ...usageFields(usage), preview: previewOf(req.messages), record: chatRecord(req, model.id, collector.message()) });
       await send("data: [DONE]\n\n");
       return;
     }
@@ -267,6 +303,8 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     if (locutus && clientGone) return void (await settle({ status: "aborted", ...charge(usage), upstreamId, errorCode: state.usage ? undefined : "usage_estimated" }));
     await reportStreamError(upstream.checkAvailability, code, Date.now() - started, clientGone);
     await settle({ status: "error", ...charge(usage), upstreamId, errorCode: code });
-    await send(`data: ${JSON.stringify(err("The upstream provider ended the stream unexpectedly.", "upstream_error", code))}\n\n`);
+    const message = code === "structured_output_failed" ? mapUpstreamError(502, { error: { code } }).message
+      : code === "tool_choice_failed" ? TOOL_CHOICE_ERROR : "The upstream provider ended the stream unexpectedly.";
+    await send(`data: ${JSON.stringify(err(message, "upstream_error", code))}\n\n`);
   });
 }

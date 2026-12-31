@@ -162,6 +162,11 @@ interface Node {
 
 const REPORT_TTL_MS = 25_000;
 const hasCapacity = (n: Node) => n.jobs.size < n.hello.slots + QUEUE;
+// Info: (20270101 - Luphia) 先找空槽，全部滿載才比較等待人數。同等條件保留原有最少工作數優先。
+function compareLoad(a: Node, b: Node) {
+  const delay = (n: Node) => Math.max(0, n.jobs.size - n.hello.slots + 1);
+  return delay(a) - delay(b) || a.jobs.size - b.jobs.size;
+}
 const encoder = new TextEncoder();
 const frame = (v: Record<string, unknown>) => JSON.stringify(v);
 
@@ -307,7 +312,7 @@ export class LocutusHub {
   }
 
   /**
-   * Info: (20261219 - Luphia) 把請求派給進行中最少的節點。在節點送出回應開頭（head）時完成；
+   * Info: (20270101 - Luphia) 優先派給有空槽的節點。在節點送出回應開頭（head）時完成；
    * 沒有節點、節點都滿、或節點在開頭之前失敗時丟出 HubError。
    */
   dispatch(req: DispatchRequest, allowed?: readonly string[]): Promise<DispatchResponse> {
@@ -321,7 +326,7 @@ export class LocutusHub {
       if (!n.hello.models.some((m) => m.id === req.model && locutusReady(m) && m.formats.includes(format))) continue;
       serving = true;
       if (!hasCapacity(n)) continue;
-      if (!best || n.jobs.size < best.jobs.size) best = n;
+      if (!best || compareLoad(n, best) < 0) best = n;
     }
     if (!serving) return Promise.reject(new HubError(503, `no Locutus node serving ${req.model} is connected`, "no_node"));
     if (!best) return Promise.reject(new HubError(503, `every Locutus node serving ${req.model} is busy`, "busy"));

@@ -306,6 +306,24 @@ export function createChatHandler(deps: ChatDeps) {
   };
 }
 
+// Info: (20270101 - Luphia) 僅內部清單可見節點共同支援的強制程度與驗證層級，不洩漏節點識別。
+function modelParameters(m: ModelInfo) {
+  const caps = capsOf(m);
+  const supported = supportedParameters(caps);
+  if (m.provider !== "locutus") return { supported_parameters: supported };
+  if (caps.reasoning) supported.push("reasoning_effort");
+  return {
+    supported_parameters: supported.filter((p) => p !== "response_format" || caps.responseFormat !== "none"),
+    capabilities: {
+      tools: caps.tools,
+      tool_choice: caps.tools ? caps.toolChoice : null,
+      parallel_tool_calls: caps.tools && caps.parallelToolCalls,
+      response_format: caps.responseFormat,
+      reasoning: caps.reasoning,
+    },
+  };
+}
+
 /** Info: (20261219 - Luphia) GET /v1/models：OpenAI 相容的清單，另附上游原價（美元／百萬 token） */
 export function listModels(models: readonly ModelInfo[]) {
   const perMillion = (micro: bigint) => Number(micro) / 1_000_000;
@@ -318,7 +336,7 @@ export function listModels(models: readonly ModelInfo[]) {
       owned_by: m.provider,
       name: m.name,
       context_length: m.contextWindow,
-      supported_parameters: supportedParameters(capsOf(m)).filter((p) => m.provider !== "locutus" || p !== "response_format" || capsOf(m).responseFormat !== "none"),
+      ...modelParameters(m),
       max_output_tokens: m.maxOutputTokens,
       pricing: {
         unit: "USD per 1M tokens",

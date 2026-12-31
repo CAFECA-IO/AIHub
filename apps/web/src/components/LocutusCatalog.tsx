@@ -1,4 +1,4 @@
-import { locutusDiagnostics, locutusReady } from "@aihub/providers";
+import { locutusCapacity, locutusDiagnostics, locutusReady } from "@aihub/providers";
 import Link from "next/link";
 import { liveSupply, type LiveSupply } from "@/server/locutus";
 import { fmtTime } from "@/server/cluster";
@@ -18,8 +18,7 @@ export function sourceStatus(g: Group, address: string, enabled: boolean) {
   if (!m.formats.includes("openai")) return "協定不相容";
   if (g.hash !== m.sha256) return "版本隔離";
   if (!enabled) return "暫停派送";
-  if (!source.node.accepting) return "容量已滿";
-  return "可接單";
+  return locutusCapacity([source.node]).label;
 }
 
 export function SupplySummary({ data }: { data: LiveSupply }) {
@@ -65,14 +64,21 @@ export async function LocutusCatalog({ enabled, history }: { enabled: boolean; h
       {models.map((g) => {
         const id = "locutus/" + g.id;
         const ready = g.allowed.length > 0;
-        const queue = ready && data.linked.filter((n) => g.allowed.includes(n.address)).every((n) => n.inFlight >= n.slots);
+        const queue = !!g.capacity.slots && !g.capacity.idle;
+        const caps = g.capabilities;
+        const features = [
+          caps.tools && (caps.toolChoice === "any" ? "可指定工具" : caps.toolChoice === "required" ? "可強制呼叫" : "自動選擇工具"),
+          caps.parallelToolCalls && "平行工具",
+          caps.responseFormat === "json_schema" ? "JSON Schema 嚴格驗證" : caps.responseFormat === "json_object" && "JSON 物件",
+          caps.reasoning && "推理輸出",
+        ].filter(Boolean);
         return (
           <article id={id} key={id} className="card grid min-w-0 gap-3 p-4 [overflow-wrap:anywhere] md:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex min-w-0 flex-wrap items-center gap-2 font-semibold">
                 <code className="select-all">{id}</code>
                 <Chip kind={queue ? "warn" : ready ? "ok" : "mute"}>
-                  {queue ? "排隊中" : ready ? "可接單" : g.sources.length === 1 ? sourceStatus(g, g.sources[0]!.node.address, enabled) : "暫不可用"}
+                  {ready || queue ? g.capacity.label : g.sources.length === 1 ? sourceStatus(g, g.sources[0]!.node.address, enabled) : "暫不可用"}
                 </Chip>
               </h3>
               <CopyModel id={id} />
@@ -94,6 +100,7 @@ export async function LocutusCatalog({ enabled, history }: { enabled: boolean; h
                 </div>
               ))}
             </dl>
+            {g.hash && <p className="text-sm">共同能力　{features.join(" · ") || "未回報進階能力"}</p>}
             <div className="text-xs text-mut">
               {ready ? "已列入" : "未列入"}內部 /v1/models · {g.sources.map((x) => x.node.name).join("、")}
             </div>
@@ -121,7 +128,7 @@ export async function LocutusCatalog({ enabled, history }: { enabled: boolean; h
                         ["工具呼叫", value(m.tools)],
                         ["平行工具", value(m.parallelToolCalls)],
                         ["工具選擇", m.toolChoice === "any" ? "自動、強制或指定工具" : m.toolChoice === "required" ? "自動或強制" : m.toolChoice === "auto" ? "僅自動" : "未回報"],
-                        ["結構化輸出", m.responseFormat === "json_schema" ? "JSON 物件與 Schema 驗證" : m.responseFormat === "json_object" ? "僅 JSON 物件" : value(m.responseFormat)],
+                        ["結構化輸出", m.responseFormat === "json_schema" ? "JSON Schema 嚴格驗證" : m.responseFormat === "json_object" ? "僅 JSON 物件" : value(m.responseFormat)],
                         ["推理輸出", value(m.reasoning)],
                         ["保留推理歷史", value(m.preserveReasoning)],
                       ].map(([k, v]) => (

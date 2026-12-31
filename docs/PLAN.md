@@ -764,7 +764,15 @@ Caloud 提供與沒提供的（使用手冊 https://caloud.tw/guide 與 Caloud M
 
 待確認（Caloud）：`create_app` 是否支援 GPU 宣告；停止的 App 是否釋放 GPU；能否指定或得知節點落在哪張卡；App 數量上限是否與專案的 20 個共用；Edge 逾時（同 17.3）。
 
-## 18. 內建 Locutus 節點模型（2026-12-16 定案，尚未實作）
+## 18. 內建 Locutus 節點模型
+
+**2027-01-01 更新**　DeepSeek-V4.1-Flash-1214 的[資源、能力及驗收條件](spec/locutus-node-requirements.md#deepseek-l011)取代下列舊版 Qwen 容量估算及手動設定方式。AIHub 保留已發布的 l010 標籤，待 l011 推送後另行切換。
+
+- 內部服務金鑰的 `GET /v1/models` 回傳同一權重版本的共同規格。缺少能力回報時不宣告可指定工具或可嚴格驗證。一般金鑰、公開清單與 API 文件不列出 Locutus。
+- `response_format.json_schema.strict: true`、`tool_choice: "required"` 和指定工具無法保證時在派送前回 400。非嚴格格式改成提示或 JSON 物件時附上 `x-aihub-adjusted: response_format`。串流發生錯誤時送出錯誤事件，不送成功結尾。
+- 同一模型優先派到有空槽的節點，其次選等待筆數較少的節點。顯示執行中與排隊筆數，沒有空槽而佇列為空時顯示「滿載，新請求需排隊」。每個節點最多等候三筆。
+- 已驗證的 DeepSeek 在強制工具或結構化輸出且未指定思考等級時預設 `none`，一般請求仍採 `low`。明示的等級優先，`xhigh` 和 `max` 沿用原本的 `high` 上限。
+- 閘道的 `chat_completion` 紀錄增加 `locutusFirstOutputMs`（自請求開始至收到節點第一段推理、文字或工具資料，含排隊及上游緩衝）和 `locutusEndToEndTokensPerSecond`（成功且有實際用量時，以輸出 token 數除以總耗時）。兩者不含內容。強制選擇工具會先暫存並驗證整次呼叫，再交給用戶端，所以上述首段耗時不等於用戶端看到工具的時間。
 
 **使用者的決定（2026-12-16）**：
 

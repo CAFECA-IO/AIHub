@@ -176,8 +176,8 @@ export function planResponseFormat(raw: unknown, caps: ModelCapabilities, native
 
 export type ToolChoice = "auto" | "none" | "required" | { type: "function"; function: { name: string } };
 
-/** Info: (20261219 - Luphia) OpenAI 的 tool_choice／舊版 function_call → 統一格式，並依模型能力降級 */
-export function planToolChoice(raw: unknown, caps: ModelCapabilities, at = "tool_choice"): ToolChoice | undefined {
+/** Info: (20270101 - Luphia) 先統一 OpenAI、舊版 function_call 與 any 的表示法，保留原本要求的強制程度。 */
+export function normalizeToolChoice(raw: unknown, at = "tool_choice"): ToolChoice | undefined {
   if (raw === undefined || raw === null) return undefined;
   let choice: ToolChoice;
   if (raw === "auto" || raw === "none" || raw === "required") choice = raw;
@@ -185,6 +185,12 @@ export function planToolChoice(raw: unknown, caps: ModelCapabilities, at = "tool
   else if (isObj(raw) && isObj(raw.function) && typeof raw.function.name === "string") choice = { type: "function", function: { name: raw.function.name } };
   else if (isObj(raw) && typeof raw.name === "string") choice = { type: "function", function: { name: raw.name } }; // Info: (20261219 - Luphia) 舊版 function_call: {name}
   else throw new BadRequestError("`tool_choice` must be \"auto\", \"none\", \"required\" or {type: \"function\", function: {name}}.", at);
+  return choice;
+}
+
+/** Info: (20261219 - Luphia) 一般上游沿用相容轉換，Locutus 另依即時回報檢查。 */
+export function planToolChoice(raw: unknown, caps: ModelCapabilities, at = "tool_choice"): ToolChoice | undefined {
+  const choice = normalizeToolChoice(raw, at);
   if (typeof choice === "object" && caps.toolChoice === "required") return "required";
   if ((choice === "required" || typeof choice === "object") && caps.toolChoice === "auto") return "auto";
   return choice;

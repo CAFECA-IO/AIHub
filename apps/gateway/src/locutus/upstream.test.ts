@@ -1,5 +1,5 @@
 import { newApiKey } from "@aihub/auth";
-import { locutusSupply } from "@aihub/providers";
+import { DEFAULT_CAPABILITIES, locutusSupply } from "@aihub/providers";
 import { tier } from "@aihub/billing";
 import type { BeginRequest, FinishRequest, ModelRow, ProviderRow } from "@aihub/db";
 import { describe, expect, it } from "vitest";
@@ -12,7 +12,7 @@ const internal = newApiKey();
 const user = newApiKey();
 const FREE = tier({ input: "0", output: "0", cacheRead: "0", cacheWrite5m: "0", cacheWrite1h: "0" });
 const QWEN: ResolvedModel = {
-  model: { id: "locutus/qwen4-35b-a3b", provider: "locutus", upstreamId: MODEL.id, name: "Qwen4 35B A3B", contextWindow: 262_144, maxOutputTokens: 65_536, prices: [FREE] },
+  model: { id: "locutus/qwen4-35b-a3b", provider: "locutus", upstreamId: MODEL.id, name: "Qwen4 35B A3B", contextWindow: 262_144, maxOutputTokens: 65_536, prices: [FREE], capabilities: { ...DEFAULT_CAPABILITIES, reasoning: true } },
   kind: "locutus",
   internalOnly: true,
   baseUrl: "hub:",
@@ -24,7 +24,8 @@ type Frame = Record<string, any>;
 /** Info: (20261219 - Luphia) 假節點怎麼回應一個派單；回傳 null 表示不回應（讓請求懸著） */
 type Backend = (body: any, job: Frame) => { status?: number; type?: string; chunks: string[]; usage?: [number, number] } | { fail: [number, string] } | null;
 
-async function harness(o: { backend?: Backend; node?: boolean; slots?: number; models?: (typeof MODEL)[]; dispatch?: boolean } = {}) {
+async function harness(o: { backend?: Backend; node?: boolean; slots?: number; models?: (typeof MODEL)[]; dispatch?: boolean; target?: ResolvedModel } = {}) {
+  const target = o.target ?? QWEN;
   const receipts: ReceiptRecord[] = [];
   const hub = new LocutusHub({ name: "aihub.test", findNode: async () => ({ name: "node-a" }), saveReceipt: (r) => void receipts.push(r) });
   const jobs: Array<{ frame: Frame; body: any }> = [];
@@ -48,16 +49,17 @@ async function harness(o: { backend?: Backend; node?: boolean; slots?: number; m
           if ("fail" in r) return session!.message(JSON.stringify({ t: "fail", id: f.id, status: r.fail[0], message: r.fail[1] }));
           session!.message(JSON.stringify({ t: "head", id: f.id, status: r.status ?? 200, type: r.type ?? "application/json" }));
           for (const chunk of r.chunks) session!.message(JSON.stringify({ t: "data", id: f.id, chunk }));
-          session!.message(JSON.stringify({ t: "end", id: f.id, receipt: await node.receipt(f.id, f.body, { prompt: r.usage?.[0] ?? 0, output: r.usage?.[1] ?? 0 }) }));
+          session!.message(JSON.stringify({ t: "end", id: f.id, receipt: await node.receipt(f.id, f.body, { model: target.model.upstreamId, prompt: r.usage?.[0] ?? 0, output: r.usage?.[1] ?? 0 }) }));
         });
       },
       close: () => {},
     });
-    session.message(JSON.stringify(await node.hello(sent[0] as never, { slots: o.slots ?? 2, models: o.models ?? [MODEL] })));
+    session.message(JSON.stringify(await node.hello(sent[0] as never, { slots: o.slots ?? 2, models: o.models ?? [{ ...MODEL, id: target.model.upstreamId }] })));
     for (let i = 0; i < 100 && hub.status().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
   }
   const begun: BeginRequest[] = [];
   const finished: FinishRequest[] = [];
+  const logs: Record<string, unknown>[] = [];
   const keys: Record<string, ApiKeyInfo> = {
     [internal.hash]: { id: "ik1", account: "internal", name: "svc", keyPrefix: internal.prefix, limitMicro: null, internal: { budgetMicro: null } },
     [user.hash]: { id: "k1", account: "0xabc", name: "u", keyPrefix: user.prefix, limitMicro: null },
@@ -66,17 +68,18 @@ async function harness(o: { backend?: Backend; node?: boolean; slots?: number; m
     findApiKey: async (hash) => keys[hash] ?? null,
     getBalanceMicro: async (k) => (k.internal ? null : 10_000_000n),
     chat: {
-      catalog: staticCatalog({ apiKey: "sk-ant-test", baseUrl: "https://anthropic.test" }, [QWEN], () => hub.availableModels(new Set([node.address]))),
+      catalog: staticCatalog({ apiKey: "sk-ant-test", baseUrl: "https://anthropic.test" }, [target], () => hub.availableModels(new Set([node.address]))),
       fetch: (async () => {
         throw new Error("a Locutus model must not be fetched over HTTP");
       }) as unknown as typeof fetch,
       locutus: o.dispatch === false ? undefined : (r) => hub.dispatch(r),
+      log: (entry) => { logs.push(entry); },
       begin: async (r) => (begun.push(r), { ok: true, requestId: `00000000-0000-4000-8000-00000000000${begun.length}` }),
       finish: async (f) => (finished.push(f), true),
     },
   });
   const post = (body: unknown, key = internal.key, path = "/v1/chat/completions") => app.request(path, { method: "POST", headers: { authorization: `Bearer ${key}`, "x-api-key": key, "content-type": "application/json" }, body: JSON.stringify(body) });
-  return { app, hub, post, jobs, cancels, begun, finished, receipts, session };
+  return { app, hub, post, jobs, cancels, begun, finished, receipts, session, logs };
 }
 const ask = (over: Record<string, unknown> = {}) => ({ model: QWEN.model.id, messages: [{ role: "user", content: "hi" }], ...over });
 const settled = async (h: { finished: FinishRequest[] }, n = 1) => {
@@ -232,8 +235,10 @@ describe("經集線器呼叫節點", () => {
   it("工具呼叫與 response_format 照相容路徑的規則送給節點", async () => {
     const h = await harness();
     const tools = [{ type: "function", function: { name: "get_weather", parameters: { type: "object", properties: {} } } }];
-    await h.post(ask({ tools, tool_choice: "required", response_format: { type: "json_schema", json_schema: { name: "x", schema: { type: "object" } } } }));
+    const res = await h.post(ask({ tools, tool_choice: "required", response_format: { type: "json_schema", json_schema: { name: "x", schema: { type: "object" } } } }));
     expect(h.jobs[0]!.body).toMatchObject({ tools, tool_choice: "required", response_format: { type: "json_schema" } });
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain("tool_choice_failed");
   });
 });
 
@@ -253,6 +258,142 @@ describe("對節點一律用串流", () => {
     { id: "s9", model: MODEL.id, choices: [], usage: { prompt_tokens: 40, completion_tokens: 25, total_tokens: 65 } },
     "[DONE]",
   ];
+
+  // Info: (20270101 - Luphia) 以 l010 驗收條件覆蓋能力不足、分段工具、驗證失敗及失敗時的收費行為。
+  const deepseek = { ...QWEN, model: { ...QWEN.model, id: "locutus/deepseek-v4.1-flash-1214", upstreamId: "deepseek-v4.1-flash-1214" } };
+  const tools = ["get_weather", "get_time"].map((name) => ({ type: "function", function: { name, parameters: { type: "object" } } }));
+  const named = { type: "function", function: { name: "get_weather" } };
+  const strict = (field: object) => ({ type: "json_schema", json_schema: { name: "count", strict: true,
+    schema: { type: "object", properties: { count: field }, required: ["count"], additionalProperties: false } } });
+
+  it("未驗證節點不得默默移除嚴格輸出或降級強制選擇，非嚴格降級附標頭", async () => {
+    const target: ResolvedModel = { ...QWEN, model: { ...QWEN.model, capabilities: { ...DEFAULT_CAPABILITIES, toolChoice: "auto", responseFormat: "none", parallelToolCalls: false } } };
+    const h = await harness({ target });
+    for (const options of [
+      { response_format: strict({ type: "integer" }) }, { tools, tool_choice: "required" }, { tools, tool_choice: named },
+      { tools, tool_choice: "any" }, { functions: tools.map((t) => t.function), function_call: { name: "get_time" } },
+      { tools, parallel_tool_calls: true },
+    ]) expect((await h.post(ask(options))).status).toBe(400);
+    expect(h.jobs).toHaveLength(0);
+    expect(h.begun).toHaveLength(0);
+    const weak = strict({ type: "integer" });
+    weak.json_schema.strict = false;
+    expect((await h.post(ask({ response_format: weak }))).headers.get("x-aihub-adjusted")).toBe("response_format");
+    const plain = await harness({ target: { ...QWEN, model: { ...QWEN.model, capabilities: undefined } } });
+    expect((await plain.post(ask({ response_format: strict({}) }))).status).toBe(400);
+    const limited = await harness({ target: { ...QWEN, model: { ...QWEN.model, capabilities: { ...DEFAULT_CAPABILITIES, toolChoice: "required" } } } });
+    expect((await limited.post(ask({ tools, tool_choice: named }))).status).toBe(400);
+  });
+
+  it("拒絕不存在的指定工具、缺失 tools 及錯誤的 strict 類型，不占用節點", async () => {
+    const h = await harness();
+    for (const options of [
+      { tool_choice: "required" }, { tools: [], tool_choice: named }, { tools, tool_choice: { name: "missing" } },
+      { tools: [{ type: "function", function: {} }], tool_choice: "required" },
+      { response_format: { type: "json_schema", json_schema: { strict: "true", name: "x", schema: {} } } },
+      { tools, tool_choice: { ...named, type: "other" } },
+      { tools: [tools[0], tools[0]], tool_choice: named },
+      { tools, parallel_tool_calls: "false" },
+    ]) expect((await h.post(ask(options))).status).toBe(400);
+    expect(h.jobs).toHaveLength(0);
+    expect(h.begun).toHaveLength(0);
+  });
+
+  it("DeepSeek 清單明列能力，嚴格輸出保留原始結構與顯式推理等級", async () => {
+    const response_format = strict({ type: "integer", enum: [23] });
+    const h = await harness({ target: deepseek, backend: () => ({ chunks: [JSON.stringify({ ...COMPLETION, choices: [{ message: { role: "assistant", content: '{"count":23}' }, finish_reason: "stop" }] })] }) });
+    const listing = await h.app.request("/v1/models", { headers: { authorization: `Bearer ${internal.key}` } });
+    const m = (await listing.json() as any).data.find((item: any) => item.id === deepseek.model.id);
+    expect(m.capabilities).toEqual({ tools: true, parallel_tool_calls: true, tool_choice: "any", reasoning: true, response_format: "json_schema" });
+    expect(m.supported_parameters).toEqual(expect.arrayContaining(["structured_outputs", "reasoning_effort", "parallel_tool_calls"]));
+    for (const options of [{ response_format }, { response_format, reasoning: { effort: "medium" } }, {},
+      { response_format, reasoning: { enabled: true } }, { include_reasoning: false }]) {
+      const res = await h.post(ask({ model: deepseek.model.id, ...options }));
+      expect(res.status).toBe(200);
+    }
+    expect(h.jobs[0]?.body.response_format).toEqual(response_format);
+    expect(h.jobs[0]?.body.messages).toHaveLength(1);
+    expect(h.jobs.map((j) => j.body.reasoning_effort)).toEqual(["none", "medium", "low", "low", "none"]);
+  });
+
+  it("語法錯誤保留 400，無解條件保留 502 與 SSE 錯誤碼，不洩漏產生內容", async () => {
+    const h = await harness({ target: deepseek, backend: (body) => body.response_format.json_schema.schema.properties.count.type === "not_a_type"
+      ? { status: 400, chunks: [JSON.stringify({ error: { type: "invalid_request_error", message: "invalid response_format schema" } })] }
+      : { type: "text/event-stream", chunks: pieces(sse([{ error: { type: "server_error", code: "structured_output_failed", message: "private output" } }, "[DONE]"]), 19) } });
+    const bad = await h.post(ask({ model: deepseek.model.id, response_format: strict({ type: "not_a_type" }) }));
+    expect(bad.status).toBe(400);
+    expect(await bad.text()).toContain("invalid response_format schema");
+    for (const stream of [false,true]) {
+      const res = await h.post(ask({ model: deepseek.model.id, stream, response_format: strict({ type: "integer", minimum: 9, maximum: 3 }) }));
+      expect(res.status).toBe(stream ? 200 : 502);
+      const text = await res.text();
+      expect(text).toContain("structured_output_failed");
+      expect(text).toContain("conflicting constraints");
+      expect(text).not.toMatch(/private output|\[DONE\]/);
+    }
+    expect(await settled(h, 3)).toMatchObject({ status: "error", errorCode: "structured_output_failed", costMicro: 0n });
+  });
+
+  it.each([false, true])("強制選擇只送合規的工具，支援分段參數及平行呼叫 stream=%s", async (stream) => {
+    const h = await harness({ target: deepseek, backend: () => ({ type: "text/event-stream", chunks: pieces(sse(EVENTS), 23), usage: [40,25] }) });
+    const res = await h.post(ask({ model: deepseek.model.id, stream, tools, tool_choice: "required", parallel_tool_calls: true }));
+    expect(res.status).toBe(200);
+    const actual = await res.text();
+    expect(actual).toContain("get_weather");
+    expect(actual).toContain("get_time");
+    expect(h.jobs[0]?.body).toMatchObject({ tool_choice: "required", parallel_tool_calls: true, reasoning_effort: "none" });
+    const rejected = await h.post(ask({ model: deepseek.model.id, stream, tools, tool_choice: named, reasoning_effort: "high" }));
+    expect(h.jobs[1]?.body).toMatchObject({ tool_choice: named, reasoning_effort: "high" });
+    expect(rejected.status).toBe(stream ? 200 : 502);
+    const text = await rejected.text();
+    expect(text).toContain("tool_choice_failed");
+    expect(text).not.toMatch(/get_time|call_1|\[DONE\]/);
+    expect(await settled(h,2)).toMatchObject({ status: "error", errorCode: "tool_choice_failed" });
+  });
+
+  it.each([false, true])("節點效能紀錄只包含時序和用量，不把心跳視為輸出 stream=%s", async (stream) => {
+    const empty = [{ choices: [{ index: 0, delta: { role: "assistant", content: "" } }] }, EVENTS[7], EVENTS[8], "[DONE]"];
+    let next = EVENTS as unknown[];
+    const h = await harness({ backend: () => ({ type: "text/event-stream", chunks: [": heartbeat\n\n", sse(next)] }) });
+    await (await h.post(ask({ stream }))).text();
+    const log = h.logs[0]!;
+    expect(log.locutusFirstOutputMs).toEqual(expect.any(Number));
+    expect(log.locutusFirstOutputMs).toBeLessThanOrEqual(log.latencyMs as number);
+    const ms = log.latencyMs as number;
+    expect(log.locutusEndToEndTokensPerSecond).toEqual(ms ? Math.round(25 * 100_000 / ms) / 100 : null);
+    expect(JSON.stringify(log)).not.toMatch(/查詢|想一下|get_weather|台北/);
+    next = empty;
+    await (await h.post(ask({ stream }))).text();
+    expect(h.logs[1]!.locutusFirstOutputMs).toBeNull();
+  });
+
+  it("指定工具不得夾帶額外回答、錯誤索引或重複的呼叫 ID", async () => {
+    const call = { id: "call_1", index: 1, type: "function", function: { name: "get_weather", arguments: "{}" } };
+    for (const extra of [
+      [{ index: 0, delta: {} }, { index: 1, delta: { tool_calls: [call] } }],
+      [{ index: 0, delta: { tool_calls: [{ ...call, index: -1 }] } }],
+      [{ index: 0, delta: { tool_calls: [call] } }],
+    ]) {
+      const events = [...EVENTS.slice(0, 6), { choices: extra }, ...EVENTS.slice(7)];
+      const h = await harness({ backend: () => ({ type: "text/event-stream", chunks: [sse(events)] }) });
+      const res = await h.post(ask({ stream: true, tools, tool_choice: named }));
+      const text = await res.text();
+      expect(text).toContain("tool_choice_failed");
+      expect(text).not.toMatch(/call_1|天氣|\[DONE\]/);
+      expect(await settled(h)).toMatchObject({ status: "error", errorCode: "tool_choice_failed" });
+    }
+  });
+
+  it("指定單一工具可成功，純文字或不完整參數不視為完成", async () => {
+    const h = await harness({ backend: () => ({ type: "text/event-stream", chunks: [sse(EVENTS.filter((_, index) => index !== 6))] }) });
+    const res = await h.post(ask({ tools, tool_choice: named, parallel_tool_calls: false }));
+    expect(res.status).toBe(200);
+    expect(h.jobs[0]!.body.tool_choice).toEqual(named);
+    const plain = await harness();
+    expect((await plain.post(ask({ tools, tool_choice: "required" }))).status).toBe(502);
+    const partial = await harness({ backend: () => ({ type: "text/event-stream", chunks: [sse(EVENTS.filter((_, index) => index !== 5 && index !== 6))] }) });
+    expect((await partial.post(ask({ tools, tool_choice: named }))).status).toBe(502);
+  });
 
   it("呼叫端要非串流：送給節點的是串流請求，回應由閘道組回完整的一個", async () => {
     const h = await harness({ backend: () => ({ type: "text/event-stream", chunks: pieces(sse(EVENTS), 37), usage: [40, 25] }) });

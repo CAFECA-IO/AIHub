@@ -1,8 +1,17 @@
 import { expect, it } from "vitest";
-import { locutusSupply, locutusDiagnostics } from "./locutus";
+import { locutusSupply, locutusDiagnostics, locutusCapacity } from "./locutus";
 const model = { id: "qwen", sha256: "a".repeat(64), formats: ["openai"], context: 8192, tools: true, maxOutputTokens: 2048 };
 const a = { address: "a", name: "a", linkedAt: 1, models: [model], accepting: true };
 const b = { ...a, linkedAt: 2, address: "b", models: [{ ...model, tools: false, context: 4096 }] };
+it("滿載跟已有請求等待分開計算，隔離中的版本不影響狀態", () => {
+  const one = { ...a, inFlight: 1, slots: 1 };
+  expect(locutusCapacity([one])).toMatchObject({ label: "滿載，新請求需排隊", active: 1, queued: 0, limit: 3 });
+  expect(locutusCapacity([{ ...one, inFlight: 2 }])).toMatchObject({ label: "已有 1 筆排隊", queued: 1 });
+  expect(locutusCapacity([{ ...one, accepting: false, inFlight: 4 }])).toMatchObject({ label: "佇列已滿（3 筆）", queued: 3 });
+  expect(locutusSupply([one, { ...b, slots: 2, inFlight: 0 }], true)[0]?.capacity.label).toBe("可接單");
+  expect(locutusSupply([one, { ...b, slots: 2, inFlight: 0, models: [{ ...model, sha256: "b".repeat(64) }] }], true)[0]?.capacity.label).toBe("滿載，新請求需排隊");
+  expect(locutusSupply([one], false)[0]?.capacity.label).toBe("暫不可用");
+});
 it("同版取共同規格，異版不可補位", () => {
   expect(locutusSupply([b, a], true)[0]).toMatchObject({ allowed: ["a", "b"], context: 4096, capabilities: { tools: false } });
   const other = { ...b, models: [{ ...model, sha256: "b".repeat(64) }] };

@@ -11,7 +11,7 @@ export type LocutusDispatch = (req: DispatchRequest) => Promise<DispatchResponse
  * Info: (20261219 - Luphia) 派給節點並包成 Response。沒有節點、節點都滿、節點在回應之前失敗時，回傳帶錯誤內容的 Response
  * （由相容路徑的上游錯誤處理轉成對外的錯誤）；呼叫端自己取消時丟出例外。
  */
-export async function locutusFetch(dispatch: LocutusDispatch, req: DispatchRequest, o: { aggregate?: boolean } = {}): Promise<Response> {
+export async function locutusFetch(dispatch: LocutusDispatch, req: DispatchRequest, o: { aggregate?: boolean; onFirstOutput?: () => void } = {}): Promise<Response> {
   let res: DispatchResponse;
   try {
     res = await dispatch(o.aggregate ? { ...req, body: streamingBody(req.body) } : req);
@@ -24,7 +24,7 @@ export async function locutusFetch(dispatch: LocutusDispatch, req: DispatchReque
   }
   // Info: (20261219 - Luphia) 沒有讀取收據的人：避免未處理的拒絕（收據由集線器自己保存）
   void res.receipt.catch(() => {});
-  if (o.aggregate && res.status === 200 && /event-stream/i.test(res.contentType)) return aggregateCompletion(res.body);
+  if (o.aggregate && res.status === 200 && /event-stream/i.test(res.contentType)) return aggregateCompletion(res.body, o.onFirstOutput);
   return new Response(res.body, { status: res.status, headers: { "content-type": res.contentType } });
 }
 
@@ -41,7 +41,7 @@ type Delta = { role?: string; content?: string | null; reasoning_content?: strin
 type Chunk = { id?: string; created?: number; model?: string; system_fingerprint?: string; choices?: { index?: number; delta?: Delta; finish_reason?: string | null }[]; usage?: unknown; error?: unknown };
 
 /** Info: (20261219 - Luphia) 把 Chat Completions 的串流組成非串流的回應。串流中有錯誤事件，或沒有正常結束，回 502。 */
-export async function aggregateCompletion(stream: ReadableStream<Uint8Array>): Promise<Response> {
+export async function aggregateCompletion(stream: ReadableStream<Uint8Array>, onFirstOutput?: () => void): Promise<Response> {
   const head: { id?: string; created?: number; model?: string; system_fingerprint?: string } = {};
   const choices = new Map<number, { content: string; reasoning: string; refusal: string; tools: Map<number, { id: string; type: string; name: string; args: string }>; finish: string | null }>();
   let usage: unknown;
@@ -68,6 +68,10 @@ export async function aggregateCompletion(stream: ReadableStream<Uint8Array>): P
       const acc = choices.get(i) ?? { content: "", reasoning: "", refusal: "", tools: new Map(), finish: null };
       choices.set(i, acc);
       const d = ch.delta ?? {};
+      if (onFirstOutput && (d.content || d.reasoning_content || d.refusal || d.tool_calls?.length)) {
+        onFirstOutput();
+        onFirstOutput = undefined;
+      }
       if (typeof d.content === "string") acc.content += d.content;
       if (typeof d.reasoning_content === "string") acc.reasoning += d.reasoning_content;
       if (typeof d.refusal === "string") acc.refusal += d.refusal;
@@ -115,12 +119,58 @@ export async function aggregateCompletion(stream: ReadableStream<Uint8Array>): P
 export const LOCUTUS_DEFAULT_MAX_TOKENS = 16_384;
 /** Info: (20261219 - Luphia) 請求沒指定時的思考等級 */
 export const LOCUTUS_DEFAULT_EFFORT = "low";
+
+export const TOOL_CHOICE_ERROR = "The Locutus model did not return the requested tool call. Check tool_choice, the declared functions and the output token limit.";
+
+// Info: (20270101 - Luphia) 閘道只支援一個回答，禁止把收集器沒有檢驗的第二個回答或異常索引轉交用戶端。
+export function validToolEvent(event: unknown): boolean {
+  const chunk = event as Chunk | null;
+  const choices = chunk?.choices;
+  if (!choices) return !!chunk?.usage;
+  if (!Array.isArray(choices) || choices.length > 1) return false;
+  if (!choices.length) return true;
+  const first = choices[0];
+  if (!first || (first.index ?? 0) !== 0 || !first.delta || typeof first.delta !== "object") return false;
+  const calls = first.delta.tool_calls;
+  return calls == null || (Array.isArray(calls) && calls.every((call) =>
+    typeof call?.index === "number" && Number.isSafeInteger(call.index) && call.index >= 0 && call.index < 65536 &&
+    (call.type == null || call.type === "function") &&
+    (call.id == null || typeof call.id === "string") &&
+    (call.function?.name == null || typeof call.function.name === "string") &&
+    (call.function?.arguments == null || typeof call.function.arguments === "string")
+  ));
+}
+
+// Info: (20270101 - Luphia) 檢查實際回應，避免把輸出遭截斷、工具名稱錯誤或沒有工具的回答當成成功。
+export function forcedToolCheck(body: Record<string, unknown>) {
+  const choice = body.tool_choice as { function?: { name?: string } } | string | undefined;
+  const named = typeof choice === "object" ? choice?.function?.name : undefined;
+  if (!named && choice !== "required") return null;
+  const allowed = new Set((body.tools as { function: { name: string } }[]).map((t) => t.function.name));
+  return (message: Record<string, unknown> | undefined, finish?: string | null) => {
+    const calls = message?.tool_calls;
+    if (finish !== "tool_calls" || !Array.isArray(calls) || !calls.length || (body.parallel_tool_calls === false && calls.length > 1)) return false;
+    const ids = new Set<string>();
+    return calls.every((call) => {
+      const fn = call?.function;
+      if (call?.type !== "function" || !allowed.has(fn?.name) || (named && named !== fn.name) || typeof fn.arguments !== "string") return false;
+      if (typeof call.id !== "string" || !call.id.trim() || ids.has(call.id)) return false;
+      ids.add(call.id);
+      try {
+        const args = JSON.parse(fn.arguments);
+        return args !== null && typeof args === "object" && !Array.isArray(args);
+      } catch {
+        return false;
+      }
+    });
+  };
+}
 /** Info: (20261219 - Luphia) 這些等級降為 high：建議的思考上限會用掉整個上下文 */
 const CAPPED_EFFORTS = new Set(["xhigh", "max"]);
 
 /**
  * Info: (20261219 - Luphia) Locutus 模型的請求限制，套在已經準備好的相容請求上：
- * - 沒指定思考等級時用 low；off 改寫成後端的 none；xhigh 降為 high（後端的等級是 none、low、medium、high）
+ * - 未指定思考等級時通常用 low。DeepSeek 的強制工具與結構化輸出預設直接回答，明示的思考等級優先。
  * - 沒指定輸出上限時用 16,384（仍受模型的 maxOutputTokens 限制）
  * - 估計的輸入超過上下文長度回 400；輸入加輸出超過時把輸出上限調降到放得下
  * 回傳被調整的參數名稱（寫進 x-aihub-adjusted）。
@@ -129,7 +179,9 @@ export function applyLocutusPolicy(t: CompatRequest, model: ModelInfo): string[]
   const adjusted: string[] = [];
   const effort = t.body.reasoning_effort;
   if (effort === undefined || effort === null) {
-    if (model.capabilities?.reasoning !== false) t.body.reasoning_effort = LOCUTUS_DEFAULT_EFFORT;
+    const direct = model.upstreamId === "deepseek-v4.1-flash-1214" &&
+      (t.body.tool_choice === "required" || typeof t.body.tool_choice === "object" || !!t.body.response_format);
+    if (model.capabilities?.reasoning === true) t.body.reasoning_effort = direct ? "none" : LOCUTUS_DEFAULT_EFFORT;
   }
   // Info: (20261219 - Luphia) 節點的後端（Strata）把「不思考」寫成 none
   else if (typeof effort === "string" && effort.toLowerCase() === "off") t.body.reasoning_effort = "none";

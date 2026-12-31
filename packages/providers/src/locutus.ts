@@ -62,10 +62,37 @@ export function locutusReady(m: LocutusReport) {
   return !m.startup && !m.issue && m.engine !== "unhealthy" && (!m.state || m.state === "ready");
 }
 
-interface Source {
+// Info: (20270101 - Luphia) 與 borg-locutus-link/1 一致。inFlight 包含已開始以及等待中的請求。
+export const LOCUTUS_QUEUE_LIMIT = 3;
+
+interface Capacity {
+  slots?: number;
+  inFlight?: number;
+  accepting: boolean;
+}
+
+export function locutusCapacity(nodes: readonly Capacity[]) {
+  let active = 0, queued = 0, slots = 0;
+  let idle = false;
+  for (const n of nodes) {
+    const count = n.inFlight ?? 0;
+    const available = n.slots ?? 0;
+    active += Math.min(count, available);
+    slots += available;
+    queued += Math.max(0, count - available);
+    if (n.accepting && count < available) idle = true;
+  }
+  const limit = nodes.length * LOCUTUS_QUEUE_LIMIT;
+  const accepting = nodes.some((n) => n.accepting);
+  const label = !accepting
+    ? queued && queued >= limit ? `佇列已滿（${queued} 筆）` : "暫不可用"
+    : idle || !slots ? "可接單" : queued ? `已有 ${queued} 筆排隊` : "滿載，新請求需排隊";
+  return { active, queued, slots, limit, label, idle };
+}
+
+interface Source extends Capacity {
   address: string;
   name: string;
-  accepting: boolean;
   linkedAt: number;
   models: LocutusReport[];
 }
@@ -86,7 +113,9 @@ export function locutusSupply(nodes: Source[], enabled: boolean) {
     const ready = sources.filter(({ model: m }) => locutusReady(m) && m.formats.includes("openai") && /^[a-f0-9]{64}$/i.test(m.sha256));
     const hash = ready[0]?.model.sha256;
     const same = ready.filter((x) => x.model.sha256 === hash);
-    const allowed = enabled && valid && !test ? same.filter((x) => x.node.accepting) : [];
+    const eligible = enabled && valid && !test ? same : [];
+    const allowed = eligible.filter((x) => x.node.accepting);
+    const capacity = locutusCapacity(eligible.map((x) => x.node));
     const specs = (same.length ? same : sources).map((x) => x.model);
     const limit = (key: "context" | "maxOutputTokens") => (specs.every((m) => m[key]) ? Math.min(...specs.map((m) => m[key]!)) : null);
     const all = (key: "tools" | "parallelToolCalls" | "reasoning") => specs.every((m) => m[key] === true);
@@ -94,7 +123,7 @@ export function locutusSupply(nodes: Source[], enabled: boolean) {
       tools: all("tools"),
       parallelToolCalls: all("tools") && all("parallelToolCalls"),
       reasoning: all("reasoning"),
-      toolChoice: specs.every((m) => m.toolChoice === "any") ? "any" : specs.every((m) => m.toolChoice === "required" || m.toolChoice === "any") ? "required" : "auto",
+      toolChoice: !all("tools") ? "auto" : specs.every((m) => m.toolChoice === "any") ? "any" : specs.every((m) => m.toolChoice === "required" || m.toolChoice === "any") ? "required" : "auto",
       responseFormat: specs.every((m) => m.responseFormat === "json_schema")
         ? "json_schema"
         : specs.every((m) => m.responseFormat === "json_schema" || m.responseFormat === "json_object")
@@ -104,6 +133,6 @@ export function locutusSupply(nodes: Source[], enabled: boolean) {
     const context = limit("context"),
       maxOutputTokens = limit("maxOutputTokens");
     const revision = JSON.stringify([hash, context, maxOutputTokens, capabilities]);
-    return { id, test, valid, sources, hash, conflict: ready.length > same.length, allowed: allowed.map((x) => x.node.address), context, maxOutputTokens, capabilities, revision };
+    return { id, test, valid, sources, hash, conflict: ready.length > same.length, allowed: allowed.map((x) => x.node.address), capacity, context, maxOutputTokens, capabilities, revision };
   });
 }

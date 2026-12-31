@@ -18,7 +18,9 @@ export interface ModelInfo {
   capabilities?: ModelCapabilities;
 }
 
-export const capsOf = (m: ModelInfo): ModelCapabilities => m.capabilities ?? DEFAULT_CAPABILITIES;
+// Info: (20270101 - Luphia) 舊節點沒有宣告能力時，不能套用一般供應商的樂觀預設。
+const UNREPORTED: ModelCapabilities = Object.freeze({ tools: false, toolChoice: "auto", parallelToolCalls: false, responseFormat: "none", reasoning: false });
+export const capsOf = (m: ModelInfo): ModelCapabilities => m.capabilities ?? (m.provider === "locutus" ? UNREPORTED : DEFAULT_CAPABILITIES);
 
 /** Info: (20261219 - Luphia) Claude 5.x 的 Opus／Sonnet／Fable 會自行思考，不接受強制呼叫工具（2026-12-12 以真實請求確認） */
 const CLAUDE_THINKING: ModelCapabilities = { ...DEFAULT_CAPABILITIES, toolChoice: "auto", reasoning: true };

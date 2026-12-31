@@ -3,6 +3,21 @@
 > 2026-12-16。AIHub 提出，由 Borg 專案處理。背景與 AIHub 端的設計：AIHub `docs/PLAN.md` 第 18 節（硬體與 Caloud 的 GPU 規則在 17.3）。
 > 協定沿用 Borg 的 `borg-locutus-link/1`（Borg `docs/spec/locutus-platform-link.md`），AIHub 實作集線器端，不要求修改協定。
 
+## DeepSeek l011
+
+2027-01-01 更新。以下為現行 DeepSeek 驗收條件。後面的 Qwen 配額、模型預設值與測試案例保留為早期需求紀錄。
+
+| 項目 | 驗收方式 |
+| --- | --- |
+| 資源 | AIHub 合計 13 核、101 GiB，Locutus 使用 8 核、96 GiB，一個槽位、32,768 tokens。保留 `gpu_singleton: true`，省略 `gpu_memory` 以預留整張卡。Caloud 監控分別顯示排程預留與整卡實際用量。 |
+| 部署 | 在確認 `ghcr.io/cafeca-io/borg-locutus:l011` 已可拉取後才更新 Compose 標籤。保留原資料卷、權重與節點身分。若退回 l010，仍要保留整張卡。 |
+| 回報 | `locutus/deepseek-v4.1-flash-1214` 對應 Strata 的 `deepseek-v4.1-flash-gsq-rco-iq1_s`。比對健康、已載入清單、實際模板及引擎 dsv41 0.1.99。節點自檢失敗、版本不符、斷線或回報逾期皆不可派送。 |
+| 權限及能力 | 以內部金鑰確認模型清單的 `capabilities` 與後臺相符。驗證過的 1214 應提供推理、工具、平行工具、`tool_choice: "any"`（含指定名稱）與 `response_format: "json_schema"`。同一代號只採相同權重版本的共同能力。 |
+| 嚴格輸出 | 使用 `strict: true` 且根類型為物件。指定整數 23 成功。無效類型回 400，互斥上下限、額外欄位或缺少必填值均須回 502 與 `structured_output_failed`。串流已經開始時以 SSE 錯誤事件結束，不能回傳驗證失敗的答案。 |
+| 工具 | 用兩個候選函式分別測試指定名稱、強制呼叫與平行呼叫。未宣告的工具在派送前回 400。強制呼叫結果缺失、參數截斷、名稱不符或重複呼叫識別碼時，回 502 或 `tool_choice_failed` 串流錯誤。格式驗證適用於最後回答，工具回合另依工具選擇檢核。 |
+| 效能 | 比較第一筆與重複請求的首段延遲和端到端輸出速度。長上下文與連續請求另測，同步記錄整卡顯存、容器 CPU、記憶體與磁碟 I/O。禁止用模擬輸出推估實卡速度。 |
+| 排隊 | 分別檢查空槽、滿載無人排隊、已有一筆排隊、三筆佇列已滿與請求完成後恢復。所有相符節點的佇列都滿時，從可用清單移除模型。 |
+
 ## 1. 目的
 
 AIHub 要把 Locutus 節點當成一個模型來源（供應商 `locutus`），先只給 AIHub 的內部服務金鑰試行，不對外開放、不標價。節點是 `locutusd` 加 Strata，跑在 Caloud 的 GPU 節點 `cafeca-aihub-001`，與 AIHub 在同一個 Caloud 專案內，以 compose 內網連到 AIHub 的集線器。
@@ -11,7 +26,7 @@ AIHub 要把 Locutus 節點當成一個模型來源（供應商 `locutus`），�
 AIHub gateway（集線器 ws://gateway:8080/locutus/link）◀─節點連入─ locutusd ─HTTP→ Strata ─ RTX A6000
 ```
 
-## 2. 執行環境（已知事實）
+## 2. 初期 Qwen 執行環境（2026-12-16）
 
 | 項目 | 內容 |
 | --- | --- |

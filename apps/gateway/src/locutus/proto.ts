@@ -2,7 +2,7 @@
  * Info: (20261219 - Luphia) Locutus 平台連線 `borg-locutus-link/1` 的訊框與簽章文字（Borg `docs/spec/locutus-platform-link.md`）。
  * 節點端的實作在 Borg 的 `crates/borg-locutus/src/link.rs`；這裡的文字格式必須與它逐字相同。
  */
-import { locutusIssues, locutusStages, type LocutusReport } from "@aihub/providers";
+import { LOCUTUS_QUEUE_LIMIT, locutusIssues, locutusStages, type LocutusReport } from "@aihub/providers";
 import { createHash } from "node:crypto";
 
 export const LINK_DOMAIN = "borg-locutus-link/1";
@@ -12,7 +12,7 @@ export const LINK_VERSION = 1;
 export const PATHS = ["chat/completions", "messages"] as const;
 export type LinkPath = (typeof PATHS)[number];
 /** Info: (20261219 - Luphia) 進行中的請求超過 slots + QUEUE 時不再派給那個節點 */
-export const QUEUE = 3;
+export const QUEUE = LOCUTUS_QUEUE_LIMIT;
 /** Info: (20261219 - Luphia) hello 的 ts 與集線器時間最多相差幾秒 */
 export const MAX_SKEW_S = 120;
 
