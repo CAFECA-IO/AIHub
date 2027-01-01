@@ -20,7 +20,12 @@ export interface LinkServerOptions {
  */
 export function attachLocutusLink(server: Server, hub: LocutusHub, o: LinkServerOptions = {}): () => void {
   const path = o.path ?? LINK_PATH;
-  const wss = new WebSocketServer({ noServer: true, maxPayload: o.maxPayload ?? 32 * 1024 * 1024 });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: o.maxPayload ?? 32 * 1024 * 1024,
+    // Info: (20270101 - Luphia) 節點在連線後才驗證身分，握手時不接受訊息壓縮，避免驗證前的解壓縮負擔。
+    perMessageDeflate: false,
+  });
   const alive = new WeakMap<WebSocket, boolean>();
 
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {

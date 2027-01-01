@@ -22,7 +22,7 @@ async function start(pingMs?: number) {
 
 /** Info: (20261219 - Luphia) 以真的 WebSocket 連線扮演節點 */
 function client(url: string) {
-  const ws = new WebSocket(url);
+  const ws = new WebSocket(url, { perMessageDeflate: true });
   const frames: Array<Record<string, any>> = [];
   const waiters: Array<() => void> = [];
   ws.on("message", (d) => {
@@ -44,6 +44,13 @@ function client(url: string) {
 }
 
 describe("WebSocket 入口", () => {
+  it("節點要求訊息壓縮時仍以未壓縮的連線進行驗證", async () => {
+    const { url } = await start();
+    const c = client(`${url}/locutus/link`);
+    await c.next("challenge");
+    expect(c.ws.extensions).not.toContain("permessage-deflate");
+  });
+
   it("節點連上、通過驗證、處理一個串流請求並送回收據", async () => {
     const { hub, url } = await start();
     const node = testNode(HARDHAT0);
