@@ -87,16 +87,21 @@ const locutusHub = new LocutusHub({
     const node = await findEnabledLocutusNode(db, address);
     return node ? { name: node.name } : null;
   },
+  canDispatch: async (address, model, revision) => {
+    const entry = (await currentSupply(true)).find((m) => m.id === model && m.revision === revision);
+    return entry?.allowed.includes(address) ?? false;
+  },
   onLinked: (address, agent) => touchLocutusNode(db, address, agent),
   saveReceipt: (r) => insertLocutusReceipt(db, r),
   // Info: (20261219 - Luphia) 只有節點與計量資料，不含請求與回應內容
   log: (e) => console.log(JSON.stringify(e)),
 });
-async function currentSupply() {
+async function currentSupply(includingFull = false) {
   const [provider, nodes] = await Promise.all([getProvider(db, "locutus"), listLocutusNodes(db)]);
   const allowed = new Set(nodes.filter((n) => n.enabled).map((n) => n.address));
   return locutusSupply(
-    locutusHub.status().filter((n) => allowed.has(n.address)),
+    // Info: (20270102 - Luphia) 僅模型清單需要過濾滿載。分詞不佔槽位，派送與出隊在集線器檢查剩餘容量。
+    locutusHub.status().filter((n) => allowed.has(n.address)).map((n) => includingFull ? { ...n, accepting: true } : n),
     Boolean(provider?.enabled),
   );
 }
@@ -161,8 +166,13 @@ const app = createApp({
       });
     },
     fetch,
+    locutusTokenize: async (r) => {
+      const match = (await currentSupply(true)).find((m) => m.id === r.model && m.revision === r.revision);
+      if (!match?.allowed.length) throw new HubError(503, "Locutus model availability changed", "no_node");
+      return locutusHub.tokenize(r, match.allowed);
+    },
     locutus: async (r) => {
-      const match = (await currentSupply()).find((m) => m.id === r.model && m.revision === r.revision);
+      const match = (await currentSupply(true)).find((m) => m.id === r.model && m.revision === r.revision);
       if (!match?.allowed.length) throw new HubError(503, "Locutus model availability changed", "no_node");
       return locutusHub.dispatch(r, match.allowed);
     },

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { it, expect } from "vitest";
-import { createDb, runMigrations, schema, usagePerformance, createInternalKey, modelImpact, financeVersions, setFinanceParams, getFinanceParams } from "./index";
+import { createDb, runMigrations, schema, usagePerformance, createInternalKey, modelImpact, financeVersions, setFinanceParams, getFinanceParams, beginRequest, finishRequest, recentLocutusTimings } from "./index";
 
 const url = process.env.AIHUB_PERFORMANCE_TEST_DB;
 it.skipIf(!url)("跨期去重、排除內部金鑰、按帳號分攤且篩選模型不改變貢獻", async () => {
@@ -79,6 +79,40 @@ it.skipIf(!url)("跨期去重、排除內部金鑰、按帳號分攤且篩選模
     const params = await getFinanceParams(db);
     await setFinanceParams(db, account, params);
     expect((await financeVersions(db))[0]).toMatchObject({ source: "manual", fxRatePercent: params.fxRatePercent, fxBase: params.fxBase });
+  } finally {
+    await close();
+  }
+});
+it.skipIf(!url)("Locutus 正常及逾時請求各結算一次，保留時間欄位且不需收據", async () => {
+  await runMigrations(url!, resolve(import.meta.dirname, "../migrations"));
+  const { db, close } = createDb(url!);
+  try {
+    const apiKeyId = await createInternalKey(db, {
+      name: "locutus", keyHash: crypto.randomUUID(), keyPrefix: "test", createdBy: "admin", budgetMicro: null, note: null,
+    });
+    const modelId = "locutus/" + crypto.randomUUID();
+    for (const status of ["ok", "error"] as const) {
+      const r = await beginRequest(db, {
+        account: "internal", apiKeyId, keyLimitMicro: null, modelId, provider: "locutus", stream: true,
+        reserveMicro: 0n, internal: { budgetMicro: null },
+      });
+      if (!r.ok) throw new Error(r.reason);
+      const f = {
+        requestId: r.requestId, status, costMicro: 0n, latencyMs: 410,
+        promptTokens: status === "ok" ? 100 : 0, completionTokens: status === "ok" ? 12 : 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+        errorCode: status === "ok" ? null : "locutus_queue_timeout",
+        locutusTiming: {
+          lane: "interactive" as const, source: "strata" as const, inputTokens: 100, tokenizeMs: 3, queueMs: status === "ok" ? 0 : 400,
+          ...(status === "ok" ? { prefillMs: 103.4, decodeMs: 210.7 } : {}),
+        },
+      };
+      expect(await finishRequest(db, f)).toBe(true);
+      expect(await finishRequest(db, { ...f, latencyMs: 999 })).toBe(false);
+    }
+    const records = (await recentLocutusTimings(db)).filter((r) => r.modelId === modelId);
+    expect(records).toHaveLength(2);
+    expect(records.find((r) => r.status === "error")).toMatchObject({ promptTokens: 0, latencyMs: 410, timing: { queueMs: 400 } });
+    expect(records.find((r) => r.status === "ok")).toMatchObject({ promptTokens: 100, latencyMs: 410, timing: { queueMs: 0, prefillMs: 103.4 } });
   } finally {
     await close();
   }

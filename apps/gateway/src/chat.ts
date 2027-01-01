@@ -29,6 +29,7 @@ import type { Catalog } from "./catalog";
 import { captureKnowledge, type SaveKnowledge } from "./knowledge";
 import { handleCompat } from "./compat";
 import { visibleTo } from "./catalog";
+import type { LocutusTokenize } from "./locutus/tokenizer";
 import type { LocutusDispatch } from "./locutus/upstream";
 
 export interface ChatDeps {
@@ -44,6 +45,7 @@ export interface ChatDeps {
   saveKnowledge?: SaveKnowledge;
   /** Info: (20261219 - Luphia) Locutus 集線器的派單；未提供時 Locutus 的模型回 503 */
   locutus?: LocutusDispatch;
+  locutusTokenize?: LocutusTokenize;
 }
 
 /** Info: (20261219 - Luphia) 單次上游呼叫的時限。孤兒請求的回收時限必須比它長。 */
@@ -121,7 +123,7 @@ export function mapUpstreamError(status: number, body: unknown): { status: Conte
   return { status: 502, type: "upstream_error", code: upstreamType, message: "The upstream provider returned an error." };
 }
 
-export function createChatHandler(deps: ChatDeps) {
+export function createChatHandler(deps: ChatDeps, mode: "completion" | "tokenize" = "completion") {
   const log = deps.log ?? (() => {});
 
   return async (c: Context<{ Variables: { apiKey: ApiKeyInfo } }>) => {
@@ -134,13 +136,15 @@ export function createChatHandler(deps: ChatDeps) {
     } catch {
       return c.json(err("Request body must be valid JSON.", "invalid_request_error", "invalid_json"), 400);
     }
-    const resolved = await deps.catalog.resolve(req?.model);
+    // Info: (20270102 - Luphia) 內部請求仍可在滿載時分詞，派單則回報忙碌。模型清單只列能接單的節點。
+    const resolved = await deps.catalog.resolve(req?.model, { includeBusyLocutus: Boolean(key.internal) });
     // Info: (20261219 - Luphia) 僅限內部的模型對一般金鑰等同不存在
-    if (!resolved || !visibleTo(resolved, key)) return c.json(err(`The model \`${String(req?.model)}\` does not exist. See GET /v1/models.`, "invalid_request_error", "model_not_found", "model"), 404);
+    const countOnly = mode === "tokenize";
+    if (!resolved || !visibleTo(resolved, key) || (countOnly && (!key.internal || resolved.kind !== "locutus"))) return c.json(err(`The model \`${String(req?.model)}\` does not exist. See GET /v1/models.`, "invalid_request_error", "model_not_found", "model"), 404);
     const { model, apiKey, baseUrl } = resolved;
     if (!apiKey) return c.json(err("This provider is not configured.", "upstream_error", "provider_unavailable"), 503);
     // Info: (20261219 - Luphia) OpenAI 相容的上游：請求原樣轉發
-    if (resolved.kind !== "anthropic") return handleCompat(c, deps, req, { ...resolved, apiKey }, started);
+    if (resolved.kind !== "anthropic") return handleCompat(c, deps, req, { ...resolved, apiKey }, started, countOnly);
 
     let t;
     try {

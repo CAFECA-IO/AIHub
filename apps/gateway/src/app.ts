@@ -153,8 +153,10 @@ export function createApp(deps: AppDeps = {}) {
   });
 
   if (deps.chat) {
-    const chat = createChatHandler({ ...deps.chat, getBalanceMicro: deps.getBalanceMicro ?? (async () => 0n) });
-    app.post("/v1/chat/completions", requireApiKey, bodyLimit({ maxSize: 20 * 1024 * 1024, onError: (c) => c.json(apiError("Request body is too large (limit 20 MB).", "invalid_request_error", "request_too_large"), 413) }), chat);
+    const chat = { ...deps.chat, getBalanceMicro: deps.getBalanceMicro ?? (async () => 0n) };
+    const chatLimit = bodyLimit({ maxSize: 20 * 1024 * 1024, onError: (c) => c.json(apiError("Request body is too large (limit 20 MB).", "invalid_request_error", "request_too_large"), 413) });
+    app.post("/v1/chat/completions", requireApiKey, chatLimit, createChatHandler(chat));
+    app.post("/v1/tokenize", requireApiKey, chatLimit, createChatHandler(chat, "tokenize"));
 
     // Info: (20261219 - Luphia) Anthropic 原生端點：請求與回應原樣直通，可直接搭配 Anthropic SDK 使用
     const messagesLimit = bodyLimit({ maxSize: 32 * 1024 * 1024, onError: (c) => c.json(anthropicError("request_too_large", "Request body is too large (limit 32 MB)."), 413) });

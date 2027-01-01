@@ -2,7 +2,7 @@
  * Info: (20261219 - Luphia) 把集線器當成一個 OpenAI 相容的上游：閘道的相容路徑照常準備請求、解析回應與計費，
  * 只有「送出去」這一步改成派給 Locutus 節點。另外是 Locutus 模型的請求限制（思考等級、輸出上限、上下文）。
  */
-import { BadRequestError, sseData, type CompatRequest, type ModelInfo } from "@aihub/providers";
+import { sseData, type CompatRequest, type ModelInfo } from "@aihub/providers";
 import { HubError, type DispatchRequest, type DispatchResponse } from "./hub";
 
 export type LocutusDispatch = (req: DispatchRequest) => Promise<DispatchResponse>;
@@ -11,20 +11,20 @@ export type LocutusDispatch = (req: DispatchRequest) => Promise<DispatchResponse
  * Info: (20261219 - Luphia) 派給節點並包成 Response。沒有節點、節點都滿、節點在回應之前失敗時，回傳帶錯誤內容的 Response
  * （由相容路徑的上游錯誤處理轉成對外的錯誤）；呼叫端自己取消時丟出例外。
  */
-export async function locutusFetch(dispatch: LocutusDispatch, req: DispatchRequest, o: { aggregate?: boolean; onFirstOutput?: () => void } = {}): Promise<Response> {
+export async function locutusFetch(dispatch: LocutusDispatch, req: DispatchRequest, o: { aggregate?: boolean; onEvent?: (event: Record<string, unknown>) => void } = {}): Promise<Response> {
   let res: DispatchResponse;
   try {
     res = await dispatch(o.aggregate ? { ...req, body: streamingBody(req.body) } : req);
   } catch (e) {
     if (!(e instanceof HubError) || e.reason === "aborted") throw e;
-    const type = e.reason === "no_node" ? "locutus_unavailable" : e.reason === "busy" ? "locutus_busy" : e.reason === "unlinked" ? "locutus_unlinked" : "locutus_node_error";
+    const type = e.reason === "queue_timeout" ? "locutus_queue_timeout" : e.reason === "no_node" ? "locutus_unavailable" : e.reason === "busy" ? "locutus_busy" : e.reason === "unlinked" ? "locutus_unlinked" : "locutus_node_error";
     // Info: (20261219 - Luphia) 節點回報的 4xx（不供應這個模型或格式）是平臺的設定問題，不是呼叫端的請求錯誤：一律以 503 表示暫時不可用
     const status = e.reason === "node" && e.status >= 500 && e.status !== 503 ? 502 : 503;
-    return Response.json({ error: { type, message: e.message } }, { status, headers: e.reason === "busy" ? { "retry-after": "10" } : {} });
+    return Response.json({ error: { type, message: e.message } }, { status, headers: e.reason === "busy" || e.reason === "queue_timeout" ? { "retry-after": "10" } : {} });
   }
   // Info: (20261219 - Luphia) 沒有讀取收據的人：避免未處理的拒絕（收據由集線器自己保存）
   void res.receipt.catch(() => {});
-  if (o.aggregate && res.status === 200 && /event-stream/i.test(res.contentType)) return aggregateCompletion(res.body, o.onFirstOutput);
+  if (o.aggregate && res.status === 200 && /event-stream/i.test(res.contentType)) return aggregateCompletion(res.body, o.onEvent);
   return new Response(res.body, { status: res.status, headers: { "content-type": res.contentType } });
 }
 
@@ -32,7 +32,7 @@ export async function locutusFetch(dispatch: LocutusDispatch, req: DispatchReque
  * Info: (20261219 - Luphia) 對節點一律用串流（Borg 的要求）：節點的取消要等後端送出下一段資料才生效，非串流請求只能等整個算完，
  * 逾時或節點收尾時 GPU 會被白白佔住。呼叫端要非串流回應時，由閘道把串流組回一個完整的回應。
  */
-function streamingBody(body: string): string {
+export function streamingBody(body: string): string {
   const v = JSON.parse(body) as Record<string, unknown>;
   return JSON.stringify({ ...v, stream: true, stream_options: { ...(v.stream_options as object | undefined), include_usage: true } });
 }
@@ -41,7 +41,7 @@ type Delta = { role?: string; content?: string | null; reasoning_content?: strin
 type Chunk = { id?: string; created?: number; model?: string; system_fingerprint?: string; choices?: { index?: number; delta?: Delta; finish_reason?: string | null }[]; usage?: unknown; error?: unknown };
 
 /** Info: (20261219 - Luphia) 把 Chat Completions 的串流組成非串流的回應。串流中有錯誤事件，或沒有正常結束，回 502。 */
-export async function aggregateCompletion(stream: ReadableStream<Uint8Array>, onFirstOutput?: () => void): Promise<Response> {
+export async function aggregateCompletion(stream: ReadableStream<Uint8Array>, onEvent?: (event: Record<string, unknown>) => void): Promise<Response> {
   const head: { id?: string; created?: number; model?: string; system_fingerprint?: string } = {};
   const choices = new Map<number, { content: string; reasoning: string; refusal: string; tools: Map<number, { id: string; type: string; name: string; args: string }>; finish: string | null }>();
   let usage: unknown;
@@ -57,6 +57,7 @@ export async function aggregateCompletion(stream: ReadableStream<Uint8Array>, on
     } catch {
       continue;
     }
+    onEvent?.(c);
     if (c.error) return Response.json({ error: c.error }, { status: 502 });
     head.id ??= c.id;
     head.created ??= c.created;
@@ -68,10 +69,6 @@ export async function aggregateCompletion(stream: ReadableStream<Uint8Array>, on
       const acc = choices.get(i) ?? { content: "", reasoning: "", refusal: "", tools: new Map(), finish: null };
       choices.set(i, acc);
       const d = ch.delta ?? {};
-      if (onFirstOutput && (d.content || d.reasoning_content || d.refusal || d.tool_calls?.length)) {
-        onFirstOutput();
-        onFirstOutput = undefined;
-      }
       if (typeof d.content === "string") acc.content += d.content;
       if (typeof d.reasoning_content === "string") acc.reasoning += d.reasoning_content;
       if (typeof d.refusal === "string") acc.refusal += d.refusal;
@@ -172,10 +169,10 @@ const CAPPED_EFFORTS = new Set(["xhigh", "max"]);
  * Info: (20261219 - Luphia) Locutus 模型的請求限制，套在已經準備好的相容請求上：
  * - 未指定思考等級時通常用 low。DeepSeek 的強制工具與結構化輸出預設直接回答，明示的思考等級優先。
  * - 沒指定輸出上限時用 16,384（仍受模型的 maxOutputTokens 限制）
- * - 估計的輸入超過上下文長度回 400；輸入加輸出超過時把輸出上限調降到放得下
+ * - 分詞前先固定會影響聊天模板的參數，上下文限制在計算完輸入長度後套用
  * 回傳被調整的參數名稱（寫進 x-aihub-adjusted）。
  */
-export function applyLocutusPolicy(t: CompatRequest, model: ModelInfo): string[] {
+export function normalizeLocutus(t: CompatRequest, model: ModelInfo): string[] {
   const adjusted: string[] = [];
   const effort = t.body.reasoning_effort;
   if (effort === undefined || effort === null) {
@@ -190,15 +187,7 @@ export function applyLocutusPolicy(t: CompatRequest, model: ModelInfo): string[]
     adjusted.push("reasoning_effort");
   }
 
-  let max = t.maxTokensExplicit ? t.maxTokens : Math.min(LOCUTUS_DEFAULT_MAX_TOKENS, model.maxOutputTokens ?? Infinity);
-  if (model.contextWindow !== null) {
-    const room = model.contextWindow - t.estimatedInputTokens;
-    if (room < 1) throw new BadRequestError(`This request is too long for \`${model.id}\`: about ${t.estimatedInputTokens} input tokens, the context window is ${model.contextWindow}.`, "messages");
-    if (max > room) {
-      max = room;
-      if (t.maxTokensExplicit) adjusted.push("max_tokens");
-    }
-  }
+  const max = t.maxTokensExplicit ? t.maxTokens : Math.min(LOCUTUS_DEFAULT_MAX_TOKENS, model.maxOutputTokens ?? Infinity);
   t.maxTokens = max;
   t.body[t.maxTokensParam] = max;
   return adjusted;

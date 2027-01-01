@@ -38,7 +38,8 @@ export function attachLocutusLink(server: Server, hub: LocutusHub, o: LinkServer
       alive.set(ws, true);
       const session = hub.accept({
         send: (text) => {
-          if (ws.readyState === ws.OPEN) ws.send(text);
+          if (ws.readyState !== ws.OPEN) throw new Error("Locutus link closed");
+          ws.send(text);
         },
         close: () => ws.close(),
       });

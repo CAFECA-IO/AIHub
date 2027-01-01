@@ -68,6 +68,9 @@ export const LOCUTUS_QUEUE_LIMIT = 3;
 interface Capacity {
   slots?: number;
   inFlight?: number;
+  queue?: LocutusQueue;
+  tokenizer?: boolean;
+  tokenizing?: number;
   accepting: boolean;
 }
 
@@ -77,9 +80,10 @@ export function locutusCapacity(nodes: readonly Capacity[]) {
   for (const n of nodes) {
     const count = n.inFlight ?? 0;
     const available = n.slots ?? 0;
-    active += Math.min(count, available);
+    const waiting = n.queue ? n.queue.interactive.waiting + n.queue.batch.waiting : Math.max(0, count - available);
+    active += count - waiting;
     slots += available;
-    queued += Math.max(0, count - available);
+    queued += waiting;
     if (n.accepting && count < available) idle = true;
   }
   const limit = nodes.length * LOCUTUS_QUEUE_LIMIT;
@@ -135,4 +139,24 @@ export function locutusSupply(nodes: Source[], enabled: boolean) {
     const revision = JSON.stringify([hash, context, maxOutputTokens, capabilities]);
     return { id, test, valid, sources, hash, conflict: ready.length > same.length, allowed: allowed.map((x) => x.node.address), capacity, context, maxOutputTokens, capabilities, revision };
   });
+}
+
+// Info: (20270102 - Luphia) 以含聊天模板的輸入長度分流。即時等待上限不包含已派送後的推理。
+export const LOCUTUS_INTERACTIVE_LIMIT = 128 * 1024;
+export const LOCUTUS_INTERACTIVE_WAIT_MS = 10_000;
+export const LOCUTUS_BATCH_WAIT_MS = 600_000;
+export type LocutusLane = "interactive" | "batch";
+export type LocutusQueue = Record<LocutusLane, {
+  running: number;
+  waiting: number;
+  oldestWaitMs: number;
+  cancelling: number;
+  awaitingOutput: number;
+  reasoning: number;
+  responding: number;
+  longestRunMs: number;
+}>;
+
+export function locutusLane(inputTokens: number, batch = false): LocutusLane {
+  return batch || inputTokens > LOCUTUS_INTERACTIVE_LIMIT ? "batch" : "interactive";
 }

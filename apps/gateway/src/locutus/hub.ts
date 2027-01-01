@@ -6,7 +6,10 @@
  *
  * 這個檔案不碰網路：連線以 `LinkSocket` 表示，WebSocket 的接法在 `ws.ts`，測試可以直接餵訊框。
  */
-import { locutusDiagnostics, locutusReady, locutusSupply } from "@aihub/providers";
+import type { LocutusTiming } from "@aihub/db";
+import { HubError } from "./errors";
+import { fingerprint, Tokenizer, type TokenCount } from "./tokenizer";
+import { locutusDiagnostics, locutusReady, locutusSupply, type LocutusLane, type LocutusQueue } from "@aihub/providers";
 import { randomBytes, randomUUID } from "node:crypto";
 import { verifyMessage } from "viem";
 import {
@@ -80,26 +83,21 @@ export interface HubDeps {
   now?: () => number;
   /** Info: (20261219 - Luphia) 等 hello 的時限，預設 15 秒 */
   helloTimeoutMs?: number;
+  /** Info: (20270102 - Luphia) 出隊前確認節點授權、供應商與模型版本仍有效。 */
+  canDispatch?: (address: string, model: string, revision?: string) => Promise<boolean>;
 }
 
-/** Info: (20261219 - Luphia) 派單失敗：沒有節點、節點忙碌、節點在送出開頭前失敗或斷線 */
-export class HubError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    /** Info: (20261219 - Luphia) no_node：沒有節點供應這個模型；busy：都滿了；node：節點回報失敗；unlinked：節點斷線；aborted：呼叫端取消 */
-    readonly reason: "no_node" | "busy" | "node" | "unlinked" | "aborted",
-  ) {
-    super(message);
-    this.name = "HubError";
-  }
-}
+export { HubError } from "./errors";
 
 export interface DispatchRequest {
   /** Info: (20261219 - Luphia) 節點宣告的模型 id（也必須是 body.model） */
   model: string;
   path: LinkPath;
   revision?: string;
+  timing?: LocutusTiming;
+  started?: number;
+  maxWaitMs?: number;
+  counted?: TokenCount | null;
   /** Info: (20261219 - Luphia) 請求的 JSON 原文；收據的請求雜湊以這段文字計算 */
   body: string;
   /** Info: (20261219 - Luphia) 閘道的請求編號；寫進收據紀錄，方便和請求紀錄對照 */
@@ -127,6 +125,9 @@ export interface NodeStatus {
   agent: string | null;
   slots: number;
   inFlight: number;
+  queue: LocutusQueue;
+  tokenizer: boolean;
+  tokenizing: number;
   accepting: boolean;
   models: NodeModel[];
   linkedAt: number;
@@ -136,6 +137,13 @@ export interface NodeStatus {
 }
 
 interface Job {
+  request: DispatchRequest;
+  queuedAt: number;
+  sentAt: number | null;
+  cancelled: boolean;
+  queued: boolean;
+  lane: LocutusLane;
+  timer?: ReturnType<typeof setTimeout>;
   sha256: string;
   id: string;
   requestId: string | null;
@@ -155,6 +163,9 @@ interface Node {
   hello: Hello;
   socket: LinkSocket;
   jobs: Map<string, Job>;
+  tokenizer: Tokenizer;
+  picking: boolean;
+  interactiveStreak: number;
   linkedAt: number;
   reportedAt: number | null;
   invalidReceipts: number;
@@ -162,11 +173,36 @@ interface Node {
 
 const REPORT_TTL_MS = 25_000;
 const hasCapacity = (n: Node) => n.jobs.size < n.hello.slots + QUEUE;
-// Info: (20270101 - Luphia) 先找空槽，全部滿載才比較等待人數。同等條件保留原有最少工作數優先。
-function compareLoad(a: Node, b: Node) {
+// Info: (20270102 - Luphia) 先找空槽。全部滿載且等候人數相同時，讓即時請求避開正在跑長文的節點。
+function compareLoad(a: Node, b: Node, lane?: LocutusLane) {
   const delay = (n: Node) => Math.max(0, n.jobs.size - n.hello.slots + 1);
-  return delay(a) - delay(b) || a.jobs.size - b.jobs.size;
+  const activeBatches = (n: Node) => [...n.jobs.values()].filter((j) => j.sentAt !== null && j.lane === "batch").length;
+  return delay(a) - delay(b) ||
+    (lane === "interactive" && delay(a) > 0 ? activeBatches(a) - activeBatches(b) : 0) ||
+    a.jobs.size - b.jobs.size;
 }
+const queueTimeout = () => new HubError(503, "Locutus queue wait limit reached. Retry later or use the batch queue.", "queue_timeout");
+
+function queueState(n: Node, now: number): LocutusQueue {
+  const lane = () => ({ running: 0, waiting: 0, oldestWaitMs: 0, cancelling: 0, awaitingOutput: 0, reasoning: 0, responding: 0, longestRunMs: 0 });
+  const state = { interactive: lane(), batch: lane() };
+  for (const job of n.jobs.values()) {
+    const row = state[job.lane];
+    if (job.sentAt === null) {
+      row.waiting++;
+      row.oldestWaitMs = Math.max(row.oldestWaitMs, now - job.queuedAt);
+    } else if (job.cancelled) row.cancelling++;
+    else {
+      row.running++;
+      row.longestRunMs = Math.max(row.longestRunMs, now - job.sentAt);
+      if (job.request.timing?.firstVisibleMs !== undefined) row.responding++;
+      else if (job.request.timing?.firstOutputMs !== undefined) row.reasoning++;
+      else row.awaitingOutput++;
+    }
+  }
+  return state;
+}
+
 const encoder = new TextEncoder();
 const frame = (v: Record<string, unknown>) => JSON.stringify(v);
 
@@ -197,6 +233,9 @@ export class LocutusHub {
       agent: n.hello.agent,
       slots: n.hello.slots,
       inFlight: n.jobs.size,
+      queue: queueState(n, this.now()),
+      tokenizer: n.hello.tokenize === true,
+      tokenizing: n.tokenizer.pending,
       accepting: hasCapacity(n),
       reportedAt: n.reportedAt,
       models:
@@ -254,7 +293,7 @@ export class LocutusHub {
     };
     const timer = setTimeout(() => refuse(null, "no hello"), this.deps.helloTimeoutMs ?? 15_000);
     timer.unref?.();
-    socket.send(frame({ t: "challenge", v: 1, reports: true, nonce, hub: this.deps.name }));
+    socket.send(frame({ t: "challenge", v: 1, reports: true, tokenize: true, nonce, hub: this.deps.name }));
 
     const hello = async (v: Record<string, unknown>) => {
       state = "verifying";
@@ -275,7 +314,7 @@ export class LocutusHub {
       // Info: (20261219 - Luphia) 同一個地址的新連線取代舊連線
       const old = this.nodes.get(h.address);
       if (old) this.drop(old, "replaced by a new link from the same address", true);
-      node = { address: h.address, name: registered.name, hello: h, socket, jobs: new Map(), linkedAt: this.now(), reportedAt: null, invalidReceipts: 0 };
+      node = { address: h.address, name: registered.name, hello: h, socket, jobs: new Map(), tokenizer: new Tokenizer(socket), picking: false, interactiveStreak: 0, linkedAt: this.now(), reportedAt: null, invalidReceipts: 0 };
       this.nodes.set(h.address, node);
       this.record(node, h.reports ? "已連線，等待模型回報" : "已連線，僅提供連線宣告");
       state = "linked";
@@ -311,66 +350,156 @@ export class LocutusHub {
     };
   }
 
-  /**
-   * Info: (20270101 - Luphia) 優先派給有空槽的節點。在節點送出回應開頭（head）時完成；
-   * 沒有節點、節點都滿、或節點在開頭之前失敗時丟出 HubError。
-   */
+  private model(n: Node, req: DispatchRequest): NodeModel | undefined {
+    if (n.hello.reports && (n.reportedAt === null || this.now() - n.reportedAt > REPORT_TTL_MS)) return;
+    const model = n.hello.models.find((m) => m.id === req.model && locutusReady(m) && m.formats.includes(formatOf(req.path)));
+    if (!model) return;
+    if (req.counted && (!n.hello.tokenize || fingerprint(model) !== req.counted.fingerprint)) return;
+    if (req.counted === null && n.hello.tokenize) return;
+    return model;
+  }
+
+  /** Info: (20270102 - Luphia) 僅舊節點可用時明確標示估算。已協商的分詞錯誤不能降級。 */
+  async tokenize(req: DispatchRequest, allowed: readonly string[]): Promise<TokenCount | null> {
+    const candidates = [...this.nodes.values()].filter((n) => allowed.includes(n.address) && this.model(n, req));
+    if (!candidates.length) throw new HubError(503, "Locutus model availability changed", "no_node");
+    const exact = candidates.filter((n) => n.hello.tokenize);
+    if (!exact.length) return null;
+    const node = exact.filter((n) => n.tokenizer.pending < 2)
+      .sort((a, b) => compareLoad(a, b) || a.tokenizer.pending - b.tokenizer.pending)[0];
+    if (!node) throw new HubError(503, "All Locutus tokenizers are busy. Retry later.", "tokenizer");
+    const result = await node.tokenizer.count(req, this.model(node, req)!);
+    if (this.nodes.get(node.address) !== node || !this.model(node, { ...req, counted: result })) {
+      throw new HubError(503, "Locutus model changed during tokenization", "no_node");
+    }
+    return result;
+  }
+
+  /** Info: (20270102 - Luphia) 先找空槽。等待中的原文留在閘道，確定可執行才交給節點。 */
   dispatch(req: DispatchRequest, allowed?: readonly string[]): Promise<DispatchResponse> {
     if (req.signal?.aborted) return Promise.reject(new HubError(499, "the request was cancelled", "aborted"));
-    const format = formatOf(req.path);
-    let best: Node | null = null;
-    let serving = false;
-    for (const n of this.nodes.values()) {
-      if (allowed && !allowed.includes(n.address)) continue;
-      if (n.hello.reports && (n.reportedAt === null || this.now() - n.reportedAt > REPORT_TTL_MS)) continue;
-      if (!n.hello.models.some((m) => m.id === req.model && locutusReady(m) && m.formats.includes(format))) continue;
-      serving = true;
-      if (!hasCapacity(n)) continue;
-      if (!best || compareLoad(n, best) < 0) best = n;
-    }
-    if (!serving) return Promise.reject(new HubError(503, `no Locutus node serving ${req.model} is connected`, "no_node"));
-    if (!best) return Promise.reject(new HubError(503, `every Locutus node serving ${req.model} is busy`, "busy"));
-    const node = best;
+    const lane = req.timing?.lane ?? "interactive";
+    const candidates = [...this.nodes.values()].filter((n) => (!allowed || allowed.includes(n.address)) && this.model(n, req));
+    if (!candidates.length) return Promise.reject(new HubError(503, "no Locutus node serving " + req.model + " is connected", "no_node"));
+    const node = candidates.filter((n) => hasCapacity(n) &&
+      (lane !== "batch" || queueState(n, this.now()).batch.waiting < QUEUE - 1)).sort((a, b) => compareLoad(a, b, lane))[0];
+    if (!node) return Promise.reject(new HubError(503, "every Locutus node serving " + req.model + " is busy", "busy"));
     const id = randomUUID();
-
+    const queued = node.jobs.size >= node.hello.slots;
+    if (req.timing) req.timing.nodeAddress = node.address;
+    if (queued && req.maxWaitMs === 0) {
+      if (req.timing) req.timing.queueMs = 0;
+      return Promise.reject(queueTimeout());
+    }
     return new Promise<DispatchResponse>((resolve, reject) => {
+      const { signal } = req;
+      const hash = requestHash(req.body);
       let settleReceipt!: Job["settleReceipt"];
       const receipt = new Promise<{ receipt: Receipt; valid: boolean } | null>((r) => (settleReceipt = r));
-      const onAbort = () => {
-        if (node.jobs.get(id) !== job) return;
-        node.jobs.delete(id);
-        try {
-          node.socket.send(frame({ t: "cancel", id }));
-        } catch {
-          // Info: (20261219 - Luphia) 連線已經斷了
-        }
-        this.finish(job, new HubError(499, "the request was cancelled", "aborted"));
-      };
+      const onAbort = () => this.cancel(node, job);
       const job: Job = {
-        id,
-        sha256: node.hello.models.find((m) => m.id === req.model)!.sha256,
+        id, request: { ...req }, lane, queued, queuedAt: this.now(), sentAt: null, cancelled: false,
+        sha256: this.model(node, req)!.sha256,
         requestId: req.requestId ?? null,
         model: req.model,
-        requestHash: requestHash(req.body),
+        requestHash: hash,
         pending: { resolve, reject },
         controller: null,
         receipt,
         settleReceipt,
-        detach: () => req.signal?.removeEventListener("abort", onAbort),
+        detach: () => {
+          clearTimeout(job.timer);
+          signal?.removeEventListener("abort", onAbort);
+        },
       };
       node.jobs.set(id, job);
-      req.signal?.addEventListener("abort", onAbort, { once: true });
-      try {
-        node.socket.send(frame({ t: "job", id, path: req.path, body: req.body }));
-      } catch {
-        node.jobs.delete(id);
-        this.finish(job, new HubError(503, "the Locutus node went away", "unlinked"));
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (queued && req.maxWaitMs !== undefined) {
+        job.timer = setTimeout(() => {
+          if (node.jobs.has(id) && job.sentAt === null) this.release(node, job, queueTimeout());
+        }, req.maxWaitMs);
       }
+      void this.pump(node);
     });
+  }
+
+  // Info: (20270102 - Luphia) 同一類依到達順序。批次等待期間最多連續派三筆即時請求。
+  private async pump(node: Node) {
+    if (node.picking) return;
+    node.picking = true;
+    try {
+      while (this.nodes.get(node.address) === node) {
+        const waiting = [...node.jobs.values()].filter((j) => j.sentAt === null);
+        if (node.jobs.size - waiting.length >= node.hello.slots || !waiting.length) return;
+        const batch = waiting.find((j) => j.lane === "batch");
+        const short = waiting.find((j) => j.lane === "interactive");
+        const job = batch && (!short || node.interactiveStreak >= 3) ? batch : short!;
+        const req = job.request;
+        let authorized = true;
+        if (job.queued && this.deps.canDispatch) {
+          try {
+            authorized = await this.deps.canDispatch(node.address, job.model, req.revision);
+          } catch {
+            authorized = false;
+          }
+          if (!node.jobs.has(job.id)) continue;
+        }
+        if (!authorized || this.model(node, req)?.sha256 !== job.sha256) {
+          this.release(node, job, new HubError(503, "Locutus model no longer available", "no_node"));
+          continue;
+        }
+        const now = this.now();
+        const waited = job.queued ? Math.max(0, now - job.queuedAt) : 0;
+        if (job.queued && req.maxWaitMs !== undefined && waited >= req.maxWaitMs) {
+          this.release(node, job, queueTimeout());
+          continue;
+        }
+        clearTimeout(job.timer);
+        job.sentAt = now;
+        if (req.timing) {
+          req.timing.queueMs = waited;
+          req.timing.dispatchedMs = Math.max(0, now - (req.started ?? job.queuedAt));
+        }
+        node.interactiveStreak = batch && job !== batch ? node.interactiveStreak + 1 : 0;
+        try {
+          node.socket.send(frame({ t: "job", id: job.id, path: req.path, body: req.body }));
+          req.body = "";
+        } catch {
+          this.release(node, job, new HubError(503, "the Locutus node went away", "unlinked"));
+        }
+      }
+    } finally {
+      node.picking = false;
+    }
+  }
+
+  private release(node: Node, job: Job, error: HubError | null) {
+    node.jobs.delete(job.id);
+    this.finish(job, error);
+    void this.pump(node);
+  }
+
+  private cancel(node: Node, job: Job) {
+    if (!node.jobs.has(job.id) || job.cancelled) return;
+    const error = new HubError(499, "the request was cancelled", "aborted");
+    if (job.sentAt === null) return this.release(node, job, error);
+    job.cancelled = true;
+    this.finish(job, error);
+    try {
+      node.socket.send(frame({ t: "cancel", id: job.id }));
+    } catch {
+      return this.drop(node, "cancel failed", true);
+    }
+    // Info: (20270102 - Luphia) l013 在後端工作退出時確認，舊版不回覆取消。
+    if (!node.hello.tokenize) {
+      node.jobs.delete(job.id);
+      void this.pump(node);
+    }
   }
 
   /** Info: (20261219 - Luphia) 結束一個請求：error 為 null 表示正常結束（串流關閉），否則拒絕或讓串流出錯 */
   private finish(job: Job, error: HubError | null): void {
+    if (job.request.timing && job.sentAt === null) job.request.timing.queueMs = Math.max(0, this.now() - job.queuedAt);
     job.detach();
     if (job.pending) {
       job.pending.reject(error ?? new HubError(502, "the Locutus node ended the request without a response", "node"));
@@ -389,6 +518,7 @@ export class LocutusHub {
 
   private drop(node: Node, reason: string, tell: boolean): void {
     if (this.nodes.get(node.address) === node) this.nodes.delete(node.address);
+    node.tokenizer.close();
     for (const job of node.jobs.values()) this.finish(job, new HubError(503, "the Locutus node went away", "unlinked"));
     node.jobs.clear();
     if (tell) {
@@ -424,8 +554,17 @@ export class LocutusHub {
       return;
     }
     const id = typeof o.id === "string" ? o.id : null;
+    if (id && node.tokenizer.receive(id, o)) return;
     const job = id ? node.jobs.get(id) : undefined;
     if (!job) return; // Info: (20261219 - Luphia) 已取消或不認得的請求：忽略
+    if (job.sentAt === null) return;
+    if (job.cancelled) {
+      if (o.t === "cancelled" || o.t === "end" || o.t === "fail") {
+        node.jobs.delete(job.id);
+        void this.pump(node);
+      }
+      return;
+    }
     switch (o.t) {
       case "head": {
         if (!job.pending) return;
@@ -434,18 +573,7 @@ export class LocutusHub {
         const body = new ReadableStream<Uint8Array>({
           start: (c) => void (job.controller = c),
           // Info: (20261219 - Luphia) 呼叫端不再讀取：通知節點停止
-          cancel: () => {
-            if (node.jobs.get(job.id) !== job) return;
-            node.jobs.delete(job.id);
-            job.controller = null;
-            job.detach();
-            job.settleReceipt(null);
-            try {
-              node.socket.send(frame({ t: "cancel", id: job.id }));
-            } catch {
-              // Info: (20261219 - Luphia) 連線已經斷了
-            }
-          },
+          cancel: () => this.cancel(node, job),
         });
         const status = typeof o.status === "number" && Number.isInteger(o.status) && o.status >= 100 && o.status <= 599 ? o.status : 502;
         resolve({ jobId: job.id, node: node.address, status, contentType: typeof o.type === "string" && o.type ? o.type : "application/json", body, receipt: job.receipt });
@@ -457,17 +585,15 @@ export class LocutusHub {
         return;
       }
       case "end": {
-        node.jobs.delete(job.id);
         const hadHead = !job.pending;
-        this.finish(job, null);
+        this.release(node, job, null);
         if (hadHead) void this.checkReceipt(node, job, o.receipt);
         return;
       }
       case "fail": {
-        node.jobs.delete(job.id);
         const status = typeof o.status === "number" && Number.isInteger(o.status) && o.status >= 400 && o.status <= 599 ? o.status : 502;
         const message = typeof o.message === "string" && o.message ? o.message.slice(0, 500) : "the Locutus node failed the request";
-        this.finish(job, new HubError(status, message, "node"));
+        this.release(node, job, new HubError(status, message, "node"));
         return;
       }
       default:

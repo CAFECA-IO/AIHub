@@ -33,13 +33,15 @@ import type { ApiKeyInfo } from "./app";
 import type { ResolvedModel } from "./catalog";
 import { DEPOSIT_HINT } from "./accounts";
 import { captureKnowledge } from "./knowledge";
-import { applyLocutusPolicy, forcedToolCheck, locutusFetch, TOOL_CHOICE_ERROR, validToolEvent } from "./locutus/upstream";
+import { HubError } from "./locutus/errors";
+import { observeLocutus, planLocutus, STRATA_SLACK, type LocutusPlan } from "./locutus/routing";
+import { forcedToolCheck, locutusFetch, TOOL_CHOICE_ERROR, validToolEvent } from "./locutus/upstream";
 import { err, forwardRetryAfter, knowledgeMessage, limitMessage, mapUpstreamError, NO_USAGE, UPSTREAM_TIMEOUT_MS, usageFields, usd, type ChatDeps } from "./chat";
 
 const MIN_AUTO_MAX_TOKENS = 1024;
 const KEEPALIVE_MS = 15_000;
 
-export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo } }>, deps: ChatDeps, req: ChatCompletionRequest, upstream: ResolvedModel & { apiKey: string }, started: number) {
+export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo } }>, deps: ChatDeps, req: ChatCompletionRequest, upstream: ResolvedModel & { apiKey: string }, started: number, countOnly = false) {
   const key = c.get("apiKey");
   const { model } = upstream;
   const log = deps.log ?? (() => {});
@@ -48,9 +50,10 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   const viaResponses = wantsResponsesApi(req, model);
   // Info: (20261219 - Luphia) Locutus 節點的模型：請求格式相同，只是經集線器派給節點，另有思考等級與輸出上限的限制
   const locutus = upstream.kind === "locutus";
-  // Info: (20270101 - Luphia) 量測閘道收到節點第一段內容的耗時，包含排隊。空角色、心跳及單純的用量回報不列入。
-  let firstOutputMs: number | null = null;
-  const markOutput = () => { firstOutputMs ??= Math.max(0, Date.now() - started); };
+  let plan: LocutusPlan | undefined;
+  const onEvent = locutus ? (event: Record<string, unknown>) => {
+    if (plan) observeLocutus(plan.timing, event, Math.max(0, Date.now() - started));
+  } : undefined;
   if (locutus && !deps.locutus) return c.json(err("This provider is not configured.", "upstream_error", "provider_unavailable"), 503);
   let t;
   let adjusted: string[] = [];
@@ -58,11 +61,40 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     t = viaResponses ? prepareResponsesRequest(req, model, estimateInput(req)) : prepareCompatRequest(req, model, upstream.maxTokensParam);
     if (locutus) {
       const prepared = t as ReturnType<typeof prepareCompatRequest>;
-      adjusted = applyLocutusPolicy(prepared, model);
+      plan = await planLocutus(prepared, upstream, c.req.raw.headers, c.req.raw.signal, deps.locutusTokenize);
+      if (countOnly && !plan.counted) {
+        return c.json(err("This Locutus node has no model tokenizer. Update the node to l013 or later.", "upstream_error", "locutus_tokenizer_unavailable"), 503);
+      }
+      adjusted = plan.adjusted;
+      c.header("x-aihub-locutus-queue", plan.timing.lane);
+      c.header("x-aihub-locutus-tokenizer", plan.timing.source);
+      c.header("x-aihub-input-tokens", String(plan.timing.inputTokens));
+      c.header("x-aihub-max-tokens", String(prepared.maxTokens));
+      const { inputTokens, lane } = plan.timing;
+      if (countOnly) {
+        c.header("Cache-Control", "private, no-store");
+        return c.json({
+          model: model.id, count: inputTokens, max_model_len: plan.context, reserved_tokens: STRATA_SLACK,
+          available_output_tokens: plan.availableOutput, max_tokens: prepared.maxTokens,
+          queue: lane, tokenizer: "strata", fits_input: plan.availableOutput > 0,
+        });
+      }
+      if (plan.availableOutput < 1) {
+        const message = "This request has " + (plan.counted ? "" : "about ") + inputTokens + " input tokens. The context window is " +
+          plan.context + (plan.counted ? ", including " + STRATA_SLACK + " reserved tokens. Shorten the input to " +
+            (plan.context - STRATA_SLACK - 1) + " tokens or fewer." : ".");
+        return c.json(err(message, "invalid_request_error", "context_length_exceeded", "messages"), 400);
+      }
       const asked = (req.response_format as { type?: string } | undefined)?.type;
       if (asked && asked !== "text" && asked !== (prepared.body.response_format as { type?: string } | undefined)?.type) adjusted.push("response_format");
     }
   } catch (e) {
+    if (e instanceof HubError) {
+      if (e.reason === "invalid_input") return c.json(err(e.message, "invalid_request_error", "invalid_request", "messages"), 400);
+      if (e.reason === "aborted") return Response.json(err(e.message, "invalid_request_error", "cancelled"), { status: 499 });
+      c.header("retry-after", "10");
+      return c.json(err(e.message, "upstream_error", e.reason === "tokenizer" ? "locutus_tokenizer_unavailable" : "locutus_unavailable"), 503);
+    }
     if (e instanceof BadRequestError) return c.json(err(e.message, "invalid_request_error", "invalid_request", e.param), 400);
     throw e;
   }
@@ -99,7 +131,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     const latencyMs = Date.now() - started;
     await reportCompletion(upstream.checkAvailability, f, latencyMs);
     try {
-      await deps.finish({ ...f, requestId, latencyMs });
+      await deps.finish({ ...f, requestId, latencyMs, ...(plan ? { locutusTiming: plan.timing } : {}) });
     } catch (e) {
       console.error("settle failed", requestId, e);
     }
@@ -107,7 +139,8 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
       requestId, account: key.account, model: model.id, stream: t.stream, status: f.status, costMicro: f.costMicro.toString(),
       promptTokens: f.promptTokens, completionTokens: f.completionTokens, latencyMs, errorCode: f.errorCode ?? null,
       ...(locutus ? {
-        locutusFirstOutputMs: firstOutputMs,
+        locutusFirstOutputMs: plan?.timing.firstOutputMs ?? null,
+        locutusTiming: plan?.timing,
         locutusEndToEndTokensPerSecond: f.status === "ok" && !f.errorCode && latencyMs > 0
           ? Math.round(f.completionTokens * 100_000 / latencyMs) / 100 : null,
       } : {}),
@@ -122,7 +155,11 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
   let res: Response;
   try {
     res = locutus
-      ? await locutusFetch(deps.locutus!, { revision: upstream.revision, model: model.upstreamId, path: "chat/completions", body: JSON.stringify(t.body), requestId, signal: upstreamAbort.signal }, { aggregate: !t.stream, onFirstOutput: markOutput })
+      ? await locutusFetch(deps.locutus!, {
+          revision: upstream.revision, model: model.upstreamId, path: "chat/completions", body: JSON.stringify(t.body), requestId,
+          signal: AbortSignal.any([upstreamAbort.signal, c.req.raw.signal]), started, timing: plan?.timing,
+          maxWaitMs: plan?.maxWaitMs, counted: plan?.counted,
+        }, { aggregate: !t.stream, onEvent })
       : await deps.fetch(`${upstream.baseUrl.replace(/\/+$/, "")}/${viaResponses ? "responses" : "chat/completions"}`, {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${upstream.apiKey}` },
@@ -131,10 +168,15 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
         });
   } catch {
     clearTimeout(timeout);
+    if (locutus && c.req.raw.signal.aborted) {
+      await settle({ status: "aborted", costMicro: 0n, ...NO_USAGE, errorCode: "cancelled" });
+      return Response.json(err("The request was cancelled.", "invalid_request_error", "cancelled"), { status: 499 });
+    }
     await fail("upstream_unreachable");
     return c.json(err("Could not reach the upstream provider.", "upstream_error", "upstream_unreachable"), 502);
   }
 
+  if (plan?.timing.queueMs !== undefined) c.header("x-aihub-queue-ms", String(plan.timing.queueMs));
   if (!res.ok) {
     clearTimeout(timeout);
     const body = await res.json().catch(() => null);
@@ -258,8 +300,7 @@ export async function handleCompat(c: Context<{ Variables: { apiKey: ApiKeyInfo 
     }
     try {
       for await (const data of sseData(upstreamBody)) {
-        const relayed = relayCompatEvent(data, state, { model: model.id, includeUsage: t.includeUsage });
-        if (locutus && firstOutputMs === null && state.emittedBytes > 0) markOutput();
+        const relayed = relayCompatEvent(data, state, { model: model.id, includeUsage: t.includeUsage, onEvent });
         if (relayed !== null) {
           if (collector) {
             const event: unknown = JSON.parse(relayed);

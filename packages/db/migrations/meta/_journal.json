@@ -169,6 +169,13 @@
       "when": 1798351200000,
       "tag": "0023_catalog_health",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798823921495,
+      "tag": "0024_locutus_timing",
+      "breakpoints": true
     }
   ]
 }

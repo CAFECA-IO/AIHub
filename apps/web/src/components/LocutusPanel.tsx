@@ -1,5 +1,6 @@
 "use client";
 
+import type { LocutusQueue } from "@aihub/providers";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type FormEvent } from "react";
@@ -30,6 +31,8 @@ export interface LocutusNodeView {
   /** Info: (20261219 - Luphia) 目前連在集線器上；讀不到閘道時為 null */
   online: boolean | null;
   agent: string | null;
+  queue?: LocutusQueue;
+  tokenizer?: boolean;
   capacity: { active: number; slots: number; queued: number; limit: number } | null;
   lastSeenAt: string | null;
   linkedSince: string | null;
@@ -74,6 +77,7 @@ interface PanelProps {
   hubName: string;
   updatedAt: string;
   summary: React.ReactNode;
+  performance: React.ReactNode;
 }
 
 export function CopyModel({ id }: { id: string }) {
@@ -98,7 +102,7 @@ export function CopyModel({ id }: { id: string }) {
   );
 }
 
-export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summary }: PanelProps) {
+export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summary, performance }: PanelProps) {
   const router = useRouter();
   const confirm = useConfirm();
   const [address, setAddress] = useState("");
@@ -150,7 +154,7 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summa
     if (
       !(await confirm({
         title: next ? "恢復全域派送？" : "暫停全域派送？",
-        body: next ? "已授權節點的就緒模型將自動供內部金鑰使用。" : "停止接受新請求，已派送的工作可繼續完成。節點保持連線。",
+        body: next ? "已授權節點的就緒模型將自動供內部金鑰使用。" : "停止接受新請求。已派送的工作可繼續完成，仍在排隊的工作若出隊時暫停尚未解除，將不再派送。",
         confirmLabel: next ? "恢復" : "暫停",
         danger: !next,
       }))
@@ -224,6 +228,7 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summa
         <LiveRefresh updatedAt={updatedAt} />
         <Link href="/admin/providers?provider=locutus">查看模型與能力 →</Link>
       </div>
+      {performance}
       <h2 className="font-semibold">
         節點狀態 <span className="text-sm text-mut">· 累計無效收據 {num(invalid)} 筆</span>
       </h2>
@@ -270,6 +275,13 @@ export function LocutusPanel({ nodes, providerEnabled, hubName, updatedAt, summa
                 </div>
               ))}
             </dl>
+            {n.queue && (
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-mut">
+                <span>{n.tokenizer ? "Strata 模型分詞" : "舊版輸入估算"}</span>
+                <span>即時 · 執行 {n.queue.interactive.running} ／ 等待 {n.queue.interactive.waiting}</span>
+                <span>批次 · 執行 {n.queue.batch.running} ／ 等待 {n.queue.batch.waiting}</span>
+              </div>
+            )}
             {n.invalidReceipts > 0 && <p className="text-sm text-bad">無效收據 {num(n.invalidReceipts)} 筆</p>}
             {n.online && (
               <div className="grid gap-2 text-sm">

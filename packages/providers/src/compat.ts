@@ -237,7 +237,7 @@ export const newCompatStreamState = (): CompatStreamState => ({ usage: null, ups
  * Info: (20261219 - Luphia) 處理上游串流的一筆 data：更新 state，回傳要轉給呼叫端的 data（null 表示不轉發）。
  * 模型代號換回對外名稱；呼叫端沒要求用量時，拿掉為了計費而多要的用量。
  */
-export function relayCompatEvent(data: string, state: CompatStreamState, o: { model: string; includeUsage: boolean }): string | null {
+export function relayCompatEvent(data: string, state: CompatStreamState, o: { model: string; includeUsage: boolean; onEvent?: (event: Record<string, unknown>) => void }): string | null {
   if (data === "[DONE]") {
     state.finished = true;
     return null; // Info: (20261219 - Luphia) 結算後由閘道送出 [DONE]
@@ -249,6 +249,7 @@ export function relayCompatEvent(data: string, state: CompatStreamState, o: { mo
     return null;
   }
   if (!ev || typeof ev !== "object") return null;
+  o.onEvent?.(ev);
   if (ev.error) {
     const e = ev.error as { type?: unknown; code?: unknown; message?: unknown };
     const type = e.code === "structured_output_failed" ? e.code : String(e.type ?? e.code ?? "upstream_error");

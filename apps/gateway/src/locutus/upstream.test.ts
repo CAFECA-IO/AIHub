@@ -1,11 +1,12 @@
 import { newApiKey } from "@aihub/auth";
 import { DEFAULT_CAPABILITIES, locutusSupply } from "@aihub/providers";
 import { tier } from "@aihub/billing";
-import type { BeginRequest, FinishRequest, ModelRow, ProviderRow } from "@aihub/db";
+import type { BeginRequest, FinishRequest, LocutusTiming, ModelRow, ProviderRow } from "@aihub/db";
 import { describe, expect, it } from "vitest";
 import { createApp, type ApiKeyInfo } from "../app";
 import { createCatalog, staticCatalog, type ResolvedModel } from "../catalog";
 import { LocutusHub, type ReceiptRecord } from "./hub";
+import { observeLocutus } from "./routing";
 import { MODEL, testNode } from "./testnode";
 
 const internal = newApiKey();
@@ -24,7 +25,7 @@ type Frame = Record<string, any>;
 /** Info: (20261219 - Luphia) 假節點怎麼回應一個派單；回傳 null 表示不回應（讓請求懸著） */
 type Backend = (body: any, job: Frame) => { status?: number; type?: string; chunks: string[]; usage?: [number, number] } | { fail: [number, string] } | null;
 
-async function harness(o: { backend?: Backend; node?: boolean; slots?: number; models?: (typeof MODEL)[]; dispatch?: boolean; target?: ResolvedModel } = {}) {
+async function harness(o: { tokenize?: (body: Frame) => Frame; backend?: Backend; node?: boolean; slots?: number; models?: (typeof MODEL)[]; dispatch?: boolean; target?: ResolvedModel } = {}) {
   const target = o.target ?? QWEN;
   const receipts: ReceiptRecord[] = [];
   const hub = new LocutusHub({ name: "aihub.test", findNode: async () => ({ name: "node-a" }), saveReceipt: (r) => void receipts.push(r) });
@@ -39,6 +40,10 @@ async function harness(o: { backend?: Backend; node?: boolean; slots?: number; m
         const f = JSON.parse(text) as Frame;
         sent.push(f);
         if (f.t === "cancel") cancels.push(f.id);
+        if (f.t === "tokenize" && o.tokenize) {
+          const result = o.tokenize(JSON.parse(f.body));
+          queueMicrotask(() => session!.message(JSON.stringify({ t: "tokenized", id: f.id, context: 262144, ...result })));
+        }
         if (f.t !== "job") return;
         const body = JSON.parse(f.body);
         jobs.push({ frame: f, body });
@@ -54,8 +59,10 @@ async function harness(o: { backend?: Backend; node?: boolean; slots?: number; m
       },
       close: () => {},
     });
-    session.message(JSON.stringify(await node.hello(sent[0] as never, { slots: o.slots ?? 2, models: o.models ?? [{ ...MODEL, id: target.model.upstreamId }] })));
+    const models = o.models ?? [{ ...MODEL, id: target.model.upstreamId }];
+    session.message(JSON.stringify({ ...await node.hello(sent[0] as never, { slots: o.slots ?? 2, models }), reports: !!o.tokenize, tokenize: !!o.tokenize }));
     for (let i = 0; i < 100 && hub.status().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    if (o.tokenize) session.message(JSON.stringify({ t: "report", models: models.map((m) => ({ ...m, state: "ready" })) }));
   }
   const begun: BeginRequest[] = [];
   const finished: FinishRequest[] = [];
@@ -72,13 +79,14 @@ async function harness(o: { backend?: Backend; node?: boolean; slots?: number; m
       fetch: (async () => {
         throw new Error("a Locutus model must not be fetched over HTTP");
       }) as unknown as typeof fetch,
+      locutusTokenize: o.tokenize ? (r) => hub.tokenize(r, [node.address]) : undefined,
       locutus: o.dispatch === false ? undefined : (r) => hub.dispatch(r),
       log: (entry) => { logs.push(entry); },
       begin: async (r) => (begun.push(r), { ok: true, requestId: `00000000-0000-4000-8000-00000000000${begun.length}` }),
       finish: async (f) => (finished.push(f), true),
     },
   });
-  const post = (body: unknown, key = internal.key, path = "/v1/chat/completions") => app.request(path, { method: "POST", headers: { authorization: `Bearer ${key}`, "x-api-key": key, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const post = (body: unknown, key = internal.key, path = "/v1/chat/completions", extra: Record<string, string> = {}, signal?: AbortSignal) => app.request(path, { method: "POST", signal, headers: { ...extra, authorization: `Bearer ${key}`, "x-api-key": key, "content-type": "application/json" }, body: JSON.stringify(body) });
   return { app, hub, post, jobs, cancels, begun, finished, receipts, session, logs };
 }
 const ask = (over: Record<string, unknown> = {}) => ({ model: QWEN.model.id, messages: [{ role: "user", content: "hi" }], ...over });
@@ -140,11 +148,12 @@ describe("只有內部金鑰可以呼叫", () => {
   it("即時宣告取代資料庫模型，授權失效不沿用快取", async () => {
     let enabled = true;
     let offline = false;
+    let busy = false;
     const catalog = createCatalog({
       load: async () => ({ providers: [{ kind: "locutus", enabled: true, id: "locutus" } as ProviderRow], models: [{ providerId: "locutus", enabled: true, id: "locutus/mock" } as ModelRow] }),
-      live: async () => {
+      live: async (includeBusy) => {
         if (offline) throw new Error("offline");
-        return locutusSupply([{ address: "a", name: "node", accepting: true, linkedAt: 1, models: [MODEL] }], enabled);
+        return locutusSupply([{ address: "a", name: "node", accepting: !busy || !!includeBusy, linkedAt: 1, models: [MODEL] }], enabled);
       },
       onError: () => {},
       decrypt: () => "",
@@ -152,7 +161,13 @@ describe("只有內部金鑰可以呼叫", () => {
     expect(await catalog.list()).toEqual([]);
     expect(await catalog.list(true)).toMatchObject([{ id: QWEN.model.id, maxOutputTokens: null, capabilities: { tools: false } }]);
     expect(await catalog.resolve(QWEN.model.id)).toMatchObject({ kind: "locutus", internalOnly: true });
+    busy = true;
+    expect(await catalog.list(true)).toEqual([]);
+    expect(await catalog.resolve(QWEN.model.id)).toBeNull();
+    expect(await catalog.resolve(QWEN.model.id, { includeBusyLocutus: true })).toMatchObject({ kind: "locutus" });
     enabled = false;
+    expect(await catalog.resolve(QWEN.model.id, { includeBusyLocutus: true })).toBeNull();
+    busy = false;
     expect(await catalog.list(true)).toEqual([]);
     expect(await catalog.resolve(QWEN.model.id)).toBeNull();
     enabled = true;
@@ -243,6 +258,24 @@ describe("經集線器呼叫節點", () => {
 });
 
 describe("對節點一律用串流", () => {
+  it("忽略空白、角色和不合理的引擎耗時，保留實際的首段與首個工具事件", () => {
+    const t: LocutusTiming = { lane: "batch", inputTokens: 175000, source: "strata" };
+    observeLocutus(t, { choices: [{ delta: { role: "assistant", content: " " } }] }, 100);
+    expect(t.firstOutputMs).toBeUndefined();
+    observeLocutus(t, { choices: [{ delta: { reasoning: "先計算" } }] }, 450);
+    expect(t.firstVisibleMs).toBeUndefined();
+    observeLocutus(t, { choices: [{ delta: { tool_calls: [{ index: 0 }] } }] }, 700);
+    observeLocutus(t, { choices: [{ delta: { content: "收到" } }], timings: { predicted_ms: -1, prompt_ms: null, cache_n: 175001 } }, 800);
+    expect(t).toMatchObject({ firstOutputMs: 450, firstVisibleMs: 700 });
+    expect(t.decodeMs).toBeUndefined();
+    expect(t.prefillMs).toBeUndefined();
+    expect(t.cachedTokens).toBeUndefined();
+    observeLocutus(t, { usage: { completion_tokens: 5, completion_tokens_details: { reasoning_tokens: 6 } },
+      timings: { predicted_ms: 100, prompt_ms: 0, cache_n: 175000 } }, 810);
+    expect(t).toMatchObject({ decodeMs: 100, prefillMs: 0, cachedTokens: 175000 });
+    expect(t.reasoningTokens).toBeUndefined();
+  });
+
   const sse = (events: unknown[]) => events.map((e) => `data: ${typeof e === "string" ? e : JSON.stringify(e)}\n\n`).join("");
   /** Info: (20261219 - Luphia) 把文字切成固定長度的片段：事件會被切在訊框中間 */
   const pieces = (text: string, size: number) => Array.from({ length: Math.ceil(text.length / size) }, (_, i) => text.slice(i * size, (i + 1) * size));
@@ -265,6 +298,108 @@ describe("對節點一律用串流", () => {
   const named = { type: "function", function: { name: "get_weather" } };
   const strict = (field: object) => ({ type: "json_schema", json_schema: { name: "count", strict: true,
     schema: { type: "object", properties: { count: field }, required: ["count"], additionalProperties: false } } });
+
+  it.each([false, true])("分詞與工作使用相同模板，串流 %s 記錄引擎分段時間與實際輸出", async (stream) => {
+    const seen: Frame[] = [];
+    const events = [...EVENTS.slice(0, 7),
+      { ...EVENTS[7] as object, timings: { prompt_ms: 12.7, predicted_ms: 234.9, wrapup_ms: 8.5, cache_n: 4, predicted_per_second: 100.1 } },
+      { choices: [], usage: { prompt_tokens: 40, completion_tokens: 25, completion_tokens_details: { reasoning_tokens: 6 } } },
+      "[DONE]"];
+    const h = await harness({
+      target: deepseek, tokenize: (v) => { seen.push(v); return { count: 40 }; },
+      backend: () => ({ type: "text/event-stream", chunks: pieces(sse(events), 27), usage: [40, 25] }),
+    });
+    const res = await h.post(ask({ model: deepseek.model.id, tools, stream }));
+    await res.text();
+    expect(res.status).toBe(200);
+    expect(seen).toEqual([h.jobs[0]?.body]);
+    expect(seen[0]).toMatchObject({ model: deepseek.model.upstreamId, stream: true, reasoning_effort: "low", tools });
+    expect(res.headers.get("x-aihub-locutus-tokenizer")).toBe("strata");
+    expect(res.headers.get("x-aihub-locutus-queue")).toBe("interactive");
+    expect(res.headers.get("x-aihub-input-tokens")).toBe("40");
+    expect(res.headers.get("x-aihub-queue-ms")).toMatch(/^\d+$/);
+    const { locutusTiming: t } = await settled(h);
+    expect(t).toMatchObject({ source: "strata", inputTokens: 40, lane: "interactive", queueMs: expect.any(Number),
+      tokenizeMs: expect.any(Number), dispatchedMs: expect.any(Number), firstOutputMs: expect.any(Number),
+      firstVisibleMs: expect.any(Number), prefillMs: 12.7, decodeMs: 234.9, cachedTokens: 4,
+      wrapupMs: 8.5, reasoningTokens: 6, decodeTokensPerSecond: 100.1 });
+    expect(t!.firstVisibleMs!).toBeGreaterThanOrEqual(t!.firstOutputMs!);
+    expect(JSON.stringify(t)).not.toMatch(/查詢|想一下|get_weather|台北/);
+  });
+
+  it("開啟嚴格輸出後再分詞。高密度台帳 260521 tokens 留給輸出 1615，滿窗在預扣前拒絕", async () => {
+    const seen: Frame[] = [];
+    let count = 260521;
+    const response_format = strict({ type: "integer" });
+    const h = await harness({ target: deepseek, tokenize: (v) => { seen.push(v); return { count }; } });
+    const post = () => h.post(ask({ model: deepseek.model.id, response_format }));
+    const res = await post();
+    expect(res.headers.get("x-aihub-adjusted")).toBe("max_tokens");
+    expect(res.headers.get("x-aihub-max-tokens")).toBe("1615");
+    expect(res.headers.get("x-aihub-locutus-queue")).toBe("batch");
+    expect(h.jobs[0]?.body).toMatchObject({ ...seen[0], max_tokens: 1615, reasoning_effort: "none", response_format });
+    count = 262135;
+    expect((await post()).headers.get("x-aihub-max-tokens")).toBe("1");
+    count++;
+    const error = await post();
+    expect(error.status).toBe(400);
+    expect((await error.json() as any).error).toMatchObject({ code: "context_length_exceeded" });
+    expect(h.begun).toHaveLength(2);
+    expect(h.jobs).toHaveLength(2);
+  });
+
+  it("以計數覆蓋偏高的位元組估算，128K 恰能即時派送，超過時不能冒用即時優先權", async () => {
+    let count = 131072;
+    const h = await harness({ tokenize: () => ({ count }) });
+    const post = (mode: string) => h.post(ask({ messages: [{ role: "user", content: "a".repeat(600_000) }] }),
+      internal.key, "/v1/chat/completions", { "x-aihub-locutus-queue": mode });
+    expect((await post("auto")).headers.get("x-aihub-locutus-queue")).toBe("interactive");
+    expect((await post("batch")).headers.get("x-aihub-locutus-queue")).toBe("batch");
+    count++;
+    expect((await post("auto")).headers.get("x-aihub-locutus-queue")).toBe("batch");
+    expect((await post("interactive")).status).toBe(400);
+    expect((await post("unknown")).status).toBe(400);
+    expect(h.jobs).toHaveLength(3);
+  });
+
+  it("即時等待逾時與排隊中取消不執行推理，釋放預扣並保存分流與等待時間", async () => {
+    const h = await harness({ slots: 1, tokenize: () => ({ count: 12 }), backend: () => null });
+    const running = h.post(ask());
+    for (let i = 0; i < 100 && !h.jobs.length; i++) await new Promise((r) => setTimeout(r, 5));
+    const quick = await h.post(ask(), internal.key, "/v1/chat/completions", { "x-aihub-locutus-max-wait-ms": "10" });
+    expect(quick.status).toBe(503);
+    expect(quick.headers.get("retry-after")).toBe("10");
+    expect((await quick.json() as any).error.code).toBe("locutus_queue_timeout");
+    expect(await settled(h)).toMatchObject({ status: "error", costMicro: 0n, promptTokens: 0,
+      errorCode: "locutus_queue_timeout", locutusTiming: { lane: "interactive", queueMs: expect.any(Number) } });
+    expect(h.finished[0]?.locutusTiming?.dispatchedMs).toBeUndefined();
+    const ac = new AbortController();
+    const queued = h.post(ask(), internal.key, "/v1/chat/completions", {}, ac.signal);
+    for (let i = 0; i < 100 && h.hub.status()[0]?.inFlight !== 2; i++) await new Promise((r) => setTimeout(r, 5));
+    ac.abort();
+    expect((await queued).status).toBe(499);
+    expect(await settled(h, 2)).toMatchObject({ status: "aborted", costMicro: 0n });
+    expect(h.jobs).toHaveLength(1);
+    expect(h.cancels).toHaveLength(0);
+    h.session!.closed();
+    await running;
+  });
+
+  it("失敗的分詞不降級也不預扣，公開金鑰不能觸發分詞，後端錯誤內容不外洩", async () => {
+    let calls = 0;
+    const h = await harness({ tokenize: () => ({ t: "fail", status: ++calls === 1 ? 503 : 400, message: "private request here" }) });
+    expect((await h.post(ask(), user.key)).status).toBe(404);
+    expect(calls).toBe(0);
+    const unavailable = await h.post(ask());
+    expect(unavailable.status).toBe(503);
+    expect(unavailable.headers.get("retry-after")).toBe("10");
+    expect(await unavailable.text()).not.toContain("private request");
+    const invalid = await h.post(ask());
+    expect(invalid.status).toBe(400);
+    expect(await invalid.text()).not.toContain("private request");
+    expect(h.begun).toHaveLength(0);
+    expect(h.jobs).toHaveLength(0);
+  });
 
   it("未驗證節點不得默默移除嚴格輸出或降級強制選擇，非嚴格降級附標頭", async () => {
     const target: ResolvedModel = { ...QWEN, model: { ...QWEN.model, capabilities: { ...DEFAULT_CAPABILITIES, toolChoice: "auto", responseFormat: "none", parallelToolCalls: false } } };
@@ -467,7 +602,7 @@ describe("節點不可用", () => {
   it("節點都滿：503 並附 Retry-After", async () => {
     const h = await harness({ backend: () => null, slots: 1 });
     for (let i = 0; i < 4; i++) void h.post(ask());
-    for (let i = 0; i < 200 && h.jobs.length < 4; i++) await new Promise((r) => setTimeout(r, 5));
+    for (let i = 0; i < 200 && h.hub.status()[0]?.inFlight !== 4; i++) await new Promise((r) => setTimeout(r, 5));
     const res = await h.post(ask());
     expect(res.status).toBe(503);
     expect(await listed(h.app)).not.toContain(QWEN.model.id);
@@ -547,5 +682,47 @@ describe("節點不可用", () => {
     expect(await settled(h)).toMatchObject({ status: "aborted", costMicro: 0n });
     expect(h.cancels).toEqual([h.jobs[0]!.frame.id]);
     expect(h.hub.status()[0]!.inFlight).toBe(0);
+  });
+});
+
+describe("內部服務的分詞預檢", () => {
+  it("逐一回傳實際長度、預留、可用輸出與分流，不預扣、不推理、不傳回 token ID", async () => {
+    let count = 260521;
+    const h = await harness({ tokenize: () => ({ count, tokens: [3, 4] }) });
+    const check = () => h.post(ask(), internal.key, "/v1/tokenize");
+    const res = await check();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ model: QWEN.model.id, count, tokenizer: "strata", max_model_len: 262144, reserved_tokens: 8,
+      available_output_tokens: 1615, max_tokens: 1615, fits_input: true, queue: "batch" });
+    count = 262150;
+    expect(await (await check()).json()).toMatchObject({ count, fits_input: false, max_tokens: 0, available_output_tokens: 0 });
+    expect(h.begun).toHaveLength(0);
+    expect(h.jobs).toHaveLength(0);
+    expect(h.receipts).toHaveLength(0);
+    expect(h.hub.status()[0]).toMatchObject({ inFlight: 0, tokenizing: 0 });
+  });
+
+  it("無精確計數時拒絕預檢，舊節點的對話清楚標示估算來源", async () => {
+    const h = await harness();
+    expect((await h.post(ask(), internal.key, "/v1/tokenize")).status).toBe(503);
+    expect((await h.post(ask(), user.key, "/v1/tokenize")).status).toBe(404);
+    expect((await h.post(ask(), "invalid", "/v1/tokenize")).status).toBe(401);
+    expect(h.begun).toHaveLength(0);
+    const res = await h.post(ask());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-aihub-locutus-tokenizer")).toBe("estimate");
+    expect((await settled(h)).locutusTiming?.source).toBe("estimate");
+  });
+
+  it("不接受會使分詞模板和實際推理不一致的參數，或無效的等待上限", async () => {
+    let calls = 0;
+    const h = await harness({ tokenize: () => ({ count: ++calls }) });
+    for (const path of ["/v1/chat/completions", "/v1/tokenize"]) {
+      expect((await h.post(ask({ add_generation_prompt: false }), internal.key, path)).status).toBe(400);
+      for (const val of ["-1", "600001", "1e2", "1.5"]) {
+        expect((await h.post(ask(), internal.key, path, { "x-aihub-locutus-max-wait-ms": val })).status).toBe(400);
+      }
+    }
+    expect(calls).toBe(0);
   });
 });

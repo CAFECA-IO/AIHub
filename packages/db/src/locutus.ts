@@ -1,5 +1,5 @@
 /** Info: (20261219 - Luphia) Locutus 節點的登錄與收據。管理用的函式，呼叫端必須先確認操作者是管理者。 */
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import type { Db } from "./index";
 import { locutusNodes, locutusReceipts, requests } from "./schema";
 
@@ -108,4 +108,26 @@ export async function recentLocutusReceipts(db: Db, limit = 20): Promise<Locutus
     .leftJoin(requests, eq(requests.id, locutusReceipts.requestId))
     .orderBy(desc(locutusReceipts.id))
     .limit(limit);
+}
+
+export type { LocutusTiming } from "./schema";
+
+// Info: (20270102 - Luphia) 依完成順序讀取最近的分流樣本。逾時與取消也有紀錄，無需假造收據。
+export async function recentLocutusTimings(db: Db) {
+  return db
+    .select({
+      id: requests.id,
+      modelId: requests.modelId,
+      completedAt: requests.completedAt,
+      status: requests.status,
+      errorCode: requests.errorCode,
+      promptTokens: requests.promptTokens,
+      completionTokens: requests.completionTokens,
+      latencyMs: requests.latencyMs,
+      timing: requests.locutusTiming,
+    })
+    .from(requests)
+    .where(and(eq(requests.provider, "locutus"), isNotNull(requests.locutusTiming)))
+    .orderBy(desc(requests.completedAt))
+    .limit(200);
 }

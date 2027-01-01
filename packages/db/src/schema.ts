@@ -199,6 +199,25 @@ export const ledgerEntries = pgTable(
   (t) => [index("ledger_entries_account_idx").on(t.account, t.id)],
 );
 
+/** Info: (20270102 - Luphia) 僅存計量。派送、首段、可見回答是相對請求起點的時間，其餘為各階段耗時。 */
+export interface LocutusTiming {
+  lane: "interactive" | "batch";
+  source: "strata" | "estimate";
+  inputTokens: number;
+  nodeAddress?: string;
+  tokenizeMs?: number;
+  queueMs?: number;
+  dispatchedMs?: number;
+  firstOutputMs?: number;
+  firstVisibleMs?: number;
+  prefillMs?: number;
+  decodeMs?: number;
+  decodeTokensPerSecond?: number;
+  wrapupMs?: number;
+  reasoningTokens?: number;
+  cachedTokens?: number;
+}
+
 /**
  * Info: (20261219 - Luphia) 每次 API 呼叫的計量紀錄；不保存請求與回應內容。
  * status：pending（已預扣、進行中）→ ok／error／aborted（已結算）。
@@ -229,6 +248,7 @@ export const requests = pgTable(
     /** Info: (20261219 - Luphia) 實際成本中由優惠點數支付的部分（結算時依「先到期先用」分配） */
     pointsMicro: micro("points_micro").notNull().default(sql`0`),
     latencyMs: integer("latency_ms"),
+    locutusTiming: jsonb("locutus_timing").$type<LocutusTiming>(),
     /** Info: (20261219 - Luphia) 上游回傳的訊息代號，供對帳與除錯 */
     upstreamId: text("upstream_id"),
     errorCode: text("error_code"),
@@ -241,6 +261,7 @@ export const requests = pgTable(
     completedAt: timestamp("completed_at", { withTimezone: true }),
   },
   (t) => [
+    index("requests_locutus_completed_idx").on(t.completedAt).where(sql`${t.locutusTiming} is not null`),
     index("requests_account_created_idx").on(t.account, t.createdAt),
     index("requests_api_key_idx").on(t.apiKeyId),
     index("requests_pending_idx").on(t.createdAt).where(sql`${t.status} = 'pending'`),

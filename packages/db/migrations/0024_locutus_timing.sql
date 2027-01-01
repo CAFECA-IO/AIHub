@@ -1,0 +1,2 @@
+ALTER TABLE "requests" ADD COLUMN "locutus_timing" jsonb;--> statement-breakpoint
+CREATE INDEX "requests_locutus_completed_idx" ON "requests" USING btree ("completed_at") WHERE "requests"."locutus_timing" is not null;

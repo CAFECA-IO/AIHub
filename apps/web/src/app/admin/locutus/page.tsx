@@ -1,7 +1,8 @@
 import { locutusCapacity, locutusDiagnostics } from "@aihub/providers";
-import { listLocutusNodesWithStats, getProvider, recentLocutusReceipts } from "@aihub/db";
+import { listLocutusNodesWithStats, getProvider, recentLocutusReceipts, recentLocutusTimings } from "@aihub/db";
 import type { Metadata } from "next";
 import { short } from "@/components/admin";
+import { LocutusTimings } from "@/components/LocutusTimings";
 import { LocutusPanel } from "@/components/LocutusPanel";
 import { Chip, DataTable, Mono, num } from "@/components/ui";
 import { requireAdminPage } from "@/server/admin";
@@ -25,7 +26,7 @@ function hubName(): string {
 export default async function AdminLocutus() {
   await requireAdminPage();
   const registered = listLocutusNodesWithStats(db());
-  const [nodes, provider, receipts] = await Promise.all([registered, getProvider(db(), "locutus"), recentLocutusReceipts(db(), 20)]);
+  const [nodes, provider, receipts, rows] = await Promise.all([registered, getProvider(db(), "locutus"), recentLocutusReceipts(db(), 20), recentLocutusTimings(db())]);
   const data = await liveSupply(Boolean(provider?.enabled), registered);
   const { hub, online } = data;
   const names = new Map(nodes.map((n) => [n.address, n.name]));
@@ -37,6 +38,7 @@ export default async function AdminLocutus() {
         hubName={hubName()}
         updatedAt={data.updatedAt}
         summary={<SupplySummary data={data} />}
+        performance={<LocutusTimings data={data} rows={rows} names={names} />}
         nodes={nodes.map((n) => {
           const live = n.enabled ? online.get(n.address) : undefined;
           return {
@@ -59,6 +61,8 @@ export default async function AdminLocutus() {
             enabled: n.enabled,
             online: hub.ok ? Boolean(live) : null,
             agent: live?.agent ?? n.agent,
+            queue: live?.queue,
+            tokenizer: live?.tokenizer,
             capacity: live ? locutusCapacity([live]) : null,
             lastSeenAt: n.lastSeenAt ? fmtTime(n.lastSeenAt) : null,
             linkedSince: live ? fmtTime(new Date(live.linkedAt)) : null,

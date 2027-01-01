@@ -1,4 +1,4 @@
-import { locutusCapacity, locutusSupply, type LocutusReport } from "@aihub/providers";
+import { locutusCapacity, locutusSupply, type LocutusQueue, type LocutusReport } from "@aihub/providers";
 import { listLocutusNodes } from "@aihub/db";
 import { db } from "./db";
 import { fmtTime } from "./cluster";
@@ -11,6 +11,9 @@ export interface HubNode {
   agent: string | null;
   slots: number;
   inFlight: number;
+  queue?: LocutusQueue;
+  tokenizer?: boolean;
+  tokenizing?: number;
   accepting: boolean;
   models: LocutusReport[];
   reportedAt?: number | null;
@@ -73,7 +76,7 @@ export async function liveSupply(enabled: boolean, registered = listLocutusNodes
   const reason = !hub.ok
     ? hub.reason + "，無法確認即時供應。"
     : !enabled
-      ? "全域派送已暫停，既有工作可繼續完成。"
+      ? "全域派送已暫停，已送往節點的工作可繼續完成。"
       : !nodes.length
         ? "尚未登錄自營節點。"
         : !linked.length

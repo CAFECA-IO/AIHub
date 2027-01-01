@@ -1,11 +1,51 @@
 # AIHub 對 Borg 的需求：供應 AIHub 的 Locutus 節點映像
 
 > 2026-12-16。AIHub 提出，由 Borg 專案處理。背景與 AIHub 端的設計：AIHub `docs/PLAN.md` 第 18 節（硬體與 Caloud 的 GPU 規則在 17.3）。
-> 協定沿用 Borg 的 `borg-locutus-link/1`（Borg `docs/spec/locutus-platform-link.md`），AIHub 實作集線器端，不要求修改協定。
+> 協定沿用 Borg 的 `borg-locutus-link/1`（Borg `docs/spec/locutus-platform-link.md`），AIHub 實作集線器端。l013 以連線時的能力協商擴充協定。
 
-## DeepSeek l011
+## DeepSeek l013
 
-2027-01-01 更新。以下為現行 DeepSeek 驗收條件。後面的 Qwen 配額、模型預設值與測試案例保留為早期需求紀錄。
+2027-01-02 更新。保留 DeepSeek-V4.1-Flash-1214、每槽 262,144 tokens、1 槽、8 核與 96 GiB。Caloud 維持 `gpu_singleton: true` 且省略 `gpu_memory`，預留整張卡。先套用 `0024_locutus_timing` 資料庫遷移，再啟動新版閘道與管理頁。等 `ghcr.io/cafeca-io/borg-locutus:l013` 可拉取後才替換 Compose 中的 l012 標籤，沿用資料卷、節點授權和模型權重。
+
+### 送出長文前
+
+只接受內部服務金鑰。以與 `POST /v1/chat/completions` 相同的完整 JSON 呼叫 `POST /v1/tokenize`。預檢不佔推理槽位、不預扣、不建立收據，也不回傳 token ID。滿載時仍可在分詞器有餘裕時預檢。預檢不保留排隊名額，正式呼叫會重新核對模型及計數。
+
+```sh
+curl --fail-with-body https://aihub.caloud.tw/v1/tokenize \
+  -H "Authorization: Bearer $AIHUB_INTERNAL_KEY" \
+  -H 'Content-Type: application/json' \
+  --data-binary @chat.json
+```
+
+計數包含系統訊息、對話模板、推理設定、工具定義、強制工具前綴及結構化輸出格式。Strata 0.2.47 保留 8 個位置。可用輸出取「上下文減去輸入和保留量」與模型輸出上限的較小值。例如輸入 260,521，最多可生成 1,615。若要保留預設 16,384 的輸出空間，輸入應控制在 245,752 以內。
+
+| 預檢欄位 | 用途 |
+| --- | --- |
+| `count`、`max_model_len`、`reserved_tokens` | 模型實際輸入量、上下文上限及引擎保留量 |
+| `available_output_tokens`、`max_tokens` | 本次可用的輸出空間、套用請求上限後的輸出預算 |
+| `fits_input` | 剩餘空間至少能生成一個 token。為 false 時請先縮短輸入，直接派單會收到 400 `context_length_exceeded` |
+| `queue`、`tokenizer` | 預計使用的佇列及計數來源。預檢只接受 `strata` |
+
+### 派送與取消
+
+- `x-aihub-locutus-queue` 預設 `auto`。輸入不超過 131,072 tokens 走 `interactive`，超過走 `batch`。短文可指定批次。超過門檻又指定即時會收到 400。
+- `x-aihub-locutus-max-wait-ms` 可設 0 到 600,000 的整數，0 代表沒有空槽就返回。預設即時最多等 10 秒，批次最多等 10 分鐘。這個時間只限制排隊，閘道的上游時限仍為 20 分鐘，包含排隊與推理。
+- 先找相符的空槽。每個節點可另排三筆，最多兩筆等待中的批次。同類依序派送。兩類都有人等候時最多連續派三筆即時，再派最早的批次。工作開始後不搶占 GPU。取消已派送的工作時，l013 會在後端退出後確認釋放。
+- 額滿時回 503 `locutus_busy`，等候逾時回 503 `locutus_queue_timeout`。兩者都有 `Retry-After: 10`，沒有推理用量。模型清單暫時隱藏全滿的模型。派送前再次檢查節點授權、供應商、回報時效、模型及版本。
+- 對話回應標頭 `x-aihub-locutus-queue`、`x-aihub-locutus-tokenizer`、`x-aihub-input-tokens`、`x-aihub-max-tokens`、`x-aihub-queue-ms` 可核對分流與預算。若因上下文縮短輸出，`x-aihub-adjusted` 包含 `max_tokens`。
+- l012 仍可對話，輸入標示 `estimate`。預檢遇到舊節點，或 l013 的分詞服務失效、逾時、繁忙時，回 503 `locutus_tokenizer_unavailable`。已協商的節點無法精確分詞時會停止派單。
+
+### 管理頁驗收
+
+1. 在「Locutus 節點」分別查即時與批次的執行、等待、取消確認及最久等待時間。先送一筆批次，再送批次及即時請求。確認待執行的即時請求優先，已執行的工作不受影響。另以等待上限 0 驗證快速拒絕。
+2. 使用串流及非串流各測一次，核對分詞數、推理回報輸入量及簽章收據。核對預填與生成使用同一筆 Strata 回報。首段含推理文字，首個回答只計可見內容、拒答或工具呼叫。SSE 保活訊號及角色訊框不算輸出。
+3. 管理頁取最近 200 筆已結算且有計時的請求，各組只用成功且有該欄位的樣本計算 P50 或 P95。缺值顯示「—」。可展開最近 12 筆，依請求編號查排隊時間、派送至首段、生成速度及錯誤。首段與首個回答從閘道收到請求起算，與引擎計時重疊，不可相加。
+4. 新欄位 `requests.locutus_timing` 只保存派送識別、分流、計數與耗時。舊紀錄保留空值。逾時與取消分開統計，不能用排隊時間推算顯卡效能，也不能用模擬回應代替正式 GPU 驗收。
+
+## DeepSeek l011 歷史驗收條件
+
+2027-01-01 更新。以下為 l011 的背景紀錄，現行資源與派送規格見上方。後面的 Qwen 配額、模型預設值與測試案例保留為早期需求紀錄。
 
 | 項目 | 驗收方式 |
 | --- | --- |

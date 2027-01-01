@@ -2,7 +2,7 @@ import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import type { Db } from "./index";
 import { getBalanceMicro } from "./queries";
 import { allocatePoints } from "./coupons";
-import { ledgerEntries, requests, users } from "./schema";
+import { ledgerEntries, requests, users, type LocutusTiming } from "./schema";
 
 export interface BeginRequest {
   account: string;
@@ -76,6 +76,7 @@ export interface FinishRequest {
   cacheReadTokens: number;
   cacheWriteTokens: number;
   latencyMs: number;
+  locutusTiming?: LocutusTiming;
   upstreamId?: string | null;
   errorCode?: string | null;
   /** Info: (20261219 - Luphia) 見 requests.finishReason */
@@ -114,6 +115,7 @@ export async function finishRequest(db: Db, f: FinishRequest): Promise<boolean> 
         cacheReadTokens: f.cacheReadTokens,
         cacheWriteTokens: f.cacheWriteTokens,
         latencyMs: f.latencyMs,
+        locutusTiming: f.locutusTiming,
         upstreamId: f.upstreamId ?? null,
         errorCode: f.errorCode ?? null,
         finishReason: f.finishReason ?? null,

@@ -23,7 +23,7 @@ export interface Catalog {
   /** Info: (20261219 - Luphia) 預設只列公開模型，內部查詢另提供即時可接單的上游代號 */
   list(internal?: boolean): Promise<ModelInfo[]>;
   /** Info: (20261219 - Luphia) 以對外名稱找模型；停用或不存在回傳 null。anthropicAlias 為 true 時也接受 Anthropic 的上游代號（claude-…）。 */
-  resolve(id: unknown, o?: { anthropicAlias?: boolean }): Promise<ResolvedModel | null>;
+  resolve(id: unknown, o?: { anthropicAlias?: boolean; includeBusyLocutus?: boolean }): Promise<ResolvedModel | null>;
 }
 
 /** Info: (20261219 - Luphia) Locutus 供應商沒有上游金鑰；填這個值讓「沒有金鑰就不可用」的檢查通過 */
@@ -60,7 +60,7 @@ export interface CatalogOptions {
   observe?: (p: ProviderRow, m: ModelRow, result: Observation) => Promise<boolean>;
   claim?: (p: ProviderRow, m: ModelRow, target: string, revision: string, checkedAt: Date | null) => Promise<boolean>;
   disableUnavailable?: (model: ModelRow, provider: ProviderRow) => Promise<boolean>;
-  live?: () => Promise<ReturnType<typeof locutusSupply>>;
+  live?: (includeBusy?: boolean) => Promise<ReturnType<typeof locutusSupply>>;
   load: () => Promise<{ providers: ProviderRow[]; models: ModelRow[]; health?: Health[] }>;
   /** Info: (20261219 - Luphia) 解開資料庫裡的上游金鑰；失敗時丟出例外 */
   decrypt: (cipher: string, providerId: string) => string;
@@ -164,9 +164,9 @@ export function createCatalog(o: CatalogOptions): Catalog & { scan: () => Promis
   };
 
   // Info: (20261219 - Luphia) 節點模型不走目錄快取，讀不到授權時也不沿用上次的狀態。
-  const live = async (): Promise<ResolvedModel[]> => {
+  const live = async (includeBusy = false): Promise<ResolvedModel[]> => {
     try {
-      const supply = (await o.live?.()) ?? [];
+      const supply = (await o.live?.(includeBusy)) ?? [];
       return supply
         .filter((m) => m.allowed.length)
         .map((m) => ({
@@ -215,7 +215,7 @@ export function createCatalog(o: CatalogOptions): Catalog & { scan: () => Promis
     },
     resolve: async (id, opt) => {
       if (typeof id !== "string") return null;
-      if (id.startsWith("locutus/")) return (await live()).find((e) => e.model.id === id) ?? null;
+      if (id.startsWith("locutus/")) return (await live(opt?.includeBusyLocutus)).find((e) => e.model.id === id) ?? null;
       const { entries } = await get();
       return entries.find((e) => e.model.id === id) ?? (opt?.anthropicAlias ? entries.find((e) => e.kind === "anthropic" && e.model.upstreamId === id) : undefined) ?? null;
     },

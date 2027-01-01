@@ -57,7 +57,7 @@ export async function LocutusCatalog({ enabled, history }: { enabled: boolean; h
         </Link>
       </header>
       <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-mut">
-        <span>節點自動回報 · 規格唯讀</span>
+        <span>節點自動回報 · 規格唯讀 · <Link href="/admin/locutus#performance">查看分流與耗時 →</Link></span>
         <LiveRefresh updatedAt={data.updatedAt} />
       </div>
       <SupplySummary data={data} />
@@ -122,6 +122,8 @@ export async function LocutusCatalog({ enabled, history }: { enabled: boolean; h
                         ["引擎版本", m.engineVersion ?? "未回報"],
                         ["模型載入", locutusDiagnostics(m).load],
                         ["支援協定", m.formats.join(" · ")],
+                        ["輸入計數", live.tokenizer === undefined ? "未回報" : live.tokenizer ? "Strata 模型分詞" : "舊版估算"],
+                        ["即時 / 批次排隊", live.queue ? live.queue.interactive.waiting + " / " + live.queue.batch.waiting : "未回報"],
                         ["上下文", tokens(m.context)],
                         ["最大輸出", tokens(m.maxOutputTokens)],
                         ["圖片輸入", value(m.vision)],

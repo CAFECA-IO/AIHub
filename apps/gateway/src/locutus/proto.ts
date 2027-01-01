@@ -32,6 +32,7 @@ export interface Hello {
   slots: number;
   models: NodeModel[];
   reports?: boolean;
+  tokenize?: boolean;
 }
 
 export interface Receipt {
@@ -74,7 +75,7 @@ export function parseHello(v: Record<string, unknown>): Hello | string {
   if (!Array.isArray(v.models) || v.models.length === 0 || v.models.length > 64) return "models must list 1 to 64 models";
   const models = parseModels(v.models);
   if (typeof models === "string") return models;
-  return { address: v.address.toLowerCase(), ts: v.ts, sig: v.sig, agent: isText(v.agent, 100) ? v.agent : null, slots, models, reports: v.reports === true };
+  return { address: v.address.toLowerCase(), ts: v.ts, sig: v.sig, agent: isText(v.agent, 100) ? v.agent : null, slots, models, reports: v.reports === true, tokenize: v.reports === true && v.tokenize === true };
 }
 
 export function parseModels(raw: unknown, report = false): NodeModel[] | string {

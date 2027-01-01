@@ -226,7 +226,8 @@ describe("派單", () => {
     const { hub, join } = setup();
     const n = await join(HARDHAT0, { slots: 1 });
     const held = Array.from({ length: 4 }, () => hubError(hub.dispatch({ model: MODEL.id, path: "chat/completions", body: BODY })));
-    await n.frame("job", 4);
+    await n.frame("job", 1);
+    expect(n.sent.filter((f) => f.t === "job")).toHaveLength(1);
     const enabled = new Set([n.node.address]);
     expect(hub.availableModels(enabled).size).toBe(0);
     expect(await hubError(hub.dispatch({ model: MODEL.id, path: "chat/completions", body: BODY }))).toMatchObject({ status: 503, reason: "busy" });
@@ -235,7 +236,8 @@ describe("派單", () => {
     expect(hub.availableModels(enabled).has(MODEL.id)).toBe(true);
     expect(await held[0]).toMatchObject({ status: 503, reason: "node", message: "node busy" });
     void hub.dispatch({ model: MODEL.id, path: "chat/completions", body: BODY }).catch(() => {});
-    await n.frame("job", 5);
+    await n.frame("job", 2);
+    expect(n.sent.filter((f) => f.t === "job")).toHaveLength(2);
     n.session.closed();
     expect((await held[1]!).reason).toBe("unlinked");
   });
@@ -468,4 +470,176 @@ it("啟動回報僅接受載入中的已知階段與數字版本", () => {
   expect(parseModels([row], true)).toMatchObject([{ startup: "engine_check", engineVersion: "0.1.94" }]);
   expect(parseModels([{ ...row, state: "ready" }], true)).toBe("invalid startup phase");
   expect(parseModels([{ ...row, startup: "toString" }], true)).toBe("invalid startup phase");
+});
+
+describe("分流與單槽派送", () => {
+  const req = { model: MODEL.id, path: "chat/completions" as const, body: BODY };
+  const timing = (lane: "interactive" | "batch") => ({ lane, source: "estimate" as const, inputTokens: lane === "batch" ? 170000 : 42 });
+
+  it("即時請求先用空槽，等候人數相同時避開正在執行的長文", async () => {
+    let now = Date.now();
+    const { hub, join, registered } = setup({ now: () => now });
+    registered.set(testNode(HARDHAT1).address, "node-b");
+    const a = await join();
+    const b = await join(HARDHAT1);
+    const fast = timing("interactive");
+    const next = timing("interactive");
+    const results = [
+      hubError(hub.dispatch({ ...req, timing: timing("batch") })),
+      hubError(hub.dispatch({ ...req, timing: fast, maxWaitMs: 0 })),
+      hubError(hub.dispatch({ ...req, timing: next, started: now - 37 })),
+    ];
+    expect(fast).toMatchObject({ queueMs: 0 });
+    expect(hub.status().map((n) => n.inFlight)).toEqual([1, 2]);
+    expect(hub.status()[1]!.queue.interactive).toMatchObject({ waiting: 1, awaitingOutput: 1 });
+    now += 204;
+    b.say({ t: "fail", id: (await b.frame("job")).id });
+    await b.frame("job", 2);
+    expect(next).toMatchObject({ queueMs: 204, dispatchedMs: 241 });
+    expect(hub.status()[1]!.queue.interactive).toMatchObject({ waiting: 0, running: 1 });
+    a.session.closed();
+    b.session.closed();
+    await Promise.all(results);
+  });
+
+  it("同類依序派送，批次最多等待三筆即時工作，最後一個等候位留給即時請求", async () => {
+    let now = Date.now();
+    const { hub, join } = setup({ now: () => now });
+    const n = await join();
+    const send = (label: string, lane: "batch" | "interactive") => hubError(hub.dispatch({ ...req, body: label, timing: timing(lane) }));
+    const held = [send("running", "batch"), send("big1", "batch"), send("big2", "batch")];
+    expect((await send("big3", "batch")).reason).toBe("busy");
+    held.push(send("small1", "interactive"));
+    const jobs = () => n.sent.filter((f) => f.t === "job");
+    now += 150;
+    expect(hub.status()[0]?.queue).toMatchObject({
+      interactive: { running: 0, waiting: 1, oldestWaitMs: 150 },
+      batch: { running: 1, waiting: 2, oldestWaitMs: 150 },
+    });
+    expect(jobs()).toHaveLength(1);
+    const advance = () => n.say({ t: "fail", id: jobs().at(-1)!.id, status: 503 });
+    for (let i = 2; i <= 4; i++) {
+      advance();
+      held.push(send("small" + i, "interactive"));
+    }
+    for (let i = 0; i < 4; i++) advance();
+    expect(jobs().map((j) => j.body)).toEqual(["running", "small1", "small2", "small3", "big1", "small4", "big2"]);
+    expect(hub.status()[0]?.inFlight).toBe(0);
+    await Promise.all(held);
+    n.session.closed();
+  });
+
+  it("取消排隊、等待零毫秒或逾時都不派單，排隊耗時與推理時間分開", async () => {
+    const { hub, join } = setup();
+    const n = await join();
+    const active = hubError(hub.dispatch(req));
+    const cancel = new AbortController();
+    const item = timing("interactive");
+    const waiting = hubError(hub.dispatch({ ...req, signal: cancel.signal, timing: item }));
+    cancel.abort();
+    expect((await waiting).reason).toBe("aborted");
+    expect(item).toMatchObject({ queueMs: expect.any(Number) });
+    for (const maxWaitMs of [0, 5]) {
+      expect((await hubError(hub.dispatch({ ...req, maxWaitMs }))).reason).toBe("queue_timeout");
+    }
+    expect(n.sent.filter((f) => f.t === "job")).toHaveLength(1);
+    expect(n.sent.some((f) => f.t === "cancel")).toBe(false);
+    expect(hub.status()[0]?.inFlight).toBe(1);
+    n.session.closed();
+    await active;
+  });
+
+  it("排隊後授權被撤銷，不能因為有空槽就派送", async () => {
+    const { hub, join } = setup({ canDispatch: async () => false });
+    const n = await join();
+    const active = hubError(hub.dispatch(req));
+    const pending = hubError(hub.dispatch(req));
+    n.say({ t: "fail", id: (await n.frame("job")).id });
+    expect((await pending).reason).toBe("no_node");
+    expect(n.sent.filter((f) => f.t === "job")).toHaveLength(1);
+    await active;
+    n.session.closed();
+  });
+
+  async function modern() {
+    const { hub } = setup();
+    const client = link(hub), node = testNode();
+    expect(client.sent[0]).toMatchObject({ tokenize: true });
+    client.say({ ...await node.hello(client.sent[0] as { hub: string; nonce: string }), reports: true, tokenize: true });
+    await client.frame("welcome");
+    client.say({ t: "report", models: [{ ...MODEL, state: "ready" }] });
+    return { hub, client, allowed: [node.address] };
+  }
+
+  it("等待時模型卸載，舊工作結束也不得派出下一筆", async () => {
+    const { hub, client } = await modern();
+    const running = hubError(hub.dispatch(req));
+    const pending = hubError(hub.dispatch({ ...req, timing: timing("batch") }));
+    client.say({ t: "report", models: [] });
+    client.say({ t: "fail", id: (await client.frame("job")).id, status: 503 });
+    expect((await pending).reason).toBe("no_node");
+    expect(client.sent.filter((f) => f.t === "job")).toHaveLength(1);
+    expect(hub.status()[0]!.inFlight).toBe(0);
+    await running;
+    client.session.closed();
+  });
+
+  it("只對授權且就緒的節點分詞，不佔推理槽。模型版本變更後不能沿用舊計數", async () => {
+    const { hub, client, allowed } = await modern();
+    await expect(hub.tokenize(req, [])).rejects.toMatchObject({ reason: "no_node" });
+    const count = hub.tokenize(req, allowed);
+    const f = await client.frame("tokenize");
+    expect(hub.status()[0]).toMatchObject({ tokenizer: true, tokenizing: 1, inFlight: 0 });
+    expect(JSON.stringify(hub.status())).not.toContain("你好");
+    client.say({ t: "tokenized", id: f.id, count: 260521, context: 262144 });
+    const counted = await count;
+    expect(counted?.tokens).toBe(260521);
+    expect(hub.status()[0]?.tokenizing).toBe(0);
+    client.say({ t: "report", models: [{ ...MODEL, sha256: "ff".repeat(32), state: "ready" }] });
+    await expect(hub.dispatch({ ...req, counted })).rejects.toMatchObject({ reason: "no_node" });
+    client.session.closed();
+  });
+
+  it("分詞逾量、格式異常、取消或斷線不使用估算，不留下未結工作", async () => {
+    const { hub, client, allowed } = await modern();
+    const cancel = new AbortController();
+    const one = hubError(hub.tokenize({ ...req, signal: cancel.signal }, allowed));
+    const two = hubError(hub.tokenize(req, allowed));
+    expect((await hubError(hub.tokenize(req, allowed))).reason).toBe("tokenizer");
+    cancel.abort();
+    expect((await one).reason).toBe("aborted");
+    client.say({ t: "tokenized", id: (await client.frame("tokenize", 2)).id, count: -3, context: 262144 });
+    expect((await two).reason).toBe("tokenizer");
+    const third = hubError(hub.tokenize(req, allowed));
+    client.say({ t: "tokenized", id: (await client.frame("tokenize", 3)).id, count: 30, context: 32768 });
+    expect((await third).reason).toBe("tokenizer");
+    const fourth = hubError(hub.tokenize(req, allowed));
+    client.session.closed();
+    expect((await fourth).reason).toBe("tokenizer");
+    expect(hub.status()).toEqual([]);
+  });
+
+  it("l013 取消已派送工作後，等到節點確實釋放才接下一筆", async () => {
+    const { hub, client } = await modern();
+    const stop = new AbortController();
+    const active = hubError(hub.dispatch({ ...req, signal: stop.signal, timing: timing("batch") }));
+    const task = await client.frame("job");
+    const next = hubError(hub.dispatch(req));
+    stop.abort();
+    expect((await active).reason).toBe("aborted");
+    expect(hub.status()[0]?.queue.batch.cancelling).toBe(1);
+    expect(client.sent.filter((f) => f.t === "job")).toHaveLength(1);
+    client.say({ t: "cancelled", id: task.id });
+    await client.frame("job", 2);
+    client.session.closed();
+    await next;
+  });
+
+  it("l012 未協商分詞時不發出新訊框", async () => {
+    const { hub, join } = setup();
+    const n = await join();
+    expect(await hub.tokenize(req, [n.node.address])).toBeNull();
+    expect(n.sent.some((f) => f.t === "tokenize")).toBe(false);
+    n.session.closed();
+  });
 });
