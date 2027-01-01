@@ -83,7 +83,7 @@ services:
       LOCUTUS_HUB_NAME: aihub.caloud.tw
       LOCUTUS_MODEL: deepseek-v4.1-flash-1214
       LOCUTUS_SLOTS: "1"
-      LOCUTUS_CONTEXT: "32768"
+      LOCUTUS_CONTEXT: "131072"
       # Info: (20261219 - Luphia) Caloud 的加密專案變數；直接拉映像的服務要在這裡寫出名稱才拿得到
       LOCUTUS_KEYSTORE_PASSWORD: ${LOCUTUS_KEYSTORE_PASSWORD}
     volumes:
