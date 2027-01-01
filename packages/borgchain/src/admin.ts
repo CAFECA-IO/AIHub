@@ -7,12 +7,15 @@ import {
   type WalletClient,
   BaseError,
   ContractFunctionRevertedError,
+  InsufficientFundsError,
   createPublicClient,
   createWalletClient,
+  encodeFunctionData,
   getAddress,
   http,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { balanceLimitsGas, hardhatRevertName } from "./admin-rpc";
 import { type BorgchainConfig, borgchain } from "./config";
 import { WEI_PER_BOLT } from "./deposit";
 
@@ -80,14 +83,16 @@ const REVERT_TEXT: Record<string, string> = {
   TreasuryRejected: "金庫拒收 BOLT",
 };
 
+const reverted = (name: string) => new AdminActionError(`revert_${name}`, REVERT_TEXT[name] ?? `合約拒絕：${name}`);
+const insufficientFunds = () => new AdminActionError("insufficient_funds", "系統金鑰的 BOLT 不夠付交易手續費");
+
 function explain(e: unknown): AdminActionError {
   if (e instanceof AdminActionError) return e;
   if (e instanceof BaseError) {
-    const revert = e.walk((x) => x instanceof ContractFunctionRevertedError) as ContractFunctionRevertedError | null;
-    const name = revert?.data?.errorName;
-    if (name) return new AdminActionError(`revert_${name}`, REVERT_TEXT[name] ?? `合約拒絕：${name}`);
-    // Info: (20261219 - Luphia) 各家節點的說法不同，原因常放在 details 裡（例如 Hardhat 的 "Sender doesn't have enough funds"）
-    if (/insufficient funds|enough funds/i.test(`${e.message} ${e.details ?? ""}`)) return new AdminActionError("insufficient_funds", "系統金鑰的 BOLT 不夠付交易手續費");
+    const revert = e.walk((x) => x instanceof ContractFunctionRevertedError);
+    if (revert instanceof ContractFunctionRevertedError && revert.data?.errorName) return reverted(revert.data.errorName);
+    // Info: (20270101 - Luphia) 優先採用 viem 的分類，只比對節點明確指出餘額不足的訊息，避免誤讀交易內容。
+    if (e.walk((x) => x instanceof InsufficientFundsError) || /^(?:insufficient funds\b|sender (?:doesn't|does not) have enough funds\b)/i.test(e.details ?? "")) return insufficientFunds();
     return new AdminActionError("chain_error", e.shortMessage || e.message);
   }
   return new AdminActionError("chain_error", e instanceof Error ? e.message : String(e));
@@ -118,20 +123,23 @@ export class DepositContractAdmin {
   }
   private readonly receiptTimeoutMs: number;
 
-  /** Info: (20261219 - Luphia) 依序執行，避免同時送出的交易用到同一個 nonce。失敗時若系統金鑰沒有 BOLT，統一說明為手續費不足（各家節點的錯誤訊息不同）。 */
+  /** Info: (20270101 - Luphia) 依序執行，避免同時送出的交易用到同一個 nonce。等候收據或連線失敗時保留原始分類。 */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
-    const guarded = async () => {
-      try {
-        return await fn();
-      } catch (e) {
-        const err = explain(e);
-        if (err.code === "chain_error" && (await this.balance().catch(() => null)) === 0n) throw new AdminActionError("insufficient_funds", "系統金鑰沒有 BOLT，付不出交易手續費");
-        throw err;
-      }
-    };
-    const run = this.queue.then(guarded, guarded);
+    const run = this.queue.then(fn).catch((e) => {
+      throw explain(e);
+    });
     this.queue = run.catch(() => {});
     return run;
+  }
+
+  private async withGasCheck<T>(operation: Promise<T>, value = 0n): Promise<T> {
+    try {
+      return await operation;
+    } catch (e) {
+      const error = explain(e);
+      if (error.code === "chain_error" && await balanceLimitsGas(this.pub, e, this.operator, value)) throw insufficientFunds();
+      throw error;
+    }
   }
 
   async chainId(): Promise<number> {
@@ -194,12 +202,14 @@ export class DepositContractAdmin {
   /** Info: (20261219 - Luphia) 呼叫合約的管理函式：先模擬（拿到合約的錯誤名稱），再送出並等到上鏈 */
   private call(address: Address, functionName: string, args: readonly unknown[]): Promise<SentTx> {
     return this.serial(async () => {
-      try {
-        const { request } = await this.pub.simulateContract({ account: this.wallet.account!, address, abi: aihubDepositAbi, functionName: functionName as never, args: args as never });
-        return await this.wait(await this.wallet.writeContract(request as never));
-      } catch (e) {
-        throw explain(e);
-      }
+      const call = { abi: aihubDepositAbi, functionName: functionName as never, args: args as never };
+      const account = this.wallet.account!;
+      const { request } = await this.pub.simulateContract({ account, address, ...call }).catch(async (e) => {
+        const name = await hardhatRevertName(this.pub, e, () => ({ from: account.address, to: address, data: encodeFunctionData(call) }));
+        if (name) throw reverted(name);
+        throw e;
+      });
+      return this.wait(await this.withGasCheck(this.wallet.writeContract(request as never)));
     });
   }
 
@@ -212,14 +222,16 @@ export class DepositContractAdmin {
     const min = o.minDepositUsdMicro ?? DEFAULT_MIN_DEPOSIT_USD_MICRO;
     const rate = o.usdMicroPerBolt ?? DEFAULT_RATE_USD_MICRO_PER_BOLT;
     const deployed = await this.serial(async () => {
-      try {
-        const hash = await this.wallet.deployContract({ abi: aihubDepositAbi, bytecode: aihubDepositBytecode, args: [this.operator, this.operator, this.operator, min], account: this.wallet.account!, chain: this.wallet.chain });
-        const r = await this.pub.waitForTransactionReceipt({ hash, timeout: this.receiptTimeoutMs });
-        if (r.status !== "success" || !r.contractAddress) throw new AdminActionError("tx_failed", `部署交易 ${hash} 執行失敗`);
-        return { address: lower(r.contractAddress), deploy: { hash, blockNumber: r.blockNumber } };
-      } catch (e) {
-        throw explain(e);
-      }
+      const hash = await this.withGasCheck(this.wallet.deployContract({
+        abi: aihubDepositAbi,
+        bytecode: aihubDepositBytecode,
+        args: [this.operator, this.operator, this.operator, min],
+        account: this.wallet.account!,
+        chain: this.wallet.chain,
+      }));
+      const r = await this.pub.waitForTransactionReceipt({ hash, timeout: this.receiptTimeoutMs });
+      if (r.status !== "success" || !r.contractAddress) throw new AdminActionError("tx_failed", `部署交易 ${hash} 執行失敗`);
+      return { address: lower(r.contractAddress), deploy: { hash, blockNumber: r.blockNumber } };
     });
     try {
       const rateTx = await this.setRate(deployed.address, rate, { initial: true });
@@ -279,22 +291,18 @@ export class DepositContractAdmin {
     const s = await this.state(address);
     if (s.treasury === this.operator) throw new AdminActionError("treasury_is_operator", "金庫就是系統金鑰，不需要轉出；先把金庫變更為 CAFECA 的帳戶");
     return this.serial(async () => {
-      try {
-        const balance = await this.balance();
-        const amountWei = balance - OPERATOR_GAS_RESERVE_WEI;
-        if (amountWei <= 0n) throw new AdminActionError("nothing_to_sweep", "系統金鑰的 BOLT 不超過保留的手續費，不需要轉出");
-        const hash = await this.wallet.sendTransaction({ to: s.treasury, value: amountWei, account: this.wallet.account!, chain: this.wallet.chain });
-        return { ...(await this.wait(hash)), amountWei, to: s.treasury };
-      } catch (e) {
-        throw explain(e);
-      }
+      const amountWei = (await this.balance()) - OPERATOR_GAS_RESERVE_WEI;
+      if (amountWei <= 0n) throw new AdminActionError("nothing_to_sweep", "系統金鑰的 BOLT 不超過保留的手續費，不需要轉出");
+      const hash = await this.withGasCheck(this.wallet.sendTransaction({ to: s.treasury, value: amountWei, account: this.wallet.account!, chain: this.wallet.chain }), amountWei);
+      return { ...(await this.wait(hash)), amountWei, to: s.treasury };
     });
   }
 
   private async assertCanReceive(to: Address): Promise<void> {
     try {
-      await this.pub.estimateGas({ account: this.operator, to, value: 1n });
-    } catch {
+      await this.withGasCheck(this.pub.estimateGas({ account: this.operator, to, value: 1n }), 1n);
+    } catch (e) {
+      if (e instanceof AdminActionError && e.code === "insufficient_funds") throw e;
       throw new AdminActionError("treasury_cannot_receive", "這個位址收不下 BOLT（合約沒有接收原生幣的功能，或執行失敗）；設為金庫後所有入金都會失敗");
     }
   }

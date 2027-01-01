@@ -7,7 +7,7 @@ import { aihubDepositAbi } from "@aihub/contracts";
 import { type Address, createPublicClient, createWalletClient, http, parseEther } from "viem";
 import { generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { beforeAll, describe, expect, it } from "vitest";
-import { AdminActionError, DepositContractAdmin, borgchain, encodeDeposit } from "./index";
+import { AdminActionError, DepositContractAdmin, RATE_VALIDITY_SECONDS, RpcDepositSource, borgchain, depositBlocker, encodeDeposit } from "./index";
 
 const RPC = process.env.BORGCHAIN_TEST_RPC;
 const cfg = { rpcUrl: RPC ?? "", chainId: 28222 };
@@ -74,7 +74,10 @@ describe.skipIf(!RPC)("DepositContractAdmin（本機節點）", () => {
 
     const newTreasury = privateKeyToAccount(generatePrivateKey()).address.toLowerCase() as Address;
     await admin.proposeTreasury(contract, newTreasury);
+    const nonce = await pub.getTransactionCount({ address: admin.operator });
     expect(await code(admin.applyTreasury(contract))).toBe("revert_TreasuryNotReady");
+    expect(await pub.getTransactionCount({ address: admin.operator })).toBe(nonce);
+    expect(await admin.state(contract)).toMatchObject({ treasury: admin.operator, pendingTreasury: newTreasury });
     await pub.request({ method: "evm_increaseTime" as never, params: [48 * 3600] as never });
     await pub.request({ method: "evm_mine" as never, params: [] as never });
     await admin.applyTreasury(contract);
@@ -97,9 +100,11 @@ describe.skipIf(!RPC)("DepositContractAdmin（本機節點）", () => {
     expect((await admin.state(contract)).admin).toBe(cafeca.address.toLowerCase());
 
     expect(await code(admin.setPaused(contract, true))).toBe("revert_NotAdmin");
+    expect((await admin.state(contract)).paused).toBe(false);
     // Info: (20261219 - Luphia) 上一次改牌價已超過一天（前一個測試把時間往後推了 48 小時）：可以調整；之後一天內不能再改數值，只能延長有效期限
     await admin.setRate(contract, 125_000n);
     expect(await code(admin.setRate(contract, 130_000n))).toBe("revert_RateChangeTooSoon");
+    expect((await admin.state(contract)).usdMicroPerBolt).toBe(125_000n);
     await admin.setRate(contract, 125_000n);
     await pub.request({ method: "evm_increaseTime" as never, params: [86400] as never });
     await pub.request({ method: "evm_mine" as never, params: [] as never });
@@ -121,5 +126,36 @@ describe.skipIf(!RPC)("DepositContractAdmin（本機節點）", () => {
     expect(await code(poor.deploy())).toBe("insufficient_funds");
     await fund(poor.operator, "0.0000001");
     expect(await code(poor.deploy())).toBe("insufficient_funds");
+    expect(await pub.getTransactionCount({ address: poor.operator })).toBe(0);
+    expect(await poor.balance()).toBe(parseEther("0.0000001"));
+  });
+
+  it("牌價過期及暫停時拒絕入金，同價續期並恢復後只產生一筆入金事件", async () => {
+    const operator = new DepositContractAdmin(generatePrivateKey(), cfg);
+    await fund(operator.operator, "10");
+    const { address } = await operator.deploy();
+    const source = new RpcDepositSource(http(RPC), address);
+    const value = parseEther("1000");
+    const deposit = { account: funder, to: address, value, data: encodeDeposit(funder.address, 100_000_000n) };
+    const blocker = async () => depositBlocker(await source.config(), value, BigInt(await operator.chainTime()));
+
+    await pub.request({ method: "evm_increaseTime" as never, params: [RATE_VALIDITY_SECONDS + 1] as never });
+    await pub.request({ method: "evm_mine" as never, params: [] as never });
+    expect(await blocker()).toBe("rate_expired");
+    await expect(pub.call(deposit)).rejects.toThrow();
+    await operator.setRate(address, 100_000n);
+    expect(await blocker()).toBeNull();
+    await operator.setPaused(address, true);
+    expect(await blocker()).toBe("paused");
+    await expect(pub.call(deposit)).rejects.toThrow();
+    expect((await source.config()).seq).toBe(0n);
+
+    await operator.setPaused(address, false);
+    expect(await blocker()).toBeNull();
+    const before = await operator.balance();
+    const hash = await fundWallet.sendTransaction({ ...deposit, chain });
+    expect((await pub.waitForTransactionReceipt({ hash })).status).toBe("success");
+    expect(await operator.balance()).toBe(before + value);
+    expect(await source.depositsInTransaction(hash)).toMatchObject([{ amountWei: value, usdMicro: 100_000_000n, seq: 1n }]);
   });
 });
