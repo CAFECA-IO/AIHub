@@ -35,6 +35,7 @@ export * from "./deposits";
 export * from "./usage";
 export * from "./admin";
 export * from "./catalog";
+export * from "./catalog-sync";
 export * from "./internal";
 export * from "./coupons";
 export * from "./finance";

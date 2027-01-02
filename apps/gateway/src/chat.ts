@@ -140,8 +140,14 @@ export function createChatHandler(deps: ChatDeps, mode: "completion" | "tokenize
     const resolved = await deps.catalog.resolve(req?.model, { includeBusyLocutus: Boolean(key.internal) });
     // Info: (20261219 - Luphia) 僅限內部的模型對一般金鑰等同不存在
     const countOnly = mode === "tokenize";
-    if (!resolved || !visibleTo(resolved, key) || (countOnly && (!key.internal || resolved.kind !== "locutus"))) return c.json(err(`The model \`${String(req?.model)}\` does not exist. See GET /v1/models.`, "invalid_request_error", "model_not_found", "model"), 404);
+    if (!resolved || !visibleTo(resolved, key) || (countOnly && (!key.internal || resolved.kind !== "locutus"))) {
+      // Info: (20270102 - Luphia) 上游已退役或下架的模型：說明原因，讓呼叫端知道要換模型
+      const notice = resolved ? null : await deps.catalog.notice?.(req?.model);
+      const message = notice ? `The model \`${String(req?.model)}\` ${notice}. See GET /v1/models for the models you can use.` : `The model \`${String(req?.model)}\` does not exist. See GET /v1/models.`;
+      return c.json(err(message, "invalid_request_error", "model_not_found", "model"), 404);
+    }
     const { model, apiKey, baseUrl } = resolved;
+    retirementHeaders(c, model);
     if (!apiKey) return c.json(err("This provider is not configured.", "upstream_error", "provider_unavailable"), 503);
     // Info: (20261219 - Luphia) OpenAI 相容的上游：請求原樣轉發
     if (resolved.kind !== "anthropic") return handleCompat(c, deps, req, { ...resolved, apiKey }, started, countOnly);
@@ -328,6 +334,14 @@ function modelParameters(m: ModelInfo) {
   };
 }
 
+/** Info: (20270102 - Luphia) 上游已排定退役的模型：回應附 Deprecation（RFC 9745）與 Sunset（RFC 8594）標頭 */
+export function retirementHeaders(c: Context, model: ModelInfo) {
+  if (!model.retiresAt) return;
+  c.header("Sunset", new Date(model.retiresAt).toUTCString());
+  c.header("Deprecation", `@${Math.floor(Date.parse(model.deprecatedAt ?? model.retiresAt) / 1000)}`);
+  c.header("x-aihub-model-retires-at", model.retiresAt);
+}
+
 /** Info: (20261219 - Luphia) GET /v1/models：OpenAI 相容的清單，另附上游原價（美元／百萬 token） */
 export function listModels(models: readonly ModelInfo[]) {
   const perMillion = (micro: bigint) => Number(micro) / 1_000_000;
@@ -342,6 +356,7 @@ export function listModels(models: readonly ModelInfo[]) {
       context_length: m.contextWindow,
       ...modelParameters(m),
       max_output_tokens: m.maxOutputTokens,
+      ...(m.retiresAt ? { deprecated: true, retires_at: m.retiresAt } : {}),
       pricing: {
         unit: "USD per 1M tokens",
         tiers: m.prices.map((t) => ({

@@ -43,6 +43,8 @@ export interface AppDeps {
    * token 為 null（主金鑰不可用）時一律回 503。
    */
   locutusAdmin?: { token: string | null; status: () => unknown; events?: () => unknown; disconnect: (address: string) => boolean };
+  /** Info: (20270102 - Luphia) 給後臺觸發模型目錄同步與能力實測的內部端點（/internal/catalog/*）；未提供時不註冊 */
+  catalogAdmin?: { token: string | null; sync: (providerId?: string) => Promise<unknown>; probe: (modelId: string) => Promise<unknown | null> };
 }
 
 type Env = { Variables: { apiKey: ApiKeyInfo; pausedKeyId?: string } };
@@ -190,16 +192,33 @@ export function createApp(deps: AppDeps = {}) {
     });
   });
 
+  // Info: (20261219 - Luphia) 內部端點：web 以主金鑰導出的權杖呼叫；web 只轉發 /v1/*，外部連不到這裡
+  const internalGuard = (token: string | null) => createMiddleware(async (c, next) => {
+    if (!token) return c.json(apiError("The gateway's secret key is not configured.", "server_error", "not_configured"), 503);
+    const got = Buffer.from(/^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "");
+    const want = Buffer.from(token);
+    if (got.length !== want.length || !timingSafeEqual(got, want)) return c.json(apiError("Not found.", "invalid_request_error", "not_found"), 404);
+    await next();
+  });
+
+  if (deps.catalogAdmin) {
+    const admin = deps.catalogAdmin;
+    const guard = internalGuard(admin.token);
+    app.post("/internal/catalog/sync", guard, async (c) => {
+      const body = (await c.req.json().catch(() => null)) as { provider?: unknown } | null;
+      return c.json({ results: await admin.sync(typeof body?.provider === "string" ? body.provider : undefined) });
+    });
+    app.post("/internal/catalog/probe", guard, async (c) => {
+      const body = (await c.req.json().catch(() => null)) as { model?: unknown } | null;
+      if (typeof body?.model !== "string") return c.json(apiError("`model` is required.", "invalid_request_error", "invalid_request"), 400);
+      const probe = await admin.probe(body.model);
+      return probe ? c.json({ probe }) : c.json(apiError("Model not found.", "invalid_request_error", "model_not_found"), 404);
+    });
+  }
+
   if (deps.locutusAdmin) {
     const admin = deps.locutusAdmin;
-    // Info: (20261219 - Luphia) 內部端點：web 以主金鑰導出的權杖呼叫；web 只轉發 /v1/*，外部連不到這裡
-    const guard = createMiddleware(async (c, next) => {
-      if (!admin.token) return c.json(apiError("The gateway's secret key is not configured.", "server_error", "not_configured"), 503);
-      const got = Buffer.from(/^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "");
-      const want = Buffer.from(admin.token);
-      if (got.length !== want.length || !timingSafeEqual(got, want)) return c.json(apiError("Not found.", "invalid_request_error", "not_found"), 404);
-      await next();
-    });
+    const guard = internalGuard(admin.token);
     app.get("/internal/locutus/status", guard, (c) => c.json({ nodes: admin.status(), events: admin.events?.() }));
     app.post("/internal/locutus/disconnect", guard, async (c) => {
       const body = (await c.req.json().catch(() => null)) as { address?: unknown } | null;

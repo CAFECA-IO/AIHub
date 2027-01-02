@@ -1,5 +1,5 @@
 import { decryptSecret, parseSecretKey } from "@aihub/auth";
-import { healthLookup, loadHealth, loadCatalog, type ModelRow, type ProviderRow } from "@aihub/db";
+import { healthLookup, loadHealth, loadCatalog, modelRoutable, type ModelRow, type ProviderRow } from "@aihub/db";
 import { db } from "./db";
 
 export type KeyState = "ok" | "env" | "none" | "undecryptable";
@@ -40,12 +40,12 @@ export interface CatalogModel extends ModelRow {
   providerName: string;
 }
 
-/** Info: (20261219 - Luphia) 目前可呼叫的模型：供應商與模型都啟用，且供應商有金鑰。與匿名查詢 /v1/models 的規則相同。 */
+/** Info: (20261219 - Luphia) 目前可呼叫的模型：供應商與模型都啟用、已定報價、上游仍提供，且供應商有金鑰。與匿名查詢 /v1/models 的規則相同。 */
 export async function availableModels(): Promise<CatalogModel[]> {
   const { providers, models } = await loadCatalog(db());
   const health = healthLookup(await loadHealth(db()));
   const ok = new Map(providers.filter((p) => p.kind !== "locutus" && p.enabled && hasKey(p) && !health(p)?.isolated).map((p) => [p.id, p]));
-  return models.filter((m) => m.enabled && ok.has(m.providerId) && !health(ok.get(m.providerId)!, m)?.isolated).map((m) => ({ ...m, providerName: ok.get(m.providerId)!.name }));
+  return models.filter((m) => modelRoutable(m) && ok.has(m.providerId) && !health(ok.get(m.providerId)!, m)?.isolated).map((m) => ({ ...m, providerName: ok.get(m.providerId)!.name }));
 }
 
 /** Info: (20261219 - Luphia) 所有登錄過的模型代號（含停用的），供用量篩選使用 */

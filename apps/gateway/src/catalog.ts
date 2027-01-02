@@ -1,7 +1,7 @@
 import { tier } from "@aihub/billing";
 import type { locutusSupply } from "@aihub/providers";
 import { classifyHealth, probeModel } from "./health";
-import { healthLookup, revisionOf, type Health, type Observation, type ModelRow, type ProviderRow } from "@aihub/db";
+import { healthLookup, lifecycleNotice, modelRoutable, revisionOf, type Health, type Observation, type ModelRow, type ProviderRow } from "@aihub/db";
 import { MODELS, toCapabilities, toPriceTiers, type ModelInfo } from "@aihub/providers";
 
 /** Info: (20261219 - Luphia) 一個可呼叫的模型與它的上游設定 */
@@ -24,6 +24,8 @@ export interface Catalog {
   list(internal?: boolean): Promise<ModelInfo[]>;
   /** Info: (20261219 - Luphia) 以對外名稱找模型；停用或不存在回傳 null。anthropicAlias 為 true 時也接受 Anthropic 的上游代號（claude-…）。 */
   resolve(id: unknown, o?: { anthropicAlias?: boolean; includeBusyLocutus?: boolean }): Promise<ResolvedModel | null>;
+  /** Info: (20270102 - Luphia) 開放過、但上游已退役或下架的模型：回傳說明（英文），其他情況回傳 null */
+  notice?(id: unknown): Promise<string | null>;
 }
 
 /** Info: (20261219 - Luphia) Locutus 供應商沒有上游金鑰；填這個值讓「沒有金鑰就不可用」的檢查通過 */
@@ -40,6 +42,7 @@ interface Snapshot {
   at: number;
   entries: ResolvedModel[];
   pending: Array<{ p: ProviderRow; m: ModelRow; entry: ResolvedModel; health?: Health; providerDown: boolean; lastAttempt: number }>;
+  notices: Map<string, string>;
 }
 
 const free = tier({ input: "0", output: "0", cacheRead: "0", cacheWrite5m: "0", cacheWrite1h: "0" });
@@ -59,7 +62,8 @@ export function modelUnavailable(status: number, body: unknown, id: string): boo
 export interface CatalogOptions {
   observe?: (p: ProviderRow, m: ModelRow, result: Observation) => Promise<boolean>;
   claim?: (p: ProviderRow, m: ModelRow, target: string, revision: string, checkedAt: Date | null) => Promise<boolean>;
-  disableUnavailable?: (model: ModelRow, provider: ProviderRow) => Promise<boolean>;
+  /** Info: (20270102 - Luphia) 上游回報模型不存在時標成 unavailable（停止派送，不改管理者的開放設定） */
+  markUnavailable?: (model: ModelRow, provider: ProviderRow) => Promise<boolean>;
   live?: (includeBusy?: boolean) => Promise<ReturnType<typeof locutusSupply>>;
   load: () => Promise<{ providers: ProviderRow[]; models: ModelRow[]; health?: Health[] }>;
   /** Info: (20261219 - Luphia) 解開資料庫裡的上游金鑰；失敗時丟出例外 */
@@ -85,6 +89,7 @@ export function createCatalog(o: CatalogOptions): Catalog & { scan: () => Promis
     const pending: Snapshot["pending"] = [];
     const healthOf = healthLookup(health);
     const entries: ResolvedModel[] = [];
+    const notices = new Map<string, string>();
     for (const p of providers) {
       if (!p.enabled) continue;
       if (p.kind !== "anthropic" && p.kind !== "openai") continue;
@@ -99,6 +104,16 @@ export function createCatalog(o: CatalogOptions): Catalog & { scan: () => Promis
       } else apiKey = env?.apiKey || undefined;
       for (const m of models) {
         if (m.providerId !== p.id || !m.enabled) continue;
+        // Info: (20270102 - Luphia) 未定報價，或上游已退役、已從清單移除、回報不存在的模型不派送
+        if (!modelRoutable(m)) {
+          const notice = lifecycleNotice(m);
+          if (notice) {
+            notices.set(m.id, notice);
+            // Info: (20270102 - Luphia) /v1/messages 接受 Anthropic 的上游代號（claude-…），也要能說明原因
+            if (p.kind === "anthropic" && !notices.has(m.upstreamId)) notices.set(m.upstreamId, notice);
+          }
+          continue;
+        }
         try {
           const entry: ResolvedModel = {
             model: {
@@ -110,6 +125,8 @@ export function createCatalog(o: CatalogOptions): Catalog & { scan: () => Promis
               maxOutputTokens: m.maxOutputTokens,
               prices: toPriceTiers(m.prices),
               capabilities: toCapabilities(m.capabilities),
+              ...(m.lifecycle === "deprecated" && m.retiresAt ? { retiresAt: m.retiresAt.toISOString() } : {}),
+              ...(m.lifecycle === "deprecated" && m.deprecatedAt ? { deprecatedAt: m.deprecatedAt.toISOString() } : {}),
             },
             checkAvailability: async (status, body, latency = 0, probe = false) => {
               try {
@@ -121,7 +138,7 @@ export function createCatalog(o: CatalogOptions): Catalog & { scan: () => Promis
                   }
                   return;
                 }
-                if (await o.disableUnavailable?.(m, p)) {
+                if (await o.markUnavailable?.(m, p)) {
                   if (loading) await loading;
                   if (snap) snap.entries = snap.entries.filter((entry) => entry.model.id !== m.id);
                 }
@@ -144,7 +161,7 @@ export function createCatalog(o: CatalogOptions): Catalog & { scan: () => Promis
         }
       }
     }
-    return { at: now(), entries, pending };
+    return { at: now(), entries, pending, notices };
   };
 
   const get = async (): Promise<Snapshot> => {
@@ -212,6 +229,10 @@ export function createCatalog(o: CatalogOptions): Catalog & { scan: () => Promis
       const models = listedModels(snapshot.entries);
       if (internal) models.push(...(await live()).map((e) => e.model));
       return models;
+    },
+    notice: async (id) => {
+      if (typeof id !== "string") return null;
+      return (await get()).notices.get(id) ?? null;
     },
     resolve: async (id, opt) => {
       if (typeof id !== "string") return null;

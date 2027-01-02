@@ -272,6 +272,14 @@ export const requests = pgTable(
 );
 
 /** Info: (20261219 - Luphia) 上游價格級距；金額是「每百萬 token 的美元價」字串（最多 6 位小數），避免浮點誤差 */
+/** Info: (20270102 - Luphia) 能力實測結果：每一項測試的 HTTP 狀態（0 為連線失敗）與推得的能力 */
+export interface ModelProbe {
+  ok: boolean;
+  message: string;
+  tests: Record<string, number>;
+  capabilities?: { tools?: boolean; toolChoice?: "any" | "required" | "auto"; responseFormat?: "json_schema" | "json_object" | "none" };
+}
+
 export interface PriceTierRow {
   minPromptTokens: number;
   input: string;
@@ -301,6 +309,11 @@ export const providers = pgTable("providers", {
   checkedAt: timestamp("checked_at", { withTimezone: true }),
   checkOk: boolean("check_ok"),
   checkMessage: text("check_message"),
+  /** Info: (20270102 - Luphia) 最近一次向上游同步模型清單的時間、結果與查詢的端點 */
+  syncedAt: timestamp("synced_at", { withTimezone: true }),
+  syncOk: boolean("sync_ok"),
+  syncMessage: text("sync_message"),
+  syncSource: text("sync_source"),
   createdAt: createdAt(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -326,6 +339,23 @@ export const models = pgTable(
      * 閘道依此轉換 tool_choice、response_format，/v1/models 依此列出 supported_parameters。
      */
     capabilities: jsonb("capabilities").$type<Record<string, unknown>>().notNull().default({}),
+    /**
+     * Info: (20270102 - Luphia) 上游狀態：active、deprecated（仍可呼叫、已排定退役）可派送；
+     * retired（上游已退役）、missing（上游清單已沒有）、unavailable（上游拒絕並回報模型不存在）不派送。由同步與閘道設定，管理者不能改。
+     */
+    lifecycle: text("lifecycle").notNull().default("active"),
+    deprecatedAt: timestamp("deprecated_at", { withTimezone: true }),
+    retiresAt: timestamp("retires_at", { withTimezone: true }),
+    /** Info: (20270102 - Luphia) 最近一次在上游清單看到的時間；從清單消失的時間 */
+    upstreamSeenAt: timestamp("upstream_seen_at", { withTimezone: true }),
+    missingSince: timestamp("missing_since", { withTimezone: true }),
+    /** Info: (20270102 - Luphia) 上游公布的牌價（只用來預填報價）；上游沒有公布時為 null */
+    referencePrices: jsonb("reference_prices").$type<PriceTierRow[]>(),
+    /** Info: (20270102 - Luphia) 每個規格與能力欄位的來源：upstream、probe、builtin、default；空物件表示尚未同步（舊資料） */
+    specSources: jsonb("spec_sources").$type<Record<string, string>>().notNull().default({}),
+    /** Info: (20270102 - Luphia) 最近一次能力實測的結果 */
+    probe: jsonb("probe").$type<ModelProbe>(),
+    probedAt: timestamp("probed_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

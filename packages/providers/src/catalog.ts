@@ -16,6 +16,10 @@ export interface ModelInfo {
   prices: readonly PriceTier[];
   /** Info: (20261219 - Luphia) 工具呼叫、結構化輸出等能力；省略時為預設值（DEFAULT_CAPABILITIES） */
   capabilities?: ModelCapabilities;
+  /** Info: (20270102 - Luphia) 上游已排定退役（仍可呼叫）時的預定日期，ISO 8601；未排定時省略 */
+  retiresAt?: string;
+  /** Info: (20270102 - Luphia) 上游宣告棄用的時間，ISO 8601 */
+  deprecatedAt?: string;
 }
 
 // Info: (20270101 - Luphia) 舊節點沒有宣告能力時，不能套用一般供應商的樂觀預設。

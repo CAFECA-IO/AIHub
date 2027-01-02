@@ -3,6 +3,7 @@ import { observeHealth, getProvider, setProviderCheck, setProviderEnabled, setPr
 import { logAdminAction, requireAdminApi } from "@/server/admin";
 import { hasKey } from "@/server/catalog";
 import { db } from "@/server/db";
+import { gatewayPost } from "@/server/gateway";
 import { jsonError, requireSameOrigin } from "@/server/http";
 
 /** Info: (20261219 - Luphia) 取出這家供應商目前使用的金鑰；只在伺服器端使用，不回給瀏覽器 */
@@ -75,6 +76,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         });
         await setProviderCheck(db(), p, result.ok, result.message);
         return Response.json(result);
+      }
+      case "sync": {
+        // Info: (20270102 - Luphia) 立即向上游同步模型清單（平常每 6 小時自動同步一次）
+        if (p.kind === "locutus") return jsonError(400, "managed_by_node", "Locutus 模型由節點自動回報");
+        if (!hasKey(p)) return jsonError(400, "no_key", "請先設定金鑰再同步");
+        const r = await gatewayPost<{ results: { ok: boolean; message: string }[] }>("/internal/catalog/sync", { provider: p.id }, 200_000);
+        logAdminAction(s.account, "sync_provider_models", { provider: p.id });
+        if (!r.ok) return jsonError(502, "gateway_unavailable", r.reason);
+        const result = r.body.results[0];
+        return Response.json({ ok: Boolean(result?.ok), message: result?.message ?? "同步進行中，請稍後重新整理" });
       }
       default:
         return jsonError(400, "invalid_request", "不支援的操作");

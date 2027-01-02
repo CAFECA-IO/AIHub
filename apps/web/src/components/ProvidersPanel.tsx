@@ -49,6 +49,11 @@ interface ProviderView {
   checkedAt: string | null;
   checkOk: boolean | null;
   checkMessage: string | null;
+  /** Info: (20270102 - Luphia) 最近一次向上游同步模型清單 */
+  syncedAt: string | null;
+  syncOk: boolean | null;
+  syncMessage: string | null;
+  syncSource: string | null;
 }
 /** Info: (20261219 - Luphia) 與 @aihub/providers 的 ModelCapabilities 相同（client 元件不直接匯入伺服器端套件） */
 interface Capabilities {
@@ -58,28 +63,7 @@ interface Capabilities {
   responseFormat: "json_schema" | "json_object" | "none";
   reasoning: boolean;
 }
-const DEFAULT_CAPS: Capabilities = { tools: true, toolChoice: "any", parallelToolCalls: true, responseFormat: "json_schema", reasoning: false };
-const TOOL_CHOICE: [Capabilities["toolChoice"], string][] = [
-  ["any", "可以（required 與指定工具）"],
-  ["required", "只能 required（指定工具改成 required）"],
-  ["auto", "不能（改成 auto）"],
-];
-const RESPONSE_FORMAT: [Capabilities["responseFormat"], string][] = [
-  ["json_schema", "json_schema 與 json_object"],
-  ["json_object", "只有 json_object（json_schema 降級）"],
-  ["none", "不支援（以 system 說明代替）"],
-];
-const capsSummary = (c: Capabilities) =>
-  [
-    c.tools
-      ? `工具呼叫${c.toolChoice === "any" ? "" : c.toolChoice === "required" ? "（強制只能 required）" : "（不能強制）"}${c.parallelToolCalls ? "" : "，不能平行"}`
-      : "不支援工具呼叫",
-    c.responseFormat === "json_schema" ? "結構化輸出" : c.responseFormat === "json_object" ? "只有 JSON 模式" : "不支援 JSON 輸出",
-    c.reasoning ? "會思考" : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
+type Source = "upstream" | "probe" | "builtin" | "default";
 interface ModelView {
   health: Verification | null;
   id: string;
@@ -89,8 +73,32 @@ interface ModelView {
   maxOutputTokens: number | null;
   prices: Tier[];
   enabled: boolean;
-  note: string | null;
   capabilities: Capabilities;
+  /** Info: (20270102 - Luphia) active、deprecated、retired、missing、unavailable */
+  lifecycle: string;
+  retiresAt: string | null;
+  missingSince: string | null;
+  referencePrices: Tier[] | null;
+  /** Info: (20270102 - Luphia) 各欄位的來源；空物件表示同步前的舊資料 */
+  sources: Record<string, Source>;
+  probe: { ok: boolean; message: string; at: string } | null;
+  /** Info: (20270102 - Luphia) 上游牌價與目前報價不同 */
+  priceDiffers: boolean;
+}
+
+const SOURCE_LABEL: Record<Source, string> = { upstream: "上游 API", probe: "實測", builtin: "內建值", default: "預設值" };
+const GONE: Record<string, string> = { retired: "上游已退役", missing: "上游已移除", unavailable: "上游回報不存在" };
+const routableLifecycle = (m: ModelView) => m.lifecycle === "active" || m.lifecycle === "deprecated";
+
+function ModelBadges({ m }: { m: ModelView }) {
+  return (
+    <span className="flex flex-wrap gap-1">
+      {GONE[m.lifecycle] && <span className="chip chip-bad">{GONE[m.lifecycle]}</span>}
+      {m.lifecycle === "deprecated" && <span className="chip chip-warn">預定退役 {m.retiresAt ?? "（日期未定）"}</span>}
+      {!m.prices.length && routableLifecycle(m) && <span className="chip chip-acc">未定報價</span>}
+      {m.priceDiffers && <span className="chip chip-warn">上游牌價已變動</span>}
+    </span>
+  );
 }
 
 async function post(path: string, body: unknown) {
@@ -101,7 +109,7 @@ async function post(path: string, body: unknown) {
 }
 
 const price = (v: string) => `$${Number(v).toLocaleString("en-US", { maximumFractionDigits: 6 })}`;
-const tokens = (n: number | null) => (n === null ? "未填" : n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1000)}K`);
+const tokens = (n: number | null) => (n === null ? "上游未提供" : n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1000)}K`);
 const EMPTY_TIER: Tier = { minPromptTokens: 0, input: "", output: "", cacheRead: "", cacheWrite5m: "", cacheWrite1h: "" };
 const PRICE_FIELDS: [keyof Omit<Tier, "minPromptTokens">, string][] = [
   ["input", "輸入"],
@@ -139,7 +147,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   const [connection, setConnection] = useState(false);
   const [keyOpen, setKeyOpen] = useState(false);
   const [key, setKey] = useState("");
-  /** Info: (20261219 - Luphia) 正在編輯的模型 id；"new" 表示新增 */
+  /** Info: (20270102 - Luphia) 正在檢視的模型 id（規格唯讀，只能調整報價） */
   const [editing, setEditing] = useState<string | null>(null);
   const run = async (fn: () => Promise<string | { ok: boolean; text: string }>) => {
     setBusy(true);
@@ -196,7 +204,7 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   };
   const modelOn = (m: ModelView) => optimistic[m.id] ?? m.enabled;
   const toggleModel = async (m: ModelView, next: boolean) => {
-    const body = "請先確認價格與上游目前的牌價一致：使用者會照這裡的價格被扣款。";
+    const body = "請先確認報價：使用者會照這裡的價格被扣款。";
     if (next && !(await confirm({ title: `開放 ${m.id}？`, body, confirmLabel: "開放" }))) return;
     await flip(m.id, next, () => post("/api/admin/models", { action: next ? "enable" : "disable", id: m.id }), next ? `${m.id} 已開放。` : `${m.id} 已停用。`);
   };
@@ -207,24 +215,32 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   };
 
   const status = p.keyBroken ? <span className="chip chip-bad">金鑰無法解開</span> : !p.hasKey ? <span className="chip chip-mute">未設定金鑰</span> : null;
-  const routable = (m: ModelView) => providerOn && p.hasKey && !p.health?.isolated && modelOn(m) && !m.health?.isolated;
+  const routable = (m: ModelView) => providerOn && p.hasKey && !p.health?.isolated && modelOn(m) && m.prices.length > 0 && routableLifecycle(m) && !m.health?.isolated;
   const open = models.filter(routable).length;
   const selected = models.find((m) => m.id === editing);
-  const [onlyOpen, setOnlyOpen] = useState(false);
-  const filtered = onlyOpen ? models.filter(routable) : models;
+  const [view, setView] = useState<"all" | "open" | "attention" | "unpriced">("all");
+  // Info: (20270102 - Luphia) 需要處理：開放中但上游已下架或排定退役、上游牌價變動
+  const attention = (m: ModelView) => (m.enabled && m.lifecycle !== "active") || m.priceDiffers;
+  const filtered = models.filter((m) => view === "all" || (view === "open" ? routable(m) : view === "attention" ? attention(m) : !m.prices.length && routableLifecycle(m)));
+  const attentionCount = models.filter(attention).length;
   const pageSize = 7;
   const pages = Math.ceil(filtered.length / pageSize);
   const page = Math.min(requestedPage, Math.max(0, pages - 1));
   const shown = filtered.slice(page * pageSize, (page + 1) * pageSize);
-  const saveModel = (body: Record<string, unknown>) =>
+  const savePrices = (m: ModelView, prices: Tier[]) =>
     run(async () => {
-      if (selected) {
-        await post("/api/admin/models", { action: "update", id: selected.id, ...body });
-      } else {
-        await post("/api/admin/models", { action: "create", providerId: p.id, ...body });
-      }
-      setEditing(null);
-      return selected ? selected.id + " 已更新。" : "模型已新增（預設未開放）。";
+      await post("/api/admin/models", { action: "prices", id: m.id, prices });
+      return m.id + " 的報價已更新，之後的請求照新價格計費。";
+    });
+  const probe = (m: ModelView) =>
+    run(async () => {
+      const j = await post("/api/admin/models", { action: "probe", id: m.id });
+      return { ok: Boolean(j.ok), text: String(j.message) };
+    });
+  const syncNow = () =>
+    run(async () => {
+      const j = await post(`/api/admin/providers/${p.id}`, { action: "sync" });
+      return { ok: Boolean(j.ok), text: `同步${j.ok ? "完成" : "失敗"}：${String(j.message)}` };
     });
 
   return (
@@ -241,6 +257,17 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
             </div>
           )}
           <p className="mt-1 text-xs text-mut">
+            {p.syncedAt ? (
+              <span className={p.syncOk ? "" : "text-bad"}>
+                上游模型清單{p.syncOk ? "同步" : "同步失敗"} · {p.syncedAt} · {p.syncMessage}
+              </span>
+            ) : p.hasKey ? (
+              "尚未同步上游模型清單"
+            ) : (
+              "設定金鑰後會自動同步上游模型清單"
+            )}
+          </p>
+          <p className="mt-1 text-xs text-mut">
             {p.checkedAt ? (
               <span className={p.checkOk ? "text-ok" : "text-bad"}>
                 手動連線測試{p.checkOk ? "通過" : "失敗"} · {p.checkedAt}
@@ -251,6 +278,9 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          <button className="btn btn-ghost btn-sm" type="button" disabled={busy || !p.hasKey} onClick={() => void syncNow()}>
+            {busy ? "處理中…" : "同步上游模型"}
+          </button>
           <button
             className="btn btn-ghost btn-sm"
             disabled={busy}
@@ -347,21 +377,8 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
         </p>
       )}
 
-      {editing ? (
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="break-all font-semibold">{selected?.id ?? "新增模型"}</h3>
-            <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setEditing(null)}>
-              取消編輯
-            </button>
-          </div>
-          {selected && (
-            <p className="text-xs text-mut">
-              上下文 {tokens(selected.contextWindow)} · 輸出上限 {tokens(selected.maxOutputTokens)} · {capsSummary(selected.capabilities)}
-            </p>
-          )}
-          <ModelForm key={editing} providerId={p.id} model={selected ?? null} busy={busy} onSubmit={saveModel} />
-        </div>
+      {selected ? (
+        <ModelDetail key={selected.id} model={selected} busy={busy} onClose={() => setEditing(null)} onSavePrices={(prices) => savePrices(selected, prices)} onProbe={() => probe(selected)} />
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
@@ -371,18 +388,20 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
                 可派送 {open} / {models.length}
               </span>
             </h3>
-            <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="size-4"
-                checked={onlyOpen}
-                onChange={(e) => {
-                  setOnlyOpen(e.target.checked);
-                  setPage(0);
-                }}
-              />
-              僅顯示可派送模型
-            </label>
+            <select
+              aria-label="篩選模型"
+              className="input min-h-10 w-auto"
+              value={view}
+              onChange={(e) => {
+                setView(e.target.value as typeof view);
+                setPage(0);
+              }}
+            >
+              <option value="all">全部模型</option>
+              <option value="open">可派送</option>
+              <option value="attention">需要處理（{attentionCount}）</option>
+              <option value="unpriced">未定報價</option>
+            </select>
             <span className="text-xs text-mut">每百萬 Token · USD · 多階價格顯示首階</span>
           </div>
           <div>
@@ -394,9 +413,12 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
             </div>
             {shown.map((m) => (
               <div key={m.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-line py-2 lg:grid-cols-[minmax(0,1fr)_75px_75px_110px]">
-                <button className="min-h-10 min-w-0 break-all text-left font-medium text-acc hover:underline" disabled={busy} onClick={() => setEditing(m.id)} aria-label={"編輯 " + m.id}>
-                  {m.name || m.id} ›<span className="block font-mono text-xs text-mut">{m.id}</span>
-                </button>
+                <div className="min-w-0">
+                  <button className="min-h-10 min-w-0 break-all text-left font-medium text-acc hover:underline" disabled={busy} onClick={() => setEditing(m.id)} aria-label={"查看與調整報價 " + m.id}>
+                    {m.name || m.id} ›<span className="block font-mono text-xs text-mut">{m.id}</span>
+                  </button>
+                  <ModelBadges m={m} />
+                </div>
                 {(["input", "output"] as const).map((k) => (
                   <span key={k} className="hidden text-right tabular-nums lg:block">
                     {m.prices[0] ? price(m.prices[0][k]) : "—"}
@@ -404,24 +426,30 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
                   </span>
                 ))}
                 <div className="justify-self-end">
-                  <Switch checked={modelOn(m)} label={modelOn(m) ? "開放" : "停用"} ariaLabel={"開放 " + m.id} onChange={(next) => void toggleModel(m, next)} />
+                  <Switch
+                    checked={modelOn(m)}
+                    label={modelOn(m) ? "開放" : "停用"}
+                    ariaLabel={"開放 " + m.id}
+                    disabled={!modelOn(m) && (!m.prices.length || !routableLifecycle(m))}
+                    onChange={(next) => void toggleModel(m, next)}
+                  />
                 </div>
                 {modelOn(m) && <div className="col-span-full min-w-0">
                   {!providerOn || !p.hasKey || p.health?.isolated
                     ? <span className="text-xs text-mut">供應商不可用，暫停派送</span>
-                    : <HealthLine state={m.health} />}
+                    : !routableLifecycle(m)
+                      ? <span className="text-xs text-bad">{GONE[m.lifecycle]}，已停止派送；呼叫這個模型會收到說明原因的 404</span>
+                      : <HealthLine state={m.health} />}
                 </div>}
                 <span className="col-span-2 text-xs text-mut lg:hidden">
                   {m.prices[0] ? "輸入 " + price(m.prices[0].input) + " · 輸出 " + price(m.prices[0].output) : "尚無價格"}
                 </span>
               </div>
             ))}
-            {!filtered.length && <p className="text-mut">{models.length ? "尚無可派送模型，取消篩選可查看全部。" : "尚無模型。"}</p>}
+            {!filtered.length && <p className="text-mut">{models.length ? "沒有符合篩選的模型。" : p.hasKey ? "尚無模型，按「同步上游模型」取得清單。" : "設定金鑰後會自動同步上游的模型清單。"}</p>}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditing("new")}>
-              ＋ 新增模型
-            </button>
+            <span className="text-xs text-mut">模型清單、名稱、規格與能力以上游 API 與實測為準，每 6 小時自動同步；這裡只能調整報價與開放。</span>
             {pages > 1 && (
               <div className="flex items-center gap-2">
                 <button className="btn btn-ghost btn-sm" disabled={!page} onClick={() => setPage(page - 1)}>
@@ -440,52 +468,86 @@ export function ProviderCard({ provider: p, models, canSaveKey }: { provider: Pr
   );
 }
 
-function ModelForm({ providerId, model, busy, onSubmit }: { providerId: string; model: ModelView | null; busy: boolean; onSubmit: (body: Record<string, unknown>) => void }) {
-  const [upstreamId, setUpstreamId] = useState("");
-  const [name, setName] = useState(model?.name ?? "");
-  const [contextWindow, setContextWindow] = useState(model?.contextWindow?.toString() ?? "");
-  const [maxOutputTokens, setMaxOutputTokens] = useState(model?.maxOutputTokens?.toString() ?? "");
-  const [note, setNote] = useState(model?.note ?? "");
-  const [tiers, setTiers] = useState<Tier[]>(model?.prices.map((t) => ({ ...t })) ?? [{ ...EMPTY_TIER }]);
-  const [caps, setCaps] = useState<Capabilities>(model?.capabilities ?? DEFAULT_CAPS);
-  const setCap = (patch: Partial<Capabilities>) => setCaps((c) => ({ ...c, ...patch }));
-  const uid = `${providerId}-${model?.upstreamId ?? "new"}`;
-  const setTier = (i: number, patch: Partial<Tier>) => setTiers((ts) => ts.map((t, j) => (j === i ? { ...t, ...patch } : t)));
+/** Info: (20270102 - Luphia) 模型詳情：規格與能力唯讀（標示來源），報價可調整 */
+function ModelDetail({ model: m, busy, onClose, onSavePrices, onProbe }: { model: ModelView; busy: boolean; onClose: () => void; onSavePrices: (prices: Tier[]) => void; onProbe: () => void }) {
+  const src = (field: string) => (m.sources[field] ? SOURCE_LABEL[m.sources[field]] : "同步前的舊資料");
+  const c = m.capabilities;
+  const rows: [string, string, string][] = [
+    ["顯示名稱", m.name, src("name")],
+    ["上下文長度", tokens(m.contextWindow), src("contextWindow")],
+    ["輸出上限", tokens(m.maxOutputTokens), src("maxOutputTokens")],
+    ["工具呼叫", c.tools ? (c.parallelToolCalls ? "支援（可平行）" : "支援") : "不支援", src("tools")],
+    ["強制呼叫工具", !c.tools ? "—" : c.toolChoice === "any" ? "可指定工具" : c.toolChoice === "required" ? "只能 required" : "不能強制（改成 auto）", src("toolChoice")],
+    ["結構化輸出", c.responseFormat === "json_schema" ? "json_schema 與 json_object" : c.responseFormat === "json_object" ? "只有 json_object" : "不支援", src("responseFormat")],
+    ["思考內容", c.reasoning ? "會輸出" : "不輸出", src("reasoning")],
+  ];
+  return (
+    <div className="min-w-0 border-t border-line pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="break-all font-semibold">
+          {m.name} <span className="font-mono text-xs font-normal text-mut">{m.id}</span>
+        </h3>
+        <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={onClose}>
+          返回模型列表
+        </button>
+      </div>
+      <div className="mt-2">
+        <ModelBadges m={m} />
+        {m.lifecycle === "deprecated" && <p className="m-0 mt-1 text-xs text-warn">上游已排定退役：到期前仍可呼叫，回應會附 Sunset 標頭提醒使用者；到期後上游會回報退役，AIHub 自動停止派送。</p>}
+        {GONE[m.lifecycle] && (
+          <p className="m-0 mt-1 text-xs text-bad">
+            {GONE[m.lifecycle]}{m.missingSince ? `（${m.missingSince} 起）` : m.retiresAt ? `（${m.retiresAt}）` : ""}，已停止派送。呼叫這個模型的使用者會收到說明原因的 404。
+            {m.lifecycle === "missing" && " 重新出現在上游清單時會自動恢復。"}
+            {m.lifecycle === "unavailable" && " 同步時會每天重新實測一次，可用就自動恢復。"}
+          </p>
+        )}
+      </div>
+      <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-4 gap-y-1.5 text-sm">
+        {rows.map(([label, value, source]) => (
+          <div key={label} className="contents">
+            <dt className="text-mut">{label}</dt>
+            <dd className="m-0 break-all">{value}</dd>
+            <dd className="m-0 text-right text-xs text-mut">{source}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-mut">
+        <span className={m.probe ? (m.probe.ok ? "text-ok" : "text-warn") : ""}>{m.probe ? `${m.probe.message} · ${m.probe.at}` : m.prices.length ? "能力尚未實測，下次同步時自動實測" : "定好報價後會自動實測能力"}</span>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !routableLifecycle(m) && m.lifecycle !== "unavailable"} onClick={onProbe}>
+          {busy ? "處理中…" : "重新實測能力"}
+        </button>
+      </div>
+      <p className="m-0 mt-1 text-xs text-mut">實測會送幾個很短的請求給上游（基本對話、工具呼叫、強制工具、結構化輸出），費用由平臺負擔。</p>
+      <PriceForm key={m.id} model={m} busy={busy} onSubmit={onSavePrices} />
+    </div>
+  );
+}
 
+function PriceForm({ model, busy, onSubmit }: { model: ModelView; busy: boolean; onSubmit: (prices: Tier[]) => void }) {
+  const initial = model.prices.length ? model.prices : (model.referencePrices ?? [EMPTY_TIER]);
+  const [tiers, setTiers] = useState<Tier[]>(initial.map((t) => ({ ...t })));
+  const uid = model.id.replace(/[^\w-]/g, "-");
+  const setTier = (i: number, patch: Partial<Tier>) => setTiers((ts) => ts.map((t, j) => (j === i ? { ...t, ...patch } : t)));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    onSubmit({ upstreamId, name, contextWindow, maxOutputTokens, note, prices: tiers, capabilities: caps });
+    onSubmit(tiers);
   };
-
+  const ref = model.referencePrices;
   return (
-    <form onSubmit={submit} className="mt-3 flex flex-col gap-3 rounded-[10px] border border-line p-4">
-      <div className="flex flex-wrap gap-3">
-        {!model && (
-          <Field id={`up-${uid}`} label="上游模型代號" grow>
-            <input
-              id={`up-${uid}`}
-              value={upstreamId}
-              onChange={(e) => setUpstreamId(e.target.value)}
-              required
-              maxLength={120}
-              placeholder="上游文件裡的 model 名稱"
-              className="input w-full font-mono"
-            />
-          </Field>
-        )}
-        <Field id={`name-${uid}`} label="顯示名稱" grow>
-          <input id={`name-${uid}`} value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} className="input w-full" />
-        </Field>
-        <Field id={`ctx-${uid}`} label="上下文長度（token，可留空）">
-          <input id={`ctx-${uid}`} value={contextWindow} onChange={(e) => setContextWindow(e.target.value)} inputMode="numeric" className="input w-full" />
-        </Field>
-        <Field id={`out-${uid}`} label="輸出上限（token，可留空）">
-          <input id={`out-${uid}`} value={maxOutputTokens} onChange={(e) => setMaxOutputTokens(e.target.value)} inputMode="numeric" className="input w-full" />
-        </Field>
-      </div>
-
+    <form onSubmit={submit} className="mt-4 flex flex-col gap-3 rounded-[10px] border border-line p-4">
       <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">
-        <legend className="label mb-2 p-0">上游原價（美元／百萬 token）</legend>
+        <legend className="label mb-2 p-0">報價（美元／百萬 token）</legend>
+        {ref && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-mut">
+            <span>
+              上游牌價：{ref.map((t) => `${t.minPromptTokens ? `≥${t.minPromptTokens.toLocaleString("en-US")} ` : ""}輸入 ${price(t.input)}、輸出 ${price(t.output)}`).join("；")}
+            </span>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTiers(ref.map((t) => ({ ...t })))}>
+              填入上游牌價
+            </button>
+          </div>
+        )}
+        {!model.prices.length && ref && <p className="m-0 text-xs text-warn">已預填上游牌價，請核對後按「儲存報價」。</p>}
         {tiers.map((t, i) => (
           <div key={i} className="flex flex-wrap items-end gap-2">
             <Field id={`min-${uid}-${i}`} label={i === 0 ? "提示達幾個 token 起適用" : "門檻"} small>
@@ -520,62 +582,9 @@ function ModelForm({ providerId, model, busy, onSubmit }: { providerId: string; 
           </button>
         </div>
       </fieldset>
-
-      <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">
-        <legend className="label mb-2 p-0">能力（決定工具呼叫與結構化輸出怎麼轉換）</legend>
-        <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={caps.tools} onChange={(e) => setCap({ tools: e.target.checked })} />
-            工具呼叫
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={caps.parallelToolCalls} disabled={!caps.tools} onChange={(e) => setCap({ parallelToolCalls: e.target.checked })} />
-            一次呼叫多個工具
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={caps.reasoning} onChange={(e) => setCap({ reasoning: e.target.checked })} />
-            會輸出思考內容
-          </label>
-        </div>
-        <div className="flex flex-wrap gap-3">
-          <Field id={`tc-${uid}`} label="強制呼叫工具">
-            <select
-              id={`tc-${uid}`}
-              value={caps.toolChoice}
-              disabled={!caps.tools}
-              onChange={(e) => setCap({ toolChoice: e.target.value as Capabilities["toolChoice"] })}
-              className="input w-full"
-            >
-              {TOOL_CHOICE.map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field id={`rf-${uid}`} label="結構化輸出（response_format）">
-            <select
-              id={`rf-${uid}`}
-              value={caps.responseFormat}
-              onChange={(e) => setCap({ responseFormat: e.target.value as Capabilities["responseFormat"] })}
-              className="input w-full"
-            >
-              {RESPONSE_FORMAT.map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-      </fieldset>
-
-      <Field id={`note-${uid}`} label="備註（價格來源、核對日期）" grow>
-        <input id={`note-${uid}`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} className="input w-full" />
-      </Field>
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" className="btn" disabled={busy}>
-          {model ? "儲存" : "新增模型"}
+          儲存報價
         </button>
         <span className="text-xs text-mut">需要一列門檻為 0 的基本價格。供應商不另收快取寫入費時，快取寫入填與輸入相同的價格。改價只影響之後的請求。</span>
       </div>

@@ -21,7 +21,10 @@ import {
   getBalanceMicro,
   internalMonthSpentMicro,
   loadCatalog, loadHealth, claimProbe, observeHealth,
-  disableUnavailableModel,
+  markModelUnavailable,
+  applyUpstreamSync,
+  setProviderSync,
+  saveProbe,
   reconcileOrphanRequests,
   runMigrations,
   touchApiKey,
@@ -33,6 +36,7 @@ import {
 } from "@aihub/db";
 import { createApp } from "./app";
 import { createCatalog } from "./catalog";
+import { createCatalogSync } from "./catalog-sync";
 import { UPSTREAM_TIMEOUT_MS } from "./chat";
 import { HubError, LocutusHub } from "./locutus/hub";
 import { LINK_PATH, attachLocutusLink } from "./locutus/ws";
@@ -56,7 +60,7 @@ const catalog = createCatalog({
   load: async () => ({ ...await loadCatalog(db), health: await loadHealth(db) }),
   observe: (p, m, result) => observeHealth(db, p, m, result),
   claim: (p, m, target, revision, checkedAt) => claimProbe(db, p, m, target, revision, checkedAt),
-  disableUnavailable: (m, p) => disableUnavailableModel(db, m, p),
+  markUnavailable: (m, p) => markModelUnavailable(db, m, p),
   live: currentSupply,
   decrypt: (cipher, providerId) => decryptSecret(cipher, parseSecretKey(process.env.AIHUB_SECRET_KEY), providerId),
   env: { anthropic: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, baseUrl: process.env.ANTHROPIC_BASE_URL || undefined } },
@@ -105,6 +109,18 @@ async function currentSupply(includingFull = false) {
     Boolean(provider?.enabled),
   );
 }
+// Info: (20270102 - Luphia) 模型目錄以上游清單為準：定期同步、實測已定報價的模型能力
+const upstreamEnv = { anthropic: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, baseUrl: process.env.ANTHROPIC_BASE_URL || undefined } };
+const catalogSync = createCatalogSync({
+  load: () => loadCatalog(db),
+  decrypt: (cipher, providerId) => decryptSecret(cipher, parseSecretKey(process.env.AIHUB_SECRET_KEY), providerId),
+  env: upstreamEnv,
+  apply: (providerId, list) => applyUpstreamSync(db, providerId, list),
+  recordSync: (providerId, ok, message, source) => setProviderSync(db, providerId, ok, message, source),
+  saveProbe: (m, probe, spec) => saveProbe(db, m, probe, spec),
+  markUnavailable: async (m, p) => markModelUnavailable(db, m, p),
+});
+
 let internalToken: string | null = null;
 try {
   internalToken = gatewayInternalToken(process.env.AIHUB_SECRET_KEY);
@@ -113,6 +129,7 @@ try {
 }
 
 const app = createApp({
+  catalogAdmin: { token: internalToken, sync: (providerId) => catalogSync.sync(providerId), probe: (modelId) => catalogSync.probe(modelId) },
   locutusAdmin: { token: internalToken, status: () => locutusHub.status(), events: () => locutusHub.recentEvents(), disconnect: (address) => locutusHub.disconnect(address, "disabled by the platform") },
   pingDb: ping,
   enableDebugSse: process.env.ENABLE_DEBUG_SSE === "1",
@@ -220,6 +237,16 @@ const scan = async () => {
     scanning = false;
   }
 };
+// Info: (20270102 - Luphia) 每 6 小時同步一次上游模型清單；啟動 30 秒後先跑一次。AIHUB_CATALOG_SYNC=off 可關閉。
+const syncCatalog = () => {
+  if (process.env.AIHUB_CATALOG_SYNC === "off") return;
+  void catalogSync.sync()
+    .then((results) => console.log(JSON.stringify({ event: "catalog_sync", results: results.map(({ provider, ok, message, probed }) => ({ provider, ok, message, probed })) })))
+    .catch((e) => console.error("catalog sync failed", e instanceof Error ? e.message : e));
+};
+const syncTimer = setInterval(syncCatalog, 6 * 3600_000);
+syncTimer.unref();
+setTimeout(syncCatalog, 30_000).unref();
 const healthTimer = setInterval(scan, 60_000);
 healthTimer.unref();
 void scan();
@@ -240,6 +267,7 @@ console.log(`locutus hub "${process.env.LOCUTUS_HUB_NAME || publicOrigin.hostnam
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
     clearInterval(healthTimer);
+    clearInterval(syncTimer);
     closeLocutusLink();
     server.close(() => void close().finally(() => process.exit(0)));
   });

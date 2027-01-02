@@ -1,10 +1,10 @@
 import { asc, desc, eq, sql } from "drizzle-orm";
 import type { Db } from "./index";
-import { catalogEvents, models, providers, type PriceTierRow } from "./schema";
+import { catalogEvents, models, providers, type ModelProbe, type PriceTierRow } from "./schema";
 
 export type ProviderRow = typeof providers.$inferSelect;
 export type ModelRow = typeof models.$inferSelect;
-export type { PriceTierRow };
+export type { PriceTierRow, ModelProbe };
 
 /** Info: (20261219 - Luphia) 全部供應商與模型（含停用的），依排序欄位 */
 export async function loadCatalog(db: Db): Promise<{ providers: ProviderRow[]; models: ModelRow[] }> {
@@ -57,59 +57,70 @@ export async function setModelEnabled(db: Db, actor: string, id: string, enabled
   return true;
 }
 
-/** Info: (20261227 - Luphia) 上游明確拒絕此模型時才停用。舊請求不得覆蓋管理者剛換的金鑰或重新啟用的設定。 */
-export async function disableUnavailableModel(db: Db, m: ModelRow, p: ProviderRow): Promise<boolean> {
+/** Info: (20270102 - Luphia) 可派送的上游狀態 */
+export const ROUTABLE_LIFECYCLES: readonly string[] = ["active", "deprecated"];
+
+/** Info: (20270102 - Luphia) 模型本身是否可派送：管理者開放、已定報價，且上游仍提供。供應商與健康狀態另外判斷。 */
+export const modelRoutable = (m: Pick<ModelRow, "enabled" | "prices" | "lifecycle">): boolean =>
+  m.enabled && Array.isArray(m.prices) && m.prices.length > 0 && ROUTABLE_LIFECYCLES.includes(m.lifecycle);
+
+/** Info: (20270102 - Luphia) 呼叫端用了已下架的模型時，錯誤訊息的說明（英文，對外 API 用）；仍可派送時回傳 null */
+export function lifecycleNotice(m: Pick<ModelRow, "lifecycle" | "retiresAt" | "missingSince">): string | null {
+  const day = (d: Date | null) => (d ? ` on ${d.toISOString().slice(0, 10)}` : "");
+  if (m.lifecycle === "retired") return `was retired by the upstream provider${day(m.retiresAt)}`;
+  if (m.lifecycle === "missing") return `is no longer offered by the upstream provider${m.missingSince ? ` (removed from its model list on ${m.missingSince.toISOString().slice(0, 10)})` : ""}`;
+  if (m.lifecycle === "unavailable") return "was reported as unavailable by the upstream provider";
+  return null;
+}
+
+/**
+ * Info: (20270102 - Luphia) 上游明確回報模型不存在或已下架時，標成 unavailable（不改管理者的開放設定）。
+ * 之後由同步時的實測確認恢復。舊請求不得覆蓋管理者剛換的金鑰或較新的狀態。
+ */
+export async function markModelUnavailable(db: Db, m: ModelRow, p: ProviderRow): Promise<boolean> {
   return db.transaction(async (tx) => {
-    const rows = await tx.update(models).set({ enabled: false, updatedAt: sql`now()` })
-      .where(sql`${models.id} = ${m.id} AND ${models.enabled}
+    const rows = await tx.update(models).set({ lifecycle: "unavailable", updatedAt: sql`now()` })
+      .where(sql`${models.id} = ${m.id} AND ${models.enabled} AND ${models.lifecycle} IN ('active', 'deprecated')
         AND ${models.providerId} = ${p.id} AND ${models.upstreamId} = ${m.upstreamId}
         AND date_trunc('milliseconds', ${models.updatedAt}) = ${m.updatedAt.toISOString()}::timestamptz
         AND EXISTS (SELECT 1 FROM ${providers} WHERE ${providers.id} = ${p.id}
           AND date_trunc('milliseconds', ${providers.updatedAt}) = ${p.updatedAt.toISOString()}::timestamptz)`)
       .returning({ id: models.id });
     if (!rows.length) return false;
-    await tx.insert(catalogEvents).values({ actor: "gateway", target: m.id, action: "disable_model", detail: "上游明確回報模型已下架或目前帳戶無法使用。確認可用後可重新啟用。" });
+    await tx.insert(catalogEvents).values({ actor: "gateway", target: m.id, action: "unavailable_model", detail: "上游回報模型不存在或已下架，已停止派送。下次同步時會重新實測，可用就自動恢復。" });
     return true;
   });
 }
 
-export interface ModelInput {
-  providerId: string;
-  upstreamId: string;
-  name: string;
-  contextWindow: number | null;
-  maxOutputTokens: number | null;
-  prices: PriceTierRow[];
-  note: string | null;
-  /** Info: (20261219 - Luphia) 與預設值不同的能力欄位 */
-  capabilities: Record<string, unknown>;
+const priceSummary = (p: PriceTierRow[] | null | undefined) =>
+  p?.length ? p.map((t) => `${t.minPromptTokens > 0 ? `≥${t.minPromptTokens}: ` : ""}${t.input}/${t.output}/${t.cacheRead}/${t.cacheWrite5m}/${t.cacheWrite1h}`).join("；") : "未定價";
+const num = (v: string) => String(Number(v));
+const canon = (p: PriceTierRow[] | null | undefined, fields: readonly (keyof PriceTierRow)[]) =>
+  JSON.stringify([...(p ?? [])].sort((a, b) => a.minPromptTokens - b.minPromptTokens).map((t) => fields.map((f) => (f === "minPromptTokens" ? t[f] : num(t[f] as string)))));
+/** Info: (20270102 - Luphia) 價格相同（以數值比較，"0.50" 與 "0.5" 視為相同） */
+export const samePrices = (a: PriceTierRow[] | null | undefined, b: PriceTierRow[] | null | undefined) =>
+  canon(a, ["minPromptTokens", "input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h"]) === canon(b, ["minPromptTokens", "input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h"]);
+/**
+ * Info: (20270102 - Luphia) 牌價相同：只比較級距、輸入與輸出單價。上游多半不公布快取寫入價，
+ * 比較全部欄位會讓「上游牌價已變動」的提醒一直出現。
+ */
+export const sameListPrice = (a: PriceTierRow[] | null | undefined, b: PriceTierRow[] | null | undefined) =>
+  canon(a, ["minPromptTokens", "input", "output"]) === canon(b, ["minPromptTokens", "input", "output"]);
+
+/** Info: (20270102 - Luphia) 與鍵的順序無關的 JSON（資料庫的 jsonb 會重排鍵） */
+export function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(v ?? null);
 }
 
-const priceSummary = (p: PriceTierRow[]) => p.map((t) => `${t.minPromptTokens > 0 ? `≥${t.minPromptTokens}: ` : ""}${t.input}/${t.output}/${t.cacheRead}/${t.cacheWrite5m}/${t.cacheWrite1h}`).join("；");
-
-/** Info: (20261219 - Luphia) 新增模型（預設停用）。id 已存在時回傳 false。 */
-export async function createModel(db: Db, actor: string, m: ModelInput): Promise<string | null> {
-  const id = `${m.providerId}/${m.upstreamId}`;
-  const rows = await db
-    .insert(models)
-    .values({ id, ...m, enabled: false, sort: sql`(select coalesce(max(sort), 0) + 10 from models)` })
-    .onConflictDoNothing()
-    .returning({ id: models.id });
-  if (rows.length === 0) return null;
-  await record(db, actor, id, "create_model", `價格 ${priceSummary(m.prices)}`);
-  return id;
-}
-
-/** Info: (20261219 - Luphia) 修改模型的名稱、規格與價格。已完成的請求以當時的價格入帳，不受影響。 */
-export async function updateModel(db: Db, actor: string, id: string, m: Omit<ModelInput, "providerId" | "upstreamId">): Promise<boolean> {
+/** Info: (20270102 - Luphia) 管理者唯一能改的欄位：報價。已完成的請求以當時的價格入帳，不受影響。 */
+export async function setModelPrices(db: Db, actor: string, id: string, prices: PriceTierRow[]): Promise<boolean> {
   const before = await getModel(db, id);
   if (!before) return false;
-  await db.update(models).set({ ...m, updatedAt: sql`now()` }).where(eq(models.id, id));
-  const was = priceSummary(before.prices);
-  const now = priceSummary(m.prices);
-  const capsChanged = JSON.stringify(before.capabilities ?? {}) !== JSON.stringify(m.capabilities);
-  const detail = [was === now ? null : `價格 ${was} → ${now}`, capsChanged ? `能力 ${JSON.stringify(before.capabilities ?? {})} → ${JSON.stringify(m.capabilities)}` : null].filter(Boolean).join("；");
-  await record(db, actor, id, "update_model", detail || "規格或備註");
+  if (samePrices(before.prices, prices)) return true;
+  await db.update(models).set({ prices, updatedAt: sql`now()` }).where(eq(models.id, id));
+  await record(db, actor, id, "update_price", `報價 ${priceSummary(before.prices)} → ${priceSummary(prices)}`);
   return true;
 }
 

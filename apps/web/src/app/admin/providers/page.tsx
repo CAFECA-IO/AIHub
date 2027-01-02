@@ -1,7 +1,7 @@
 import { LocutusCatalog } from "@/components/LocutusCatalog";
 import Link from "next/link";
 import type { Search } from "@/server/performance";
-import { healthLookup, loadHealth, type Health, type ProviderRow, listCatalogEvents, loadCatalog } from "@aihub/db";
+import { healthLookup, loadHealth, type Health, type ProviderRow, listCatalogEvents, loadCatalog, sameListPrice, SYNC_ACTOR } from "@aihub/db";
 import { toCapabilities } from "@aihub/providers";
 import type { Metadata } from "next";
 import { AccountLink } from "@/components/admin";
@@ -25,7 +25,19 @@ const ACTION: Record<string, string> = {
   disable_model: "停用模型",
   create_model: "新增模型",
   update_model: "修改模型",
+  update_price: "調整報價",
+  discover_model: "上游新增模型",
+  update_spec: "上游規格更新",
+  deprecate_model: "上游排定退役",
+  retire_model: "上游已退役",
+  missing_model: "上游已移除",
+  restore_model: "恢復派送",
+  unavailable_model: "上游回報不存在",
+  reference_price: "上游牌價變動",
+  probe_model: "能力實測",
+  sync_anomaly: "清單異常",
 };
+const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
 export default async function AdminProviders({ searchParams }: { searchParams: Promise<Search> }) {
   await requireAdminPage();
@@ -52,7 +64,7 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
             columns={[{ label: "時間" }, { label: "操作者" }, { label: "對象" }, { label: "動作" }, { label: "說明" }]}
             rows={events.map((e) => [
               fmtTime(e.createdAt),
-              e.actor === "gateway" ? "系統自動檢查" : <AccountLink key="a" account={e.actor} />,
+              e.actor === "gateway" ? "系統自動檢查" : e.actor === SYNC_ACTOR ? "上游同步" : <AccountLink key="a" account={e.actor} />,
               <Mono key="t">{e.target}</Mono>,
               ACTION[e.action] ?? e.action,
               e.detail ?? "",
@@ -78,6 +90,10 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
     if (health(item)?.isolated) return "供應商隔離";
     const active = models.filter(m => m.providerId === item.id && m.enabled);
     if (!active.length) return "無開放模型";
+    // Info: (20270102 - Luphia) 開放中、但上游已退役／移除／回報不存在的模型
+    const gone = active.filter(m => !["active", "deprecated"].includes(m.lifecycle)).length;
+    if (gone) return gone + " 個已下架";
+    if (item.syncOk === false) return "同步失敗";
     const isolated = active.filter(m => health(item, m)?.isolated).length;
     if (isolated) return isolated === active.length ? "全部隔離" : isolated + " 個隔離";
     if (active.some(m => health(item, m)?.reason)) return "模型異常";
@@ -111,7 +127,7 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
           {providers.map((item) => {
             const active = item.id === p.id,
               label = badge(item),
-              broken = /異常|隔離|未設金鑰/.test(label);
+              broken = /異常|隔離|未設金鑰|下架|失敗/.test(label);
             return (
               <Link
                 key={item.id}
@@ -153,6 +169,10 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
                 checkedAt: p.checkedAt ? fmtTime(p.checkedAt) : null,
                 checkOk: p.checkOk,
                 checkMessage: p.checkMessage,
+                syncedAt: p.syncedAt ? fmtTime(p.syncedAt) : null,
+                syncOk: p.syncOk,
+                syncMessage: p.syncMessage,
+                syncSource: p.syncSource,
               }}
               models={models
                 .filter((m) => m.providerId === p.id)
@@ -165,14 +185,20 @@ export default async function AdminProviders({ searchParams }: { searchParams: P
                   prices: m.prices,
                   enabled: m.enabled,
                   health: summary(health(p, m)),
-                  note: m.note,
                   capabilities: toCapabilities(m.capabilities),
+                  lifecycle: m.lifecycle,
+                  retiresAt: day(m.retiresAt),
+                  missingSince: day(m.missingSince),
+                  referencePrices: m.referencePrices,
+                  sources: m.specSources as Record<string, "upstream" | "probe" | "builtin" | "default">,
+                  probe: m.probe && m.probedAt ? { ok: m.probe.ok, message: m.probe.message, at: fmtTime(m.probedAt) } : null,
+                  priceDiffers: Boolean(m.referencePrices && m.prices.length && !sameListPrice(m.prices, m.referencePrices)),
                 }))}
             />
           )}
 
           <div className="flex flex-wrap justify-between gap-2 text-xs text-mut">
-            <span>{p.kind === "locutus" ? "節點規格唯讀 · 內部用量不計費" : "異動最慢 15 秒後生效"}</span>
+            <span>{p.kind === "locutus" ? "節點規格唯讀 · 內部用量不計費" : "報價與開放的異動最慢 15 秒後生效"}</span>
             <Link href={"/admin/usage?provider=" + encodeURIComponent(p.id) + (p.kind === "locutus" ? "&source=internal" : "")}>查看用量 →</Link>
           </div>
         </div>

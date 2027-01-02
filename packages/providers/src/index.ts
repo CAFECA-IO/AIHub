@@ -9,3 +9,5 @@ export * from "./interop";
 export * from "./responses";
 export * from "./finish";
 export * from "./locutus";
+export * from "./upstream-models";
+export * from "./known-models";

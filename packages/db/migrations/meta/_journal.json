@@ -176,6 +176,13 @@
       "when": 1798823921495,
       "tag": "0024_locutus_timing",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798882414288,
+      "tag": "0025_upstream_catalog",
+      "breakpoints": true
     }
   ]
 }

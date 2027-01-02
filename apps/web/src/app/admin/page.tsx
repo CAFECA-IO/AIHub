@@ -1,5 +1,5 @@
 import { DEPOSIT_SNAPSHOT_KEY, parseSnapshot } from "@aihub/borgchain";
-import { adminOverview, listChainState, loadCatalog, usageDaily } from "@aihub/db";
+import { adminOverview, listChainState, loadCatalog, modelRoutable, sameListPrice, usageDaily } from "@aihub/db";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Bars, Chip, DataTable, Kpi, PageHeader, Section, num, usd } from "@/components/ui";
@@ -26,7 +26,16 @@ export default async function AdminHome() {
     loadCatalog(db()),
   ]);
   const enabledProviders = catalog.providers.filter((p) => p.enabled);
-  const openModels = (id: string) => catalog.models.filter((m) => m.providerId === id && m.enabled).length;
+  const openModels = (id: string) => catalog.models.filter((m) => m.providerId === id && modelRoutable(m)).length;
+  // Info: (20270102 - Luphia) 上游模型清單的狀況：開放中但上游已下架、即將退役、牌價變動、同步失敗
+  const providerName = new Map(catalog.providers.map((p) => [p.id, p.name]));
+  const providerOf = (id: string) => "/admin/providers?provider=" + encodeURIComponent(id);
+  const opened = catalog.models.filter((m) => m.enabled && !m.id.startsWith("locutus/"));
+  const gone = opened.filter((m) => !["active", "deprecated"].includes(m.lifecycle));
+  const retiring = opened.filter((m) => m.lifecycle === "deprecated");
+  const repriced = opened.filter((m) => m.referencePrices && m.prices.length && !sameListPrice(m.prices, m.referencePrices));
+  const syncFailed = enabledProviders.filter((p) => p.kind !== "locutus" && p.syncOk === false);
+  const list = (ms: typeof opened) => ms.slice(0, 5).map((m) => m.id).join("、") + (ms.length > 5 ? ` 等 ${ms.length} 個` : "");
 
   const byDay = new Map(daily.map((d) => [d.day, d]));
   const chart = Array.from({ length: 7 }, (_, i) => {
@@ -50,6 +59,10 @@ export default async function AdminHome() {
   if (rateState === "expired") attention.push(["牌價已過期", "入金交易會全部失敗，直到管理者或牌價管理者更新牌價", <Link key="l" href="/admin/ledger">查看</Link>]);
   if (rateState === "soon") attention.push(["牌價即將到期", `還有 ${Math.max(1, Math.floor(rateLeftHours))} 小時到期；到期後入金交易會失敗`, <Link key="l" href="/admin/ledger">查看</Link>]);
   if (o.lastHour.requests >= 20 && errorRate >= 5) attention.push(["錯誤率升高", `過去一小時 ${num(o.lastHour.requests)} 筆請求中有 ${errorRate.toFixed(1)}% 失敗`, <Link key="l" href="/admin/usage">查看</Link>]);
+  if (gone.length) attention.push(["上游已下架的模型", `${list(gone)} 已被上游退役、移除或回報不存在，已自動停止派送；使用者呼叫會收到說明原因的 404`, <Link key="l" href={providerOf(gone[0]!.providerId)}>查看</Link>]);
+  if (retiring.length) attention.push(["即將退役的模型", retiring.slice(0, 5).map((m) => `${m.id}（${m.retiresAt ? m.retiresAt.toISOString().slice(0, 10) : "日期未定"}）`).join("、") + "；到期前仍可呼叫，回應會附 Sunset 標頭", <Link key="l" href={providerOf(retiring[0]!.providerId)}>查看</Link>]);
+  if (repriced.length) attention.push(["上游牌價變動", `${list(repriced)} 的上游牌價與目前報價不同，請確認是否調整`, <Link key="l" href={providerOf(repriced[0]!.providerId)}>查看</Link>]);
+  for (const p of syncFailed) attention.push(["模型清單同步失敗", `${providerName.get(p.id) ?? p.id}：${p.syncMessage ?? "原因不明"}；目錄維持上次同步的結果`, <Link key="l" href={providerOf(p.id)}>查看</Link>]);
   if (cfg && workerStale) attention.push(["chain-worker 沒有回報", `最後一次更新是${lastSeen ? ago(lastSeen) : "很久以前"}，入金可能沒有在處理`, <Link key="l" href="/admin/ledger">查看</Link>]);
 
   return (

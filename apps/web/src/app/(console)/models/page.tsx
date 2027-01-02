@@ -12,8 +12,14 @@ export default async function Models() {
   const rows = (await availableModels()).flatMap((m) =>
     [...m.prices]
       .sort((a, b) => a.minPromptTokens - b.minPromptTokens)
-      .map((t) => [
-      <Mono key="id">{m.id}</Mono>,
+      .map((t, i) => [
+      <span key="id">
+        <Mono>{m.id}</Mono>
+        {/* Info: (20270102 - Luphia) 上游已排定退役的模型：提醒使用者改用其他模型 */}
+        {i === 0 && m.lifecycle === "deprecated" && (
+          <span className="chip chip-warn ml-2">預定 {m.retiresAt ? m.retiresAt.toISOString().slice(0, 10) : "近期"} 退役</span>
+        )}
+      </span>,
       m.providerName,
       t.minPromptTokens > 0 ? `提示達 ${t.minPromptTokens.toLocaleString("en-US")} token` : "",
       price(t.input),
@@ -42,6 +48,7 @@ export default async function Models() {
               <li>有「適用條件」的價格，整個請求都改用那一列的單價。</li>
               <li>上游回錯誤時不收費。</li>
               <li>串流中途取消仍以完整回應計費。</li>
+              <li>上游退役或移除的模型會自動從這裡下架；即將退役的模型會標示日期，API 回應也會附 <Mono>Sunset</Mono> 標頭。</li>
             </ul>
           </div>
           <div className="card min-w-0 flex-[1_1_360px] p-5">

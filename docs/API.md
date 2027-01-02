@@ -101,7 +101,9 @@ Anthropic SDK 的用法見「Messages（Anthropic 原生）」。金鑰只在建
 
 Haiku 的提示超過 100,000 token 時，整個請求改用較高的單價。上表僅供閱讀，實際價格以 `/v1/models` 的回應為準。這四個模型的上下文長度為 1,000,000 token，單次輸出上限為 128,000 token。
 
-其他供應商的模型也可能依提示長度分級：`pricing.tiers` 有多列時，提示長度達到 `min_prompt_tokens` 的那一列適用於整個請求。快取寫入只有部分供應商另外收費；`cache_write_5m` 與 `cache_write_1h` 在 Anthropic 是 5 分鐘與 1 小時，在 OpenAI 是 30 分鐘與 12 小時，其餘供應商與輸入同價。`context_length` 與 `max_output_tokens` 尚未登錄時為 `null`。`supported_parameters` 列出這個模型可用的參數（與 OpenRouter 的慣例相同）。
+其他供應商的模型也可能依提示長度分級：`pricing.tiers` 有多列時，提示長度達到 `min_prompt_tokens` 的那一列適用於整個請求。快取寫入只有部分供應商另外收費；`cache_write_5m` 與 `cache_write_1h` 在 Anthropic 是 5 分鐘與 1 小時，在 OpenAI 是 30 分鐘與 12 小時，其餘供應商與輸入同價。`context_length` 與 `max_output_tokens` 上游沒有公布時為 `null`。`supported_parameters` 列出這個模型可用的參數（與 OpenRouter 的慣例相同）。
+
+模型清單、規格與能力以各上游的 API 為準，每 6 小時同步一次：上游新增的模型定好報價後才會出現；上游退役或移除的模型會自動下架。上游已排定退役、仍可呼叫的模型多兩個欄位 `deprecated: true` 與 `retires_at`（ISO 8601），呼叫它時回應也會附上 `Sunset`（RFC 8594）、`Deprecation`（RFC 9745）與 `x-aihub-model-retires-at` 標頭，請在退役日前改用其他模型。
 
 回應範例（節錄）：
 
@@ -613,7 +615,7 @@ Messages 介面使用 Anthropic 的格式：
 | 402 | `insufficient_credits` | `insufficient_quota` | `billing_error` | 餘額不夠這次呼叫的成本上限 | 儲值（錯誤的 `deposit` 欄位指出端點），或調低 `max_tokens` |
 | 403 | `key_limit_exceeded` | `insufficient_quota` | `permission_error` | 這把金鑰達到花費上限 | 調高上限或改用其他金鑰 |
 | 403 | `budget_exceeded` | `insufficient_quota` | `permission_error` | 內部服務金鑰本月的預算不夠這次呼叫的成本上限 | 請管理者調高預算，或等下個月 |
-| 404 | `model_not_found` | `invalid_request_error` | `not_found_error` | 模型不存在或未開放 | 查看 `/v1/models` |
+| 404 | `model_not_found` | `invalid_request_error` | `not_found_error` | 模型不存在或未開放；上游已退役、移除或回報不存在的模型，訊息會說明原因與日期（例如 ``The model `x` was retired by the upstream provider on 2027-03-01.``） | 查看 `/v1/models`，改用其他模型 |
 | 404 | 不適用 | 不適用 | 上游的類型 | 上游找不到這個模型（Messages 介面原樣轉述） | 換一個模型 |
 | 413 | `request_too_large` | `invalid_request_error` | `request_too_large` | 請求超過大小上限：Chat Completions 20 MB、Messages 32 MB | 縮小請求，例如壓縮圖片 |
 | 429 | 上游的錯誤類型 | `rate_limit_error` | `rate_limit_error` | 上游正在限流 | 有 `Retry-After` 時等它指定的秒數，否則逐次拉長間隔重試 |

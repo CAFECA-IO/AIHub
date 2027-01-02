@@ -216,9 +216,9 @@ describe("知識經驗", () => {
 });
 
 describe("createCatalog", () => {
-  const base = { maxTokensParam: "max_tokens", keyLast4: null, sort: 0, checkedAt: null, checkOk: null, checkMessage: null, createdAt: new Date(), updatedAt: new Date() };
+  const base = { maxTokensParam: "max_tokens", keyLast4: null, sort: 0, checkedAt: null, checkOk: null, checkMessage: null, syncedAt: null, syncOk: null, syncMessage: null, syncSource: null, createdAt: new Date(), updatedAt: new Date() };
   const prices = [{ minPromptTokens: 0, input: "1", output: "2", cacheRead: "0.1", cacheWrite5m: "1", cacheWrite1h: "1" }];
-  const mrow = (id: string, providerId: string, over: Partial<ModelRow> = {}): ModelRow => ({ id, providerId, upstreamId: id.split("/")[1]!, name: id, contextWindow: null, maxOutputTokens: null, prices, enabled: true, sort: 0, note: null, capabilities: {}, createdAt: new Date(), updatedAt: new Date(), ...over });
+  const mrow = (id: string, providerId: string, over: Partial<ModelRow> = {}): ModelRow => ({ id, providerId, upstreamId: id.split("/")[1]!, name: id, contextWindow: null, maxOutputTokens: null, prices, enabled: true, sort: 0, note: null, capabilities: {}, lifecycle: "active", deprecatedAt: null, retiresAt: null, upstreamSeenAt: null, missingSince: null, referencePrices: null, specSources: {}, probe: null, probedAt: null, createdAt: new Date(), updatedAt: new Date(), ...over });
   const providers: ProviderRow[] = [
     { ...base, id: "anthropic", name: "Anthropic", kind: "anthropic", baseUrl: "https://a.test", keyCipher: null, enabled: true },
     { ...base, id: "openai", name: "OpenAI", kind: "openai", baseUrl: "https://o.test/v1", keyCipher: "enc:sk-o", enabled: true },
@@ -334,7 +334,7 @@ describe("createCatalog", () => {
       load: async () => ({ providers: providers.filter((p) => p.id === "google"), models: [mrow(id, "google"), mrow("google/gemini-3.8-flash", "google")] }),
       env: { google: { apiKey: "test" } },
       decrypt: () => "test",
-      disableUnavailable: async (m) => { disabled.push(m.id); return true; },
+      markUnavailable: async (m) => { disabled.push(m.id); return true; },
     });
     const error = { message: "This model models/gemini-4-argon is no longer available to new users." };
     const h = harness({ catalog, upstream: () => Response.json([{ error }], { status: 404 }) });
@@ -348,6 +348,33 @@ describe("createCatalog", () => {
     expect((await h.post(ask({ model: id }))).status).toBe(404);
     expect(h.calls).toHaveLength(1);
     for (const internal of [false, true]) expect((await catalog.list(internal)).map((m) => m.id)).toEqual(["google/gemini-3.8-flash"]);
+  });
+  it("未定報價或上游已退役、下架的模型不派送，退役與下架的模型回報原因", async () => {
+    const retiresAt = new Date("2027-03-01T00:00:00Z");
+    const catalog = createCatalog({
+      load: async () => ({
+        providers: providers.filter((p) => p.id === "google"),
+        models: [
+          mrow("google/a", "google", { lifecycle: "retired", retiresAt }),
+          mrow("google/b", "google", { lifecycle: "missing", missingSince: retiresAt }),
+          mrow("google/c", "google", { prices: [] }),
+          mrow("google/d", "google", { lifecycle: "deprecated", retiresAt }),
+          mrow("google/e", "google", { lifecycle: "retired", enabled: false }),
+        ],
+      }),
+      env: { google: { apiKey: "test" } },
+      decrypt: () => "test",
+    });
+    expect((await catalog.list()).map((m) => [m.id, m.retiresAt])).toEqual([["google/d", "2027-03-01T00:00:00.000Z"]]);
+    expect(await catalog.resolve("google/a")).toBeNull();
+    expect(await catalog.notice!("google/a")).toBe("was retired by the upstream provider on 2027-03-01");
+    expect(await catalog.notice!("google/b")).toBe("is no longer offered by the upstream provider (removed from its model list on 2027-03-01)");
+    expect(await catalog.notice!("google/c")).toBeNull();
+    expect(await catalog.notice!("google/e")).toBeNull();
+    const h = harness({ catalog, upstream: () => Response.json({}) });
+    const res = await h.post(ask({ model: "google/a" }));
+    expect(res.status).toBe(404);
+    expect(((await res.json()) as { error: { message: string } }).error.message).toBe("The model `google/a` was retired by the upstream provider on 2027-03-01. See GET /v1/models for the models you can use.");
   });
   it("只列出可呼叫的模型：供應商與模型都啟用且有金鑰", async () => {
     const ids = (await make().list()).map((m) => m.id);
